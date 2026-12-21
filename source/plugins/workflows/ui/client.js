@@ -59,7 +59,10 @@
       const segments = part.split(/[:：]/u)
       if (segments.length > 2) throw Error('阶段格式有误，请使用 A: A1 A2 | B: B1。')
       const tasks = segments.at(-1).trim().split(/[\s,，、]+/u).filter(Boolean)
-      const id = segments.length === 2 ? segments[0].trim() :
+      const parents = tasks.map(task => /^([A-Za-z]+\d+)[A-Za-z]$/u.exec(task)?.[1])
+      if (segments.length === 1 && new Set(parents).size > 1)
+        throw Error('任务的阶段编号不一致，请用 | 或阶段名称明确分组。')
+      const id = segments.length === 2 ? segments[0].trim() : parents[0] ||
         /^[A-Za-z]+(?=[0-9])/u.exec(tasks[0])?.[0] || String.fromCharCode(65 + index)
       if (!id || !tasks.length) throw Error('每个阶段需要名称和任务编号。')
       return { id, tasks }

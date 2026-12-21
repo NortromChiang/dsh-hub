@@ -3,7 +3,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
-import {defaultDraft} from '../src/plan.mjs'
+import {defaultDraft,normalize as hostDraft} from '../src/plan.mjs'
 
 const src=readFileSync(new URL('../ui/client.js',import.meta.url),'utf8')
 const plain=value=>JSON.parse(JSON.stringify(value))
@@ -113,6 +113,14 @@ test('all six role defaults match the Host and preset edits never alias another 
   assert.throws(()=>groups('A:'),/任务编号/)
 })
 
+
+test('typed groups infer the same numbered stages as the Host unless the user supplies labels',()=>{
+  const {groups}=rig().tools
+  for(const text of ['L0a L0b | L1a L1b','L0a, L0b，L0c\nL1a、L1b','A1.1 A1.2 | B1'])
+    assert.deepEqual(plain(groups(text)),hostDraft({text}).stages)
+  for(const text of ['L0a L1a','L0 L0a'])assert.throws(()=>groups(text),/明确分组/)
+  assert.deepEqual(plain(groups('A：L0a L1a')),[{id:'A',tasks:['L0a','L1a']}])
+})
 
 test('Mac and web guests always post to their owning renderer, with same-origin credentials',async()=>{
   const {tools,api}=rig()
