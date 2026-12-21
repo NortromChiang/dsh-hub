@@ -45,6 +45,8 @@ test('Command Code Skill 扫描校验目录优先级，并为显式 mention 下�
   const root = mkdtempSync(join(tmpdir(), 'codingns4dsh-cc-skills-'))
   const workspace = join(root, 'workspace')
   const home = join(root, 'home')
+  // The project root is the nearest repository, including when TMPDIR is inside a checkout.
+  mkdirSync(join(workspace, '.git'), { recursive: true })
   const projectSkill = join(workspace, '.commandcode', 'skills', 'demo')
   const shadowedSkill = join(workspace, '.agents', 'skills', 'demo')
   const hiddenSkill = join(workspace, '.commandcode', 'skills', 'hidden')
@@ -2612,6 +2614,7 @@ test('CLI 功能模块按会话配置接管 llm/stream，并保留默认 DSH 流
   assert.deepEqual(forwardedInput, {
     adapterId: 'fake',
     sessionId: 's1',
+    dispatchContext: {},
     messages: [
       { role: 'user', source: { kind: 'plugin', plugin: 'dsh-system-prompt', form: 'catalog' }, content: '不应发送给外部 Agent' },
       { role: 'user', source: { kind: 'user' }, content: '你好' },
@@ -3937,6 +3940,7 @@ test('CLI 功能模块解析 DSH 图片和文件附件并传给外部驱动', as
   assert.deepEqual(forwardedInput, {
     adapterId: 'codex',
     sessionId: 'codex-attachments',
+    dispatchContext: {},
     messages: [{
       role: 'user',
       content: [
