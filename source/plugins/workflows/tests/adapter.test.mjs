@@ -291,7 +291,7 @@ if (process.env.DSH_WORKFLOW_CONTRACT) {
       }
     })
     test('pinned '+profile+' crossDeepSeek asks without an agent or role tools',async t=>{
-      const dir = join(manifest.root,'src',profile==='mac'?'history-mac':'history-web','src')
+      const dir = join(hub,'source/plugins/history-catalog',profile==='mac'?'mac':'web','src')
       const {createDeepSeekSidechat} = await import(pathToFileURL(join(dir,'deepseek.mjs')))
       const {adapter,action,services,fresh,directory} = setup(t,{provider:'deepseek',mode:'operation'})
       services.llm.stream=async function* (request) {
