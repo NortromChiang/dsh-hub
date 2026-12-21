@@ -79,14 +79,30 @@ def _tree(rev,batch):
             scan(name.decode(),blob)
             SEEN.add(key)
 
+def load_private_words():
+    paths = set()
+    if os.environ.get('DSH_PRIVATE_WORDS'):
+        paths.add(os.environ['DSH_PRIVATE_WORDS'])
+    # An exported tarball has no repository-local Git configuration.
+    if (ROOT/'.git').exists():
+        r=subprocess.run(['git','config','--local','--path','--get','hub.privateWords'],
+                         cwd=ROOT,stdout=subprocess.PIPE,text=True)
+        if r.returncode not in (0,1):
+            raise ValueError('Cannot read the configured privacy dictionary')
+        if not r.returncode:
+            paths.add(r.stdout.rstrip('\n'))
+    for key in sorted(paths):
+        path=Path(key)
+        if not path.is_absolute() or path.resolve(strict=True)!=path or not path.is_file():
+            raise ValueError('Expected an absolute, regular privacy dictionary')
+        BLOCKED.extend(w.lower() for w in path.read_bytes().splitlines() if w)
+
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('mode',choices=['staged','history','files'])
     ap.add_argument('files',nargs='*',type=Path)
     args=ap.parse_args()
-    private=os.environ.get('DSH_PRIVATE_WORDS')
-    if private:
-        BLOCKED.extend(w.lower() for w in Path(private).read_bytes().splitlines() if w)
+    load_private_words()
     if args.mode=='staged':
         tree(None)
         for role in ('AUTHOR','COMMITTER'):

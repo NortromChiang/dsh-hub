@@ -24,3 +24,21 @@ class ExportTests(unittest.TestCase):
                 privacy.scan('file',b'LOCAL-Identifier')
         finally:
             privacy.BLOCKED.pop()
+
+    def test_repository_dictionary_without_shell_setup(self):
+        import os
+        import subprocess
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as wd, patch.dict(os.environ, {}, clear=False), patch.object(privacy,'BLOCKED',[]):
+            os.environ.pop('DSH_PRIVATE_WORDS',None)
+            root=Path(wd).resolve()
+            subprocess.run(['git','init','-q',root],check=True)
+            words=root/'local-only'
+            words.write_text('Test-Machine-Id\n')
+            subprocess.run(['git','-C',root,'config','--local','hub.privateWords',str(words)],check=True)
+            with patch.object(privacy,'ROOT',root):
+                privacy.load_private_words()
+                with self.assertRaises(ValueError):privacy.scan('subject',b'test-machine-id')
+                words.unlink()
+                with self.assertRaises(FileNotFoundError):privacy.load_private_words()
