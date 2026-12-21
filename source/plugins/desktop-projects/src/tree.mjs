@@ -1,0 +1,357 @@
+/** Project tree coordinator. The renderer selects identities, never hosts, ports, commands or RPC names. */
+import { spawn } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync, realpathSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { DatabaseSync } from 'node:sqlite'
+import { once } from 'node:events'
+
+const object = x => x !== null && typeof x === 'object' && !Array.isArray(x)
+const read = file => JSON.parse(readFileSync(file, 'utf8'))
+const wire = (value, max=512) => typeof value === 'string' && value.length > 0 && value.length <= max &&
+  !/[\x00-\x1f\x7f]/u.test(value)
+const fail = code => {throw new Error(code)}
+const sessionIdPattern = /^session-[a-f0-9]{8}-[a-f0-9]{4}-[45][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i
+
+const slug = x => typeof x==='string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(x)
+export function registeredProfiles(config, verifyOnly=false) {
+  if (verifyOnly === true && config?.localOnly === true && Array.isArray(config.hosts) &&
+      !config.hosts.length) return []
+  const remote=config?.remote
+  if (!object(config) || !Array.isArray(config.hosts) || !config.hosts.length ||
+      !Array.isArray(remote) || !remote.length || remote.length>999 ||
+      remote.some(p=>!object(p)||!slug(p.host)||['Mac','localhost','local'].includes(p.host)||
+        !slug(p.state)||!slug(p.validationPrefix)||!p.validationPrefix.startsWith(p.profile+'-')||
+        !p.validationPrefix.endsWith('-')||!/^r[1-9][0-9]{0,2}$/.test(p.profile)) ||
+      new Set(remote.map(p=>p.host)).size !== remote.length ||
+      !remote.every((_,i)=>remote.some(p=>p.profile==='r'+(i+1))) ||
+      new Set(config.hosts).size !== config.hosts.length) fail('invalid-tree-settings')
+  return config.hosts.map(host=>{
+    const spec=remote.find(p=>p.host===host)
+    if(!spec)fail('invalid-tree-settings')
+    return {host,profile:spec.profile}
+  })
+}
+
+// Membership still requires a registered workspace ID and the observer's
+// exact root. Only the known non-primary fixture for this profile is hidden.
+export function validationWorkspace({host,profile,projectId,workspaceId,path,primary},remote=[]) {
+  const spec=remote.find(p=>p.host===host&&p.profile===profile)
+  if(!spec||primary||!wire(workspaceId)||!wire(path,4096)||!path.startsWith('/'))return false
+  return ['codex','agy'].some(kind=>projectId===spec.validationPrefix+kind &&
+    path.endsWith('/.local/state/'+spec.state+'/'+kind+'-workspace'))
+}
+
+/**
+ * DSH desktop's native browser accepts loopback HTTP, not a Path on dsh-app.
+ * A single navigation ticket allows exactly one standard DSH launch redirect.
+ * Application code never receives a remote login URL in a JSON response.
+ */
+export async function handoff(origin, launch, valid, tickets, ttl=20_000) {
+  if (!/^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(origin) || !/^token=[a-zA-Z0-9_-]+$/.test(launch)) fail('invalid-navigation')
+  return browserTicket(valid,tickets,ttl,res=>{
+    res.writeHead(302,{Location:origin+'/?'+launch,Connection:'close'}).end()
+  })
+}
+
+const clientBatch = /^\/plugins\/\?\?(?:[@a-zA-Z0-9/._-]+\/client\.js,)*[@a-zA-Z0-9/._-]+\/client\.js&rev=[a-f0-9]{8,64}$/
+
+export function warmup(origin,batches,valid,tickets){
+  if (!/^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(origin) || !Array.isArray(batches) || !batches.length ||
+      batches.length>6 || batches.some(path=>!wire(path,16000)||!clientBatch.test(path)))return null
+  const urls=[...new Set(batches)].map(path=>origin+path)
+  // Fetch the revisioned factory scripts into this guest partition's HTTP cache.
+  // The bootstrap page never evaluates them or authenticates to the Remote Host.
+  const script=`Promise.all(${JSON.stringify(urls)}.map(href=>new Promise(resolve=>{
+    const link=document.createElement('link');link.rel='preload';link.as='script';link.href=href;
+    link.onload=()=>resolve(true);link.onerror=()=>resolve(false);document.head.append(link);
+  }))).then(results=>location.hash=results.every(Boolean)?'ready':'failed')`
+  const hash=createHash('sha256').update(script).digest('base64')
+  return browserTicket(valid,tickets,12_000,res=>{
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','X-Content-Type-Options':'nosniff',Connection:'close',
+      'Content-Security-Policy':`default-src 'none'; script-src '${'sha256-'+hash}' ${origin}; base-uri 'none'; frame-ancestors 'none'`})
+      .end('<!doctype html><meta charset="utf-8"><title>DSH</title><script>'+script+'</script>')
+  })
+}
+
+async function browserTicket(valid,tickets,ttl,reply){
+  if(tickets.size>=12)fail('invalid-navigation')
+  const path = '/open/' + randomUUID()
+  let authority, expires, used = false
+  const server = createServer((req,res)=>{
+    res.setHeader('Cache-Control','no-store')
+    res.setHeader('Referrer-Policy','no-referrer')
+    if (used || !valid() || req.method!=='GET' || req.url!==path || req.headers.host!==authority ||
+        req.socket.remoteAddress!=='127.0.0.1' || req.headers.origin ||
+        (req.headers['sec-fetch-mode'] && req.headers['sec-fetch-mode']!=='navigate') ||
+        req.headers['sec-fetch-site']==='cross-site') {
+      res.writeHead(404).end()
+      return
+    }
+    used = true
+    reply(res)
+    dispose()
+  })
+  function dispose(){
+    used = true
+    clearTimeout(expires)
+    server.close()
+    tickets.delete(dispose)
+  }
+  tickets.add(dispose)
+  server.requestTimeout = 5_000
+  server.headersTimeout = 5_000
+  server.listen(0,'127.0.0.1')
+  try { await once(server,'listening') }
+  catch {dispose();fail('navigation-unavailable')}
+  if (!valid()) { dispose();fail('connection-changed') }
+  authority = '127.0.0.1:'+server.address().port
+  expires = setTimeout(dispose,ttl)
+  expires.unref()
+  return 'http://'+authority+path
+}
+
+export function localProjects(settings) {
+  const config = read(settings.env.DSH_HISTORY_CATALOG_CONFIG)
+  const workspaces = read(join(settings.home,'storages/workspace.json')).tables.workspaces
+  let rows=[]
+  try {
+    const db = new DatabaseSync(join(settings.home,'desktop-projects/catalog/imports.sqlite'),{readOnly:true})
+    try {
+      rows = db.prepare("SELECT project_id,workspace_id,entry_key,session_id,json_extract(provenance,'$.vendor') vendor FROM history_imports WHERE phase='ready'").all()
+    } finally {db.close()}
+  } catch { /* Some configurations have no import ledger. */ }
+  return config.projects.flatMap(p=>{
+    const ws = workspaces[p.workspaceId]
+    const path = p.roots[0]
+    if (!ws || ws.path!==path) return []
+    let status='ready'
+    try {if(realpathSync(path)!==path)status='conflict'} catch {status='offline'}
+    const ids = new Set(ws.sessionIds)
+    const bindings = rows.filter(row=>row.project_id===p.projectId && row.workspace_id===p.workspaceId &&
+      ids.has(row.session_id)).map(row=>({sessionId:row.session_id,entryKey:row.entry_key,vendor:row.vendor}))
+    return [{host:'local',profile:'desktop',projectId:p.projectId,workspaceId:p.workspaceId,
+      primary:settings.map ? settings.map.local.some(x=>x.projectId===p.projectId&&
+        x.workspaceId===p.workspaceId&&p.roots.length===1&&x.path===path) : path===settings.repo,
+      title:ws.title,path,generation:'desktop',status,sessions:[],bindings,
+      providers:{codex:status==='ready',agy:status==='ready'}}]
+  })
+}
+
+export class RemoteProfile {
+  constructor(settings, spec, launch=spawn) {
+    this.settings=settings
+    this.spec=spec
+    this.launch=launch
+    this.tickets=new Set()
+    this.closed=false
+    this.attempt=0
+    this.entries=[]
+    this.state='connecting'
+    this.counter=0
+  }
+  start() {
+    if(this.closed || this.active)return
+    const {spec,settings}=this
+    this.state='connecting'
+    const args=['-B','-u',settings.connector,spec.host,spec.profile]
+    if(settings.tree.startIfAbsent!==false)args.push('--start-if-absent')
+    // Keep the WebView origin stable across transient disconnects. Never attach
+    // to another process if something has taken the previous listener.
+    if(this.port)args.push('--local-port',String(this.port))
+    const child=this.launch('/usr/bin/python3',args,{cwd:settings.repo,env:settings.child,stdio:['pipe','pipe','ignore']})
+    const conn={child,requests:new Map(),generation:randomUUID()}
+    this.active=conn
+    child.stdin.on('error',()=>this.drop(conn))
+    child.once('error',()=>this.drop(conn))
+    child.once('exit',code=>this.drop(conn,code===23?'conflict':'offline'))
+    conn.timeout=setTimeout(()=>this.drop(conn),70_000)
+    const lines=createInterface({input:child.stdout})
+    lines.on('line',line=>{
+      if(this.active!==conn)return
+      let data
+      try{data=JSON.parse(line)} catch {return this.drop(conn)}
+      if(!conn.origin){
+        if(!Number.isInteger(data?.port)||data.port<1024||data.port>65535||(this.port&&data.port!==this.port))return this.drop(conn,'conflict')
+        this.port=data.port
+        clearTimeout(conn.timeout)
+        conn.origin='http://127.0.0.1:'+data.port
+        conn.batches=data.batches
+        void this.sync(conn)
+        return
+      }
+      const pending=conn.requests.get(data?.id)
+      if(!pending || !object(data.value)) return this.drop(conn,data?.error==='conflict'?'conflict':'offline')
+      conn.requests.delete(data.id)
+      clearTimeout(pending.timeout)
+      pending.resolve(data.value)
+    })
+  }
+  call(conn, request) {
+    if(!conn?.origin || this.active!==conn || conn.requests.size>=10)fail('connection-unavailable')
+    const id=++this.counter
+    return new Promise((resolve,reject)=>{
+      const timeout=setTimeout(()=>this.drop(conn),request.action==='history'?75_000:24_000)
+      conn.requests.set(id,{resolve,reject,timeout})
+      conn.child.stdin.write(JSON.stringify({...request,id})+'\n')
+    })
+  }
+  async sync(conn) {
+    try {
+      const data=await this.call(conn,{action:'tree'})
+      if(this.active!==conn)return
+      if(!Array.isArray(data.projects)||!data.projects.length||!object(data.providers))return this.drop(conn)
+      if(data.projects.filter(p=>p.primary).length!==1 ||
+         data.projects.some(p=>!wire(p.projectId)||!wire(p.workspaceId)||!wire(p.path,4096)||
+           !Array.isArray(p.sessions)||!Array.isArray(p.bindings))) return this.drop(conn,'conflict')
+      const {host,profile}=this.spec
+      this.entries=data.projects.map(p=>({host,profile,projectId:p.projectId,workspaceId:p.workspaceId,
+        hiddenValidation:validationWorkspace({...p,host,profile},this.settings.tree.remote)&&
+          !(this.settings.verifyOnly===true && this.settings.tree.showValidation===true),
+        title:p.title,path:p.path,primary:p.primary===true,generation:conn.generation,status:'ready',
+        providers:{codex:data.providers.codex===true,agy:data.providers.agy===true},
+        sessions:p.sessions,bindings:p.bindings}))
+      this.state='ready'
+      this.attempt=0
+      conn.timer=setTimeout(()=>void this.sync(conn),3_000)
+    } catch {this.drop(conn)}
+  }
+  drop(conn,state='offline') {
+    if(!conn || this.active!==conn)return
+    this.active=null
+    this.state=state
+    clearTimeout(conn.timer)
+    clearTimeout(conn.timeout)
+    for(const fn of this.tickets)fn()
+    for(const pending of conn.requests.values()){
+      clearTimeout(pending.timeout)
+      pending.reject(new Error('connection-changed'))
+    }
+    conn.requests.clear()
+    conn.child.stdin.end()
+    if(conn.child.exitCode===null && !conn.child.signalCode)conn.child.kill('SIGTERM')
+    if(!this.closed){
+      const wait=state==='conflict'?60_000:Math.min(60_000,1500*2**Math.min(this.attempt++,6))
+      this.retry=setTimeout(()=>this.start(),wait+Math.random()*350)
+    }
+  }
+  close(){
+    this.closed=true
+    clearTimeout(this.retry)
+    this.drop(this.active)
+  }
+  snapshot(){
+    if(this.state==='ready')return this.entries
+    if(!this.entries.length)return [{...this.spec,primary:true,title:this.spec.host,
+      status:this.state,providers:{codex:false,agy:false},sessions:[],bindings:[]}]
+    return this.entries.map(p=>({...p,status:this.state,providers:{codex:false,agy:false},
+      sessions:p.sessions.map(s=>({...s,running:null,pending:null}))}))
+  }
+  async dispatch(data){
+    const conn=this.active
+    const match=this.entries.find(p=>p.projectId===data.projectId)
+    const valid=()=>!!conn && conn===this.active && this.state==='ready' && match &&
+      data.generation===conn.generation && this.entries.some(p=>p.workspaceId===match.workspaceId && p.projectId===match.projectId)
+    if(!valid() || (data.workspaceId!==undefined && match.workspaceId!==data.workspaceId))fail('connection-changed')
+    const selection={projectId:match.projectId,workspaceId:match.workspaceId}
+    if(data.action==='task-event'){
+      const {sessionId,eventId,op}=data
+      if(data.workspaceId!==match.workspaceId||!sessionIdPattern.test(sessionId)||!match.sessions.some(s=>s.sessionId===sessionId)||
+        !/^[a-f0-9]{64}$/.test(eventId)||!['read','archive','claim','banner','submitted','dismissed','suppressed'].includes(op))
+        fail('invalid-request')
+      const result=await this.call(conn,{...selection,action:'task-event',sessionId,eventId,op})
+      if(!valid())fail('connection-changed')
+      if(result?.error)fail('unavailable')
+      return result
+    }
+    if(data.action==='warm'){
+      if(data.workspaceId!==match.workspaceId || Object.keys(data).some(k=>
+        !['action','host','profile','projectId','workspaceId','generation'].includes(k)))fail('invalid-request')
+      return {src:await warmup(conn.origin,conn.batches,valid,this.tickets)}
+    }
+    if(data.action==='history'){
+      const r=data.request
+      if(r?.action==='search'){
+        const {query,field,keys,cursor,messages,verify}=r
+        const allowed=()=>this.entries.some(p=>p.projectId===match.projectId&&p.workspaceId===match.workspaceId&&
+          !p.hiddenValidation&&p.path===match.path&&keys.every(key=>/^[a-f0-9]{64}$/.test(key)||
+            sessionIdPattern.test(key)&&p.sessions.some(s=>s.sessionId===key)))
+        if(data.workspaceId!==match.workspaceId||!wire(query,128)||!query.trim()||
+            (messages!==undefined&&(messages!==true||r.locate!==true))||
+            (verify!==undefined&&(verify!==true||messages!==true||cursor||query!=='?'))||
+            !['all','text','file','branch','side'].includes(field)||!Array.isArray(keys)||!keys.length||keys.length>(messages?128:16)||
+            keys.some(key=>!wire(key,64))||new Set(keys).size!==keys.length||
+            (cursor!==undefined&&(!wire(cursor,36)||!/^[a-f0-9-]{36}$/.test(cursor)))||!allowed())fail('invalid-request')
+        const result=await this.call(conn,{...selection,action:'history',search:{query,field,keys,cursor,...(r.locate===true?{locate:true}:{}),...(messages?{messages}:{}),...(verify?{verify}:{})}})
+        if(!valid()||!allowed())fail('connection-changed')
+        if(result.error||!Array.isArray(result.hits)||result.hits.length>(messages?(keys.length>16?256:64):keys.length)||
+           (verify&&result.hits.length)||
+           (messages&&(!result.proofs||Object.entries(result.proofs).some(([key,v])=>!keys.includes(key)||!/^[a-f0-9]{64}$/.test(v))||
+              !Array.isArray(result.failed)||result.failed.some(k=>!keys.includes(k))||
+              !Number.isInteger(result.processed)||result.processed<0||result.processed>keys.length))||
+           result.hits.some(hit=>!keys.includes(hit?.key)||!wire(hit.snippet,256)||!['text','file','branch','side'].includes(hit.field)||
+             (messages&&(!['main','native','side','review'].includes(hit.source)||!/^[a-f0-9]{24}$/.test(hit.matchId)||
+               !hit.locator||hit.owner!==undefined&&(!sessionIdPattern.test(hit.owner)||!match.sessions.some(s=>s.sessionId===hit.owner))))||
+             (hit.locator!==undefined&&(!wire(hit.locator,36)||!/^[a-f0-9-]{36}$/.test(hit.locator)))))
+          fail('history-unavailable')
+        return result
+      }
+      if(r?.action==='status' && Array.isArray(r.entryKeys) && r.entryKeys.length<=50 &&
+        r.entryKeys.every(k=>wire(k,4096))){
+        const known=new Map(match.bindings.map(b=>[b.entryKey,b]))
+        return {results:r.entryKeys.map(entryKey=>known.has(entryKey)
+          ? {...known.get(entryKey),status:'ready'} : {entryKey,status:'unbound'})}
+      }
+      if(r?.action!=='list' || !Number.isInteger(r.limit??50) || (r.limit??50)<1 || (r.limit??50)>50 ||
+         (r.cursor!=null && !wire(r.cursor,16384))) fail('invalid-request')
+      const result=await this.call(conn,{...selection,action:'history',limit:r.limit??50,cursor:r.cursor,...(r.finder===true?{finder:true}:{}),
+        ...(!r.cursor && r.refresh===true?{refresh:true}:{})})
+      if(!valid())fail('connection-changed')
+      if(result.error||!Array.isArray(result.entries))fail('history-unavailable')
+      return result
+    }
+    if(data.action==='window'){
+      const spec=this.settings.tree.remote?.find(p=>p.host===this.spec.host)
+      const stage=spec?Number(spec.profile.slice(1)):0
+      if(stage<1||this.spec.profile!=='r'+stage||match.workspaceId!==data.workspaceId||
+        !['workspace','account'].includes(data.page))fail('invalid-request')
+      // Resolve again after startup and issue the one-time frame navigation
+      // only when the requested signed window is ready. No address crosses IPC.
+      return {stage,valid}
+    }
+    if(data.action!=='frame')fail('invalid-request')
+    const channel=randomUUID()
+    const reuse=data.reuse===true
+    const result=await this.call(conn,{...selection,action:'frame',channel,reuse})
+    if(!valid())fail('connection-changed')
+    if(result.error)fail('guest-unavailable')
+    const origin=conn.origin
+    const src=reuse?'':await handoff(origin,result.launch,valid,this.tickets)
+    return {origin,src,channel}
+  }
+}
+
+export function createTree(settings,launch=spawn){
+  const profiles=registeredProfiles(settings.tree,settings.verifyOnly||settings.map===null).map(spec=>new RemoteProfile(settings,spec,launch))
+  for(const profile of profiles)profile.start()
+  return {
+    close(){for(const profile of profiles)profile.close()},
+    async request(data){
+      if(data.action==='tree'){
+        let projects=[]
+        try{projects=localProjects(settings)}catch{/* Local workspaces remain visible via the native controller. */}
+        const remote=profiles.flatMap((p,i)=>p.snapshot().map(row=>({...row,displayOrder:i})))
+        const local=projects.map((p,i)=>{
+          const index=settings.map?.local.findIndex(x=>x.workspaceId===p.workspaceId)??-1
+          return {...p,displayOrder:profiles.length+(index<0?i:index)}
+        })
+        return {projects:local.concat(remote)}
+      }
+      const target=profiles.find(p=>p.spec.host===data.host && p.spec.profile===data.profile)
+      if(!target)fail('invalid-request')
+      return target.dispatch(data)
+    },
+  }
+}
