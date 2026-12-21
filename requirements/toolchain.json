@@ -1,0 +1,10 @@
+{
+  "platform": "darwin-arm64",
+  "macOS": "27.0.1 (26A434)",
+  "deepseekHarness": "0.3.0-rc.4",
+  "node": "24.22.3",
+  "npm": "11.19.1",
+  "python": ">=3.9",
+  "codex": "0.179.0",
+  "agy": "1.6.0"
+}
