@@ -71,10 +71,30 @@ function lastInput({state,user,events}) {
   return {}
 }
 
+// rc.4 removes the pending message before assembling the first model request.
+// Until user/message is recorded, suffix() can still contain the previous turn.
+// Only recognize an exact next-turn enqueue/start/claim as in transit. It is
+// neither a reply nor sufficient authority to cancel an active turn.
+function claimedInput({state,user,events},requestId,prompt) {
+  if (!state.running || !own(prompt) || user?.data.source.rpcId === requestId) return false
+  const [put,start,take] = events.slice(-3)
+  if (put?.type !== 'agent/inbox/spliced' || start?.type !== 'turn/start' ||
+      take?.type !== 'agent/inbox/spliced') return false
+  const a = put.data, b = take.data
+  if (![a,b].every(x => x.target === 'next-turn' && x.start === 0 && x.outcome === undefined) ||
+      (a.removedCount ?? 0) !== 0 || a.inserted?.length !== 1 ||
+      b.removedCount !== 1 || b.inserted?.length !== 0) return false
+  const m = a.inserted[0]
+  if (!own(m?.id) || m.role !== 'user' || m.source?.kind !== 'user' || m.source.rpcId !== requestId ||
+      m.content?.length !== 1 || m.content[0].type !== 'text' || m.content[0].text !== prompt) return false
+  return user ? events.at(-4)?.type === 'turn/end' : events.slice(0,-3).every(e=>e.type === 'model/selection')
+}
+
 function classify(view, requestId, route, prompt) {
   const {state, user, events} = view
   const queued = state.queue?.filter(q => q.placement !== 'context') ?? []
   if (queued.some(q => q.rpcId !== requestId) || queued.length > 1) return conflict('OTHER_INPUT')
+  if (!queued.length && claimedInput(view,requestId,prompt)) return {status:'queued'}
   const last = lastInput(view)
   if (last.requestId === requestId && prompt !== undefined) {
     const content = (queued[0] ?? user?.data)?.content

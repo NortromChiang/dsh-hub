@@ -115,6 +115,64 @@ function setup(binding = agy) {
   return {d,ctx,project,services,ctl,calls,selection,saved,state,agent,catalog,events,create,send,inspect,emit,begin,answer,end}
 }
 
+async function claimed(previous=false) {
+  const f=setup()
+  await f.create()
+  if(previous){
+    f.begin('previous')
+    f.events.at(-3).data.content=content('上一轮设计')
+    f.answer(); f.end()
+  }
+  await f.send()
+  f.state.queue=[]
+  f.state.running=true
+  f.agent.status='running'
+  f.emit('turn/start',{turn:2})
+  f.emit('agent/inbox/spliced',{target:'next-turn',start:0,removedCount:1,inserted:[]})
+  return f
+}
+
+test('rc.4 claim before user/message stays queued even after slow admission in a reused window',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:1000})
+  for(const previous of [false,true]){
+    const f=await claimed(previous)
+    t.mock.timers.tick(10431)
+    const check=()=>f.d.inspect(sessionId,requestId,agy,prompt)
+    assert.equal((await check()).status,'queued')
+    f.emit('step/start',{turn:2,step:1})
+    assert.equal((await nativeDriver(f.ctx).inspect(sessionId,requestId,agy,prompt)).status,'queued')
+    assert.equal((await f.d.cancel(sessionId,requestId)).accepted,false)
+    await f.send()
+    assert.equal(f.calls.filter(x=>x==='prompt').length,1)
+    f.emit('user/message',user())
+    assert.equal((await check()).status,'running')
+    f.answer('第二轮',2);f.end('completed',2)
+    assert.equal((await check()).text,'第二轮')
+  }
+})
+
+test('a claim cannot hide changed input, another turn, or a cancelled or inactive request',async()=>{
+  for(const change of [
+    f=>{f.state.running=false},
+    f=>{f.events.at(-1).data.outcome='canceled'},
+    f=>{f.events.at(-3).data.inserted[0].source.kind='retry'},
+    f=>{f.events.at(-3).data.inserted[0].source.rpcId='manual'},
+    f=>{f.events.at(-3).data.inserted[0].content=content('edited')},
+    f=>{f.events.at(-3).data.inserted[0].content.push({type:'image'})},
+    f=>{f.events.at(-3).data.inserted.push(user('another'))},
+    f=>{f.events.at(-3).data.target='steering'},
+    f=>f.emit('turn/start',{turn:3}),
+    f=>f.emit('turn/end',{turn:2,reason:{kind:'completed'}}),
+    f=>f.emit('model/selection',{model:'other'}),
+    f=>f.emit('agent/inbox/spliced',{inserted:[user('manual')]}),
+  ]){
+    const f=await claimed(true)
+    change(f)
+    assert.ok(['unknown','interference'].includes((await f.d.inspect(sessionId,requestId,agy,prompt)).status))
+    assert.equal((await f.d.cancel(sessionId,requestId)).accepted,false)
+  }
+})
+
 test('joint role requests never fall back to the available Sol ultra binding',async()=>{
   const f=setup(codex)
   for(const [model,code] of [['GPT 6.3 Astra ultra','MODEL_UNAVAILABLE'],['GPT 6.2 Sol low','EFFORT_UNAVAILABLE']]){
