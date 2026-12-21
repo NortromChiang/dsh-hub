@@ -218,6 +218,14 @@
     el.open = open
     return el
   }
+  function fullEvidence(item) {
+    return item.fullSummary ? fold('查看完整结论和验证依据',box('inset message',item.fullSummary),'evidence-'+item.actionId,false) : null
+  }
+  function returnReason(reason,id) {
+    if (!reason) return null
+    if (reason.length<=1600) return box('message',reason)
+    return box('message',reason.slice(0,480)+'…',fold('查看完整退回依据',box('inset message',reason),'return-'+id,false))
+  }
 
   function mount(container, opts) {
     const { workspaceId, sessionId, rpc = post } = opts
@@ -528,7 +536,8 @@
       const log = box('')
       if (!rows?.length) log.append(small('还没有可显示的消息。'))
       for (const message of rows ?? []) {
-        log.append(box('bubble'+(message.role==='user'?' you':''),small(label(message.role || id)),box('message',String(message.text??''))))
+        log.append(box('bubble'+(message.role==='user'?' you':''),small(label(message.role || id)),box('message',String(message.text??'')),
+          message.kind==='return' ? returnReason(message.reason,message.actionId) : null))
       }
       return log
     }
@@ -625,7 +634,7 @@
           const stage=offer.role==='accept'
           main.append(node('h3','',(stage?'阶段 ':'任务 ')+offer.target+' 额外返工'),
             box('bubble',bold('最后一次'+label(offer.role)+'退回'),box('message',offer.text),
-              offer.reason?box('message',offer.reason):small('无单独理由，请核对原窗口。')),
+              returnReason(offer.reason,offer.returnId) || small('无单独理由，请核对原窗口。')),
             notice((stage?'整个阶段将从首项设计开始，逐项重新开发和评审。':'当前任务将重新开发并独立评审。')+
               '仍须通过阶段验收。本次可能修改文件并消耗额度。',true),
             note,node('label','',ack,'我已核对退回依据和文件，接受风险，仅授权本次返工。'),send)
@@ -707,7 +716,7 @@
       for (const item of [...checks].reverse()) {
         const result = box('log',box('spread',bold([item.taskId||item.stageId,label(item.role)].filter(Boolean).join(' · ')),
           pill(item.source==='native'?'回执与清单已核对':'退出码 '+(item.exitCode ?? '待核对'),!item.ok)),
-          box('message',item.summary),small('SHA-256　'+item.hash),box('muted',item.path||item.manifest?.map(x=>x.name).join('、')||''))
+          box('message',item.summary),fullEvidence(item),small('SHA-256　'+item.hash),box('muted',item.path||item.manifest?.map(x=>x.name).join('、')||''))
         results.append(result)
       }
       const decisions = run.decisions ?? []

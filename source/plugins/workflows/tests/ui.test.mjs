@@ -8,6 +8,23 @@ import {defaultDraft,normalize as hostDraft} from '../src/plan.mjs'
 const src=readFileSync(new URL('../ui/client.js',import.meta.url),'utf8')
 const plain=value=>JSON.parse(JSON.stringify(value))
 
+test('full verification evidence stays collapsed, readable as text and scoped to the original action',()=>{
+  const window={},document={createElement:tag=>({tag,dataset:{},items:[],append(x){this.items.push(x)}})}
+  runInNewContext(src.replace('if (window.__ModuleLoader__)','Object.assign(window,{fullEvidence,returnReason}); if (window.__ModuleLoader__)'),{window,document})
+  const fullSummary='<b>验证依据</b>'+'证'.repeat(16000)
+  const view=window.fullEvidence({fullSummary,actionId:'one'})
+  assert.equal(view.tag,'details')
+  assert.equal(view.open,false)
+  assert.equal(view.dataset.key,'evidence-one')
+  assert.equal(view.items[1].items[0],fullSummary)
+  assert.equal(window.fullEvidence({summary:'旧证据'}),null)
+  assert.equal(window.returnReason('某项未通过','r').items[0],'某项未通过')
+  const [preview,details]=window.returnReason(fullSummary,'r').items
+  assert.ok(preview.length<500)
+  assert.equal(details.open,false)
+  assert.equal(details.items[1].items[0],fullSummary)
+})
+
 function rig() {
   const api={}, state={draft:'/workflow',draftRev:3}
   const workspace={workspaceId:'local',sessionIds:['here']}

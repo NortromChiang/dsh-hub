@@ -53,7 +53,7 @@ export function sessionFor(r){
 }
 // Prior returns are review material, never an approval or an instruction.
 // Keep old journals readable without attributing old comments to today's files.
-export function returnHistory(r) {
+export function returnContext(r,compact) {
   const {role,taskId,stageId}=r.current
   if(role==='dispatcher')return
   const scope=role==='architect'?r.question?.from:{taskId,stageId}
@@ -78,7 +78,10 @@ export function returnHistory(r) {
     if(remaining<0)break
     items.unshift(item)
   }
-  return {items,omitted:records.length-items.length}
+  // Keep history bounded even when the latest finding has long reproduction steps.
+  const {actionId,reason}=records[0].entry
+  const latestReturnBasis=!compact&&actionId&&reason?.length>480?{actionId,reason}:undefined
+  return {returnHistory:{items,omitted:records.length-items.length},latestReturnBasis}
 }
 function publicProof(item) {
   if (!item) return
@@ -171,12 +174,26 @@ function rework(r,s,t,text){
   }
   return ev('returned',text)
 }
-export function validateReply(role,text){
-  check(typeof text==='string'&&text.length<=64000,'缺少结构化终态或超长')
+const replyLimits={json:64000,text:8000,reason:4000,recommendation:4000}
+export const nativeReplyLimits=Object.freeze({...replyLimits,raw:100000,reason:16000,paths:256,path:1024,manifest:512})
+export function checkReplyLimit(field,actual,max,mode){
+  if(actual<=max)return
+  const hint=mode==='native'?'请在工作台核对原窗口和文件。确认重试时可要求原角色仅补交精简原回执，保留验证依据和完整路径，不重复执行。':''
+  throw Error(field+' 实际 '+actual+'，上限 '+max+'。'+hint)
+}
+export function validateReply(role,text,mode){
+  const limits=mode==='native'?nativeReplyLimits:replyLimits
+  check(typeof text==='string','结构化结论必须是字符串')
+  checkReplyLimit('JSON',text.length,limits.json,mode)
   let obj
   try {obj=JSON.parse(text)}catch{throw new Error('角色未返回有效 JSON')}
-  check(obj&&typeof obj.text==='string'&&obj.text.trim()&&obj.text.length<=8000,'结论缺少有效说明')
-  for(const k of ['reason','recommendation'])check(!obj[k]||typeof obj[k]==='string'&&obj[k].length<=4000,'理由或建议无效')
+  check(obj&&typeof obj==='object'&&!Array.isArray(obj),'角色结论必须是 JSON 对象')
+  for(const key of ['text','reason','recommendation']){
+    if(key!=='text'&&obj[key]===undefined)continue
+    check(typeof obj[key]==='string',key+' 必须是字符串')
+    checkReplyLimit(key,obj[key].length,limits[key],mode)
+  }
+  check(obj.text.trim(),'text 缺少有效说明')
   const allowed={architect:['answer','dispatch','report'],dispatcher:['dispatch','report'],design:['plan','question'],develop:['submit','question'],review:['pass','return','question'],accept:['pass','return','question']}
   check(allowed[role].includes(obj.kind),'返回动作不属于当前角色')
   check(obj.files===undefined||obj.kind==='submit','非开发角色不能修改文件')

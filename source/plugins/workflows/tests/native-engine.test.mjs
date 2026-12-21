@@ -452,16 +452,19 @@ test('long returns have an explicit truncation marker and do not expose technica
   await f.stage('design','plan')
   f.write('out','v1')
   await f.stage('develop','submit',{paths:['out']})
-  await f.stage('review','return',{text:'x'.repeat(7900),reason:'y'.repeat(3900)})
+  const reason='y'.repeat(15990)+'最后一项应复验'
+  await f.stage('review','return',{text:'x'.repeat(7900),reason})
   f.write('out','v2')
   await f.stage('develop','submit',{paths:['out']})
   const prior=f.last().context.returnHistory
   assert.equal(prior.items[0].truncated,true)
   assert.ok(JSON.stringify(prior).length<8192)
+  assert.deepEqual(f.last().context.latestReturnBasis,{actionId:prior.items[0].actionId,reason})
   await f.stage('review','pass')
   await f.stage('accept','pass')
   await f.stage('dispatcher','report')
   assert.equal(f.last().context.returnHistory,undefined)
+  assert.equal(f.last().context.latestReturnBasis,undefined)
 })
 
 test('the first in-flight design activates only its stage, even before its first reply',async t=>{
@@ -650,4 +653,71 @@ test('legacy returns without snapshot metadata require a matching original nativ
   const granted=await f.control('authorizeRework',grant(run))
   assert.equal(granted.current.role,'develop')
   assert.equal(granted.phase,'running')
+})
+
+test('a long native submission preserves all 83 files and the tail of its verification through acceptance',async t=>{
+  const f=await fixture(t)
+  await f.stage('architect','dispatch')
+  await f.stage('design','plan')
+  const dev=await f.dispatch('develop')
+  for(const hint of ['text 8000','reason 16000','recommendation 4000','64000','100000','paths','deletedPaths','256','1024'])
+    assert.ok(dev.prompt.includes(hint),hint)
+  const paths=Array.from({length:83},(_,i)=>'check-'+i+'.txt')
+  for(const name of paths)f.write(name,'fixture')
+  const text='结'.repeat(1226), reason='证'.repeat(4135-'最后一项通过'.length)+'最后一项通过'
+  const submitted=await f.settle(receipt('submit',{text,reason,paths}))
+  assert.equal(submitted.phase,'running',submitted.reason)
+  assert.equal(submitted.current.role,'review')
+  assert.equal(submitted.evidence[0].manifest.length,83)
+  assert.ok(submitted.evidence[0].summary.length<=1600)
+  assert.match(submitted.evidence[0].summary,/摘要/)
+  assert.ok(submitted.evidence[0].fullSummary.endsWith(reason))
+  await f.restart()
+  const review=await f.dispatch('review')
+  assert.ok(review.context.implementation.endsWith(reason))
+  assert.equal(review.context.files.length,83)
+  await f.settle(receipt('pass',{reason}))
+  const accept=await f.dispatch('accept')
+  assert.ok(accept.context.stageResults[0].outcome.endsWith(reason))
+  assert.ok(accept.context.stageResults[0].review.endsWith(reason))
+  await f.settle(receipt('pass',{reason}))
+  const done=await f.stage('architect','report')
+  assert.equal(done.phase,'completed')
+  assert.ok(done.evidence.every(p=>p.fullSummary.endsWith(reason)))
+})
+
+test('long multi-task evidence falls back to labeled summaries within the handoff budget',async t=>{
+  const f=await fixture(t,{text:'A1 A2 B1',stages:[{id:'S',tasks:['A1','A2','B1']}]})
+  const reason='依据'.repeat(7998)+'末项通过',text='完成'.repeat(4000)
+  await f.stage('architect','dispatch')
+  for(const id of ['A1','A2','B1']){
+    await f.stage('design','plan')
+    f.write(id,'file')
+    await f.stage('develop','submit',{text,reason,paths:[id]})
+    await f.stage('review','pass',{text,reason})
+  }
+  const accept=await f.dispatch('accept')
+  assert.ok(accept.prompt.length<=100000)
+  assert.equal(accept.context.stageResults.length,3)
+  for(const d of accept.context.stageResults){
+    assert.match(d.outcome,/末项通过.*摘要/)
+    assert.match(d.review,/末项通过.*摘要/)
+  }
+  assert.ok((await f.get()).evidence.every(p=>p.fullSummary.endsWith(reason)))
+})
+
+test('a long reply error explains how to resubmit only the receipt and cannot advance the task',async t=>{
+  const f=await fixture(t)
+  await f.stage('architect','dispatch')
+  await f.stage('design','plan')
+  f.write('out','fixture')
+  const stopped=await f.stage('develop','submit',{reason:'长'.repeat(16001),paths:['out']})
+  assert.equal(stopped.phase,'blocked')
+  assert.equal(stopped.evidence.length,0)
+  assert.match(stopped.reason,/reason.*16001.*16000.*仅补交精简原回执/)
+  const text='原文件已核对，仅补交精简原回执，不重复执行'
+  await f.control('recheck',{confirm:true,text})
+  const next=await f.stage('develop','submit',{reason:'实际验证结果',paths:['out']})
+  assert.equal(f.last().context.userInstructions.at(-1),text)
+  assert.equal(next.current.role,'review')
 })
