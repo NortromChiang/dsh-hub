@@ -363,28 +363,61 @@ test('Claude does not subtract one user turn\'s accounting from the next turn or
 const runtime = process.env.CODINGNS_STAGE0_RUNTIME_DIR
   ?? join(homedir(), '.local/share/codingns/deepseek-harness/0.2.1-alpha.3/node_modules/@deepseek-ai')
 test('real DSH billing projection records the Claude multi-model turn aggregate exactly once', { skip: !existsSync(join(runtime, 'dsh-token-meter/lib/index.js')) }, async () => {
-  const [{ Context }, { SessionProjectionRegistry }, { Session }, { TokenMeter }] = await Promise.all([
-    'cordis/lib/index.js', 'dsh-session-projection/lib/index.js', 'dsh-session/lib/index.js', 'dsh-token-meter/lib/index.js',
-  ].map(path => import(pathToFileURL(join(runtime, path)).href)))
-  const ctx = new Context(), projections = new SessionProjectionRegistry(ctx)
-  new TokenMeter(ctx)
+  const load = (name: string) => import(pathToFileURL(join(runtime, name, 'lib/index.js')).href)
+  const [{ Context, Service }, { SessionProjectionRegistry }, api, { TokenMeter }] = await Promise.all([
+    'cordis', 'dsh-session-projection', 'dsh-session', 'dsh-token-meter',
+  ].map(load))
+  const ctx = new Context()
+  const legacy = typeof api.Session === 'function'
+  const data = legacy ? undefined : new (await load('dsh-session-data-persisted')).PersistedSessionDataService(ctx)
+  const projections = new SessionProjectionRegistry(ctx)
+  const meter = new TokenMeter(ctx)
+  if (!legacy) await meter[Service.init]()
   const replay = replayDriver([multiModelToolTranscript()])
   const registry = new CodingNsCliAdapterRegistry([replay.driver])
   try {
     const result = await settle(registry)
-    const session = new Session('claude-accounting-fixture')
+    const id = 'claude-accounting-fixture'
+    const Session = api.Session ?? (await load('dsh-session-store')).Session
+    const session = legacy ? new Session(id) : Session.fromData(await data.create(id), { mode: 'create' })
     session.append('turn/start', { turn: 1 })
     const bridge = createCodingNsNativeSessionBridge({ get: (key: string) => key === 'sessions' ? { get: () => session, list: () => [session] } : undefined } as never)
     for (const { step, usage } of result.settlements) {
       session.append('step/start', { turn: 1, step })
       assert.equal(bridge.appendUsageSample?.(session.id, usage as never), true)
-      session.append('assistant/message', { turn: 1, step, message: { role: 'assistant', content: [] }, stream: [], usage }, { surfaceOp: 'append' })
+      const message = legacy ? { role: 'assistant', content: [] } : {
+        role: 'assistant', content: [], id: `fixture-${step}`,
+        source: { kind: 'model', provider: 'codingns-external', model: 'external-agent' },
+      }
+      session.append('assistant/message', { turn: 1, step, message, stream: [], usage }, { surfaceOp: 'append' })
       session.append('step/end', { turn: 1, step })
     }
     const expected = { uncachedInputTokens: 300, outputTokens: 171, cacheReadTokens: 100, cacheWriteTokens: 15 }
     assert.deepEqual(projections.snapshot(session).values.tokenUsage, expected)
-    const checkpoint = JSON.parse(JSON.stringify(projections.checkpoint(session)))
-    assert.deepEqual(projections.viewCheckpoint(checkpoint).tokenUsage, expected)
-    assert.deepEqual(projections.restore({}, session.snapshotEvents(), 0, session.header, 0).snapshot.values.tokenUsage, expected)
+    if (legacy) {
+      const checkpoint = JSON.parse(JSON.stringify(projections.checkpoint(session)))
+      assert.deepEqual(projections.viewCheckpoint(checkpoint).tokenUsage, expected)
+      assert.deepEqual(projections.restore({}, session.snapshotEvents(), 0, session.header, 0).snapshot.values.tokenUsage, expected)
+    } else {
+      // Since DSH 0.3, checkpoint encoding and replay reside in separate services.
+      // Keep the session detached and replace only storage with a JSON round trip.
+      const { SessionProjectionCache } = await load('dsh-session-projection-cache')
+      const records = new Map<string, unknown>()
+      const table = {
+        get: (key: string) => records.get(key),
+        put: (key: string, value: unknown) => records.set(key, JSON.parse(JSON.stringify(value))),
+      }
+      ctx.provide('sessions')
+      ctx.set('sessions', { get: () => undefined })
+      ctx.provide('storageDomain')
+      ctx.set('storageDomain', { open: async () => ({ table: () => table, close: () => {} }) })
+      const cache = new SessionProjectionCache(ctx, {})
+      await cache[Service.init]()
+      await cache.write(session)
+      assert.deepEqual(projections.getProjectionsFromCache(session.header).values.tokenUsage, expected)
+      const seed = await session.readonlyView().readEvents()
+      const restored = Session.fromData(await data.create(session.header, { seed }), { mode: 'restore' })
+      assert.deepEqual(projections.getProjections(restored).values.tokenUsage, expected)
+    }
   } finally { await registry.dispose() }
 })
