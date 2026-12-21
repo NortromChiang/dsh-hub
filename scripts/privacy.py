@@ -14,7 +14,7 @@ PATTERNS = [
     rb'(?i)-----BEGIN (?:OPENSSH |RSA |EC |DSA )?PRIVATE KEY-----',
     rb'(?<![\w])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{60,}|sk-[a-zA-Z0-9_-]{36,})',
     rb'(?i)https?://[^/\s:@]+:[^/\s@]+@',
-    rb'(?i)(?:/Users/|/home/|/data/)[a-z0-9._-]+/',
+    rb'(?i)(?<![\w.-])(?:/Users/|/home/|/data/)(?!build/)[a-z0-9._-]+/',
 ]
 FORBIDDEN = re.compile(r'(^|/)(\.git|\.env(?:\..*)?|node_modules|dsh\.local\.toml|\.DS_Store)(/|$)|\.(?:key|pem|sqlite\w*|db|log)$',re.I)
 BLOCKED = []
