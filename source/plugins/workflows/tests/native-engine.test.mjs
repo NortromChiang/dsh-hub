@@ -425,6 +425,26 @@ test('returned evidence survives a restart, a revised candidate and a second tas
   assert.equal(both[1].hash,(await f.get()).stages[0].tasks[1].candidate.hash)
 })
 
+test('dispatcher rework receives every finding in the structured conclusion, without copying surrounding chat',async t=>{
+  const f=await fixture(t,{mode:'dispatcher'})
+  await f.stage('dispatcher','dispatch')
+  await f.stage('design','plan')
+  f.write('out','v1')
+  await f.stage('develop','submit',{paths:['out']})
+  const review=await f.dispatch('review')
+  assert.match(review.prompt,/text 列全返工项/)
+  const fields={text:'修正格式，补上依赖扫描',reason:'新增文件未检查。用两类 import 语句验证漏报。'}
+  const answer=receipt('return',fields)
+  answer.text='仅供当前会话查阅\n'+answer.text
+  await f.settle(answer)
+  const dev=await f.dispatch('develop')
+  assert.equal(dev.context.feedback,fields.text)
+  assert.equal(dev.context.returnHistory.items[0].reason,fields.reason)
+  assert.match(dev.prompt,/未跟踪文件/)
+  assert.match(dev.prompt,/returnHistory 的 text 和 reason/)
+  assert.doesNotMatch(dev.prompt,/仅供当前会话查阅/)
+})
+
 test('long returns have an explicit truncation marker and do not expose technical feedback to dispatchers',async t=>{
   const f=await fixture(t,{mode:'dispatcher'})
   await f.stage('dispatcher','dispatch')

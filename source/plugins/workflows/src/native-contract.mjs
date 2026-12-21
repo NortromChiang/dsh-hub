@@ -37,8 +37,8 @@ export function nativePrompt(r) {
   if(lead)context.progress=r.stages.flatMap(s=>s.tasks.filter(t=>t.status==='passed').map(t=>[t.id,t.candidate?.summary?.slice(0,480)]))
   const sample={kind:operation,text:'本轮实际结论',reason:'可复核的事实及依据'}
   if(role==='develop')Object.assign(sample,{paths:['相对工作区根目录的实际交付文件'],deletedPaths:[]})
-  const scope=role==='develop'?'按批准的本任务设计在当前项目中实际完成修改并运行适用验证。相对工作区根目录列出路径，保留子项目目录前缀。paths 填新增、修改或恢复的文件，deletedPaths 填删除的文件。纯删除交付须有此前交付的原件证据。':
-    role==='review'||role==='accept'?'只读核对工作区的实际文件，独立执行必要验证，列出命令和结果。deletedPaths 表示相对此前交付的删除。unverifiedMissingPaths 仅确认缺失，须独立核实原件和删除依据。不合格时用 kind=return 说明返工要求，不能自行改动。':
+  const scope=role==='develop'?'按批准的本任务设计在当前项目中实际完成修改并运行适用验证。核对检查范围是否覆盖新增的未跟踪文件。返工时查阅 returnHistory 的 text 和 reason，逐项复验并说明结果。相对工作区根目录列出路径，保留子项目目录前缀。paths 填新增、修改或恢复的文件，deletedPaths 填删除的文件。纯删除交付须有此前交付的原件证据。':
+    role==='review'||role==='accept'?'只读核对工作区的实际文件，独立执行必要验证，列出命令和结果。deletedPaths 表示相对此前交付的删除。unverifiedMissingPaths 仅确认缺失，须独立核实原件和删除依据。不合格时用 kind=return，不能自行改动。仅末行 JSON 会交接。text 列全返工项，reason 逐项写明定位、复现方法和通过条件。':
     '只读。不要执行开发或自行派发下一步。工作流会按你的回复推进。'
   return [
     '工作流 '+r.id.slice(0,6)+' · '+(taskId||stageId||'全局')+' · '+names[role],guidance[role],scope,
