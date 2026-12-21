@@ -84,7 +84,7 @@ class Observer:
 
     def checked_config(self):
         cfg = read_json(self.config_path)
-        expected = os.environ['name'] + '-r1' if self.stage == 'r1' else os.environ['hostId'].split(':')[-1]
+        expected = os.environ['DSH_CATALOG_ID'] if self.stage == 'r1' else os.environ['hostId'].split(':')[-1]
         require(cfg['hostId'] == expected)
         require(sum(p['roots'] == [os.environ['worktree']] for p in cfg['projects']) == 1)
         return cfg
