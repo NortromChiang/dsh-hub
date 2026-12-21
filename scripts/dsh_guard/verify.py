@@ -133,6 +133,8 @@ def workflow_bundle(manifest):
     return spec
 
 def verify_bundles(manifest):
+    TMP.mkdir(mode=0o700,parents=True,exist_ok=True)
+    check(TMP.resolve()==TMP and TMP.is_dir(), "Invalid project scratch directory")
     workflow=workflow_bundle(manifest)
     if workflow:
         from workflows_release import inspect_source, inspect_package
