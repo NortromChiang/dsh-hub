@@ -24,6 +24,7 @@
   const phase = state => status[state] || state || '未开始'
   const passed = state => ['done','passed','completed','accepted'].includes(state)
   const closed = run => ['completed','cancelled'].includes(run.phase)
+  const inProgress = new Set(['running','active','design','develop','review','accept','rework','queued','waiting','stopping','retry'])
   const unused = (mode, role) => Object.hasOwn(modes, role) && mode !== role
   const preset = id => {
     const [, provider, model, effort] = defaults[id]
@@ -531,11 +532,13 @@
       }
       return log
     }
+    // Cancellation keeps the last recorded step in the journal for inspection.
+    const progressPhase = state => phase(run.phase==='cancelled' && inProgress.has(state) ? 'cancelled' : state)
     function sessionLinks(sessions) {
       const links = box('tools')
       for (const s of sessions) {
         const role = s.title?.endsWith('设计开发') ? '设计开发' : label(s.role)
-        links.append(button(role+' · '+phase(s.status),() => { selected=s.id;render(true) }))
+        links.append(button(role+' · '+progressPhase(s.status),() => { selected=s.id;render(true) }))
         if (run.execution==='native' && s.id && s.id!==sessionId) {
           const jump = button('打开'+role+'任务',()=>navigate(s.id))
           jump.title=s.title || s.id
@@ -550,11 +553,12 @@
       const native = run.execution==='native'
       const backText = native ? '返回工作台' : '回到'+endpoint()+'会话'
       title('执行记录',button(backText,back,'plain'))
-      main.append(notice(native ? '在任务窗口可直接输入或停止。建议日常指令交给'+endpoint()+'，直接干预可能暂停工作流。'
+      main.append(notice(run.phase==='cancelled' ? '工作流已结束。以下为结束前的任务记录。'
+        : native ? '在任务窗口可直接输入或停止。建议日常指令交给'+endpoint()+'，直接干预可能暂停工作流。'
         : '执行会话只读。如需修改要求，请在'+endpoint()+'会话下达指令。'))
       if (session) {
         const role = run.roles[session.role]
-        main.append(node('h2','',session.title || label(session.role)),box('row',pill(phase(session.status)),
+        main.append(node('h2','',session.title || label(session.role)),box('row',pill(progressPhase(session.status)),
           small([role?.model,role?.effort].filter(Boolean).join(' · '))),
           transcript(session.role,session.transcript))
         if (native && selected!==sessionId)
@@ -570,21 +574,21 @@
       const meter = box('bar',box(''))
       meter.firstChild.style.width = (100 * (done + accepted) / Math.max(1,tasks.length+run.stages.length))+'%'
       main.append(box('stats','任务',node('b','',done+' / '+tasks.length),'阶段验收',node('b','',accepted+' / '+run.stages.length)),
-        meter,box('spread',small('下一停点　'+(run.stopAfter || '无')),small('版本 '+run.version)))
+        meter,box('spread',closed(run) ? null : small('下一停点　'+(run.stopAfter || '无')),small('版本 '+run.version)))
       if (run.reason) main.append(notice(run.reason,run.phase==='blocked'))
       for (const stage of run.stages) {
-        const card = box('card',box('stage spread','阶段 '+stage.id,pill(phase(stage.status),!passed(stage.status))))
+        const card = box('card',box('stage spread','阶段 '+stage.id,pill(progressPhase(stage.status),!passed(stage.status))))
         for (const task of stage.tasks) {
-          const active = run.current?.taskId===task.id
+          const active = !closed(run) && run.current?.taskId===task.id
           const sessions = run.sessions.filter(s=>s.taskId===task.id)
           card.append(box('task'+(active?' current':''),box('spread',box('row',bold(task.id),
             task.revision ? small('第 '+task.revision+' 版') : null),
-            small([active && label(run.current.role),phase(task.status)].filter(Boolean).join(' · '))),
+            small([active && label(run.current.role),progressPhase(task.status)].filter(Boolean).join(' · '))),
             sessions.length ? sessionLinks(sessions) : null))
         }
         const checks = run.sessions.filter(s=>s.stageId===stage.id && !s.taskId && s.role==='accept')
         card.append(box('task',box('spread',bold('阶段验收'),small(run.roles.accept?.model)),
-          checks.length ? sessionLinks(checks) : small('等待阶段内任务通过')))
+          checks.length ? sessionLinks(checks) : small(closed(run) ? '无验收会话记录' : '等待阶段内任务通过')))
         main.append(card)
       }
     }
@@ -682,7 +686,7 @@
       if (run.execution==='isolated') main.append(box('muted','隔离演练 · 角色记录只读，模型配置仅作展示。'))
       if (run.execution==='native') {
         const here = run.sessions.find(s=>s.id===sessionId)
-        main.append(box('bubble',
+        if (run.phase!=='cancelled') main.append(box('bubble',
           (here && !owner(run) ? '当前为'+label(here.role)+'任务。' : '')+
           '各任务窗口均可输入或停止。建议直接与'+endpoint()+'对话，干预执行任务可能暂停工作流。'))
         if (sessionId!==run.ownerSessionId) main.append(button('打开'+endpoint()+'会话',()=>navigate(run.ownerSessionId),'primary'))
@@ -695,6 +699,7 @@
       if (opts.valid && run.execution!=='native') main.append(notice('请在右栏管理工作流。左侧的原对话仍是普通会话。'))
       if (controller) main.append(transcript(controller.role,controller.transcript))
       if (owner(run)) drawControls()
+      else if (run.phase==='cancelled') main.append(small('工作流已结束，可在此查看任务记录。'))
       else if (run.execution==='native') main.append(small('暂停派工、改令和重试请在'+endpoint()+'或发起会话的工作台操作。'))
       else main.append(notice('当前会话只读。要管理此工作流，请在发起会话打开工作台。'))
       const checks = run.evidence ?? []

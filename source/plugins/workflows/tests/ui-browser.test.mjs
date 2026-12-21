@@ -395,3 +395,44 @@ test('only the controlling pane can grant one explicit, versioned task or stage 
   assert.equal(await extra.count(),0)
   await button('结束工作流').waitFor()
 })
+
+test('cancellation masks active labels in progress and session details while keeping past outcomes',{
+  skip:enabled ? false : 'requires WORKFLOW_PLAYWRIGHT and WORKFLOW_CHROME for desktop checks',timeout:45000,
+},async t=>{
+  const {chromium}=await import(playwright)
+  mkdirSync(scratch,{recursive:true})
+  const browser=await chromium.launch({executablePath,headless:true,env:{...process.env,TMPDIR:scratch},args:['--disable-background-networking']})
+  t.after(()=>browser.close())
+  const page=await browser.newPage()
+  page.setDefaultTimeout(3200)
+  await page.route(/^https?:/,r=>r.abort())
+  await page.setContent('<div id="pane" style="height:100vh"></div>')
+  await page.addScriptTag({path:fileURLToPath(new URL('../ui/client.js',import.meta.url))})
+  const run={...defaultDraft(),id:'run',workspaceId:'work',execution:'native',ownerSessionId:'lead',
+    phase:'running',version:5,revision:1,current:{stageId:'B',taskId:'B1',role:'develop'},
+    sessions:[{id:'lead',role:'architect',transcript:[]},
+      {id:'child',role:'develop',taskId:'B1',stageId:'B',status:'active',transcript:[]}],
+    stages:[{id:'A',status:'passed',tasks:[{id:'A1',status:'passed'}]},
+      {id:'B',status:'running',tasks:[{id:'B1',status:'develop'},{id:'B2',status:'returned'}]},
+      {id:'C',status:'pending',tasks:[{id:'C1',status:'pending'}]}]}
+  await page.exposeFunction('workflowRpc',method=>{assert.equal(method,'workflows/get');return {run}})
+  await page.evaluate(()=>window.DSHWorkflows.mount(document.querySelector('#pane'),{
+    workspaceId:'work',sessionId:'lead',runId:'run',rpc:window.workflowRpc
+  }))
+  const button=name=>page.getByRole('button',{name,exact:true}).first()
+  await button('开发 · 进行中').waitFor()
+  assert.equal(await page.locator('.task.current').count(),1)
+  run.version++
+  run.phase='cancelled'
+  await button('刷新').click()
+  await page.getByText('已结束',{exact:true}).first().waitFor()
+  const main=page.locator('main')
+  assert.deepEqual(await main.locator('.stage .badge').allTextContents(),['已通过','已结束','未开始'])
+  assert.deepEqual(await main.locator('.task > .spread > .row + small').allTextContents(),['已通过','已结束','已退回','未开始'])
+  assert.equal(await main.locator('.task.current').count(),0)
+  assert.doesNotMatch(await main.innerText(),/进行中|开发中|等待阶段内任务通过|可能暂停工作流/)
+  await button('开发 · 已结束').click()
+  await page.getByText('执行记录',{exact:true}).waitFor()
+  assert.equal(await main.locator('.badge').textContent(),'已结束')
+  assert.doesNotMatch(await main.innerText(),/进行中|可能暂停工作流/)
+})
