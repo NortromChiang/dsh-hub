@@ -51,3 +51,9 @@ python3 -B scripts/dsh_guard/search_fleet.py --offline
 2. 运行 `python3 -B scripts/hub_config.py` 和 `python3 -B scripts/project_runtime.py` 验证映射。生成运行配置前核对项目根、登录身份、桌面安装和原入口权限。使用 `--output` 只会创建新文件，禁止覆盖现有映射。
 3. 依照[验收与回退手册](scripts/dsh_guard/README.md)检查安装、选择模型和工作流。授权的四个桌面入口维持原位置，模板位于 [scripts/entrypoints](scripts/entrypoints/)。正式 profile 引用仓库外按摘要保管的包，切换 Git 分支不会回滚运行中的插件。
 4. 从本地 `develop` 逐补丁提交，参阅 [CONTRIBUTING.md](CONTRIBUTING.md)、[版本清单](release/manifest.json)、[验收数据](release/acceptance.json) 和 [SHA-256](release/SHA256SUMS)。公开分发前检查[第三方声明](THIRD_PARTY_NOTICES.md)及自有部分的授权范围。
+
+## 共享 Skill
+
+每次发布先从仓库根运行 `python3 -B scripts/hub_skill.py check`。它核对上方两列插件版本、Host 和工作流命令，检查本机 `~/.agents/skills/dsh-hub/SKILL.md` 是否匹配[规则模板](skills/dsh-hub/SKILL.md.in)及当前检出路径，并逐字节比较 `references/README.md` 与本文。
+
+首次安装或有差异时，按[同步步骤](CONTRIBUTING.md#共享-skill-同步)复核后，在日常主检出执行 `python3 -B scripts/hub_skill.py sync`。完整 Mac 验收和正向冷切准备会拒绝不同步的 Skill。独立克隆可直接执行离线检查，无需安装共享 Skill。

@@ -13,12 +13,19 @@ hub="$PWD/dsh-hub"
 guard="$hub/scripts/dsh_guard"
 release="$hub/release"
 python3 -B "$hub/scripts/hub_config.py"
+python3 -B "$hub/scripts/hub_skill.py" check
 python3 -B "$hub/scripts/check_hub.py" --mac --tests --mobile
 python3 -B "$guard/check.py" --fleet
 python3 -B "$guard/replay.py" --fleet
 ```
 
 每条命令都要检查退出码。带 `--fleet` 的命令会访问六个登记的远端，回放会在那里创建和清理临时测试。以上命令不向模型发送任务。
+
+### 发布时核对 Skill
+
+在主检出执行完整 Mac 验收（`--mac --tests`）时自动检查共享 Skill。正向冷切的 `stage` 和 `ready` 各检查一次，包括从上次核验到准备停机之间的变化。失败时先按[同步步骤](../../CONTRIBUTING.md#共享-skill-同步)处理，再继续发布。检查不会写入 Skill。远端单独更新也须从主检出完成发布前后核对。
+
+独立克隆的离线检查、`promote.py` 和 `--candidate` 默认只核对仓内模板与发布索引。可显式加 `check_hub.py --skill` 核对共享安装。单独的 `--mac` 诊断、已停机后的 `activate`、`audit` 和 `--rollback` 不依赖本机 Skill。候选或诊断结果不能代替正式验收。
 
 | 入口 | 覆盖范围 |
 | --- | --- |
