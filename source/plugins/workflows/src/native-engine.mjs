@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto'
 import {realpathSync} from 'node:fs'
 import {openJournal} from './journal.mjs'
 import {nativeContract,nativePrompt,nativeReply,nativeProof,verifyHandOff} from './native-contract.mjs'
-import {control,advance,makeRun,roleHash,sessionFor,step,view} from './flow.mjs'
+import {control,advance,makeRun,roleHash,sessionFor,activateStep,view} from './flow.mjs'
 import {normalize,defaultDraft,activeRoles,check,digest,names,readPlan,controlFromText} from './plan.mjs'
 
 const event=(type,text)=>({type,text})
@@ -142,13 +142,12 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
       if(!latest.sessions.some(x=>x.key===s.key))return safeEdit(latest,next=>{next.sessions.push(s);return event('created',s.title+' 未派工')})
       return latest
     }
-    const prompt=nativePrompt(r)
-    check(prompt.length<=100000,'交接资料过长，请缩小任务范围')
     const out=safeEdit(r,(next,tx)=>{
       const actual=next.sessions.find(x=>x.key===s.key)
       if(!actual)next.sessions.push(s)
-      const [,task]=step(next)
-      if(task)task.status=role
+      activateStep(next)
+      const prompt=nativePrompt(next)
+      check(prompt.length<=100000,'交接资料过长，请缩小任务范围')
       ;(actual||s).status='active'
       tx.enqueue({sessionId:s.id,role,binding:pinned(r,role),prompt,controlVersion:r.revision})
       return event('queued',s.title+' 待派发')

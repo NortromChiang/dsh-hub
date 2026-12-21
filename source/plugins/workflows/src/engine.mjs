@@ -6,7 +6,7 @@ import {openGuard} from '../guard/index.mjs'
 import {openJobs} from '../guard/jobs.mjs'
 import {createHostAdapter} from '../adapter/index.mjs'
 import {normalize,defaultDraft,activeRoles,readPlan,check,digest,names} from './plan.mjs'
-import {advance,makeRun,roleHash,sessionFor,control,validateReply,view,message,step} from './flow.mjs'
+import {advance,makeRun,roleHash,sessionFor,control,validateReply,view,message,activateStep} from './flow.mjs'
 import {openJournal} from './journal.mjs'
 import {synthetic,verifySynthetic,syntheticTask} from './smoke.mjs'
 import {offline} from './isolated.mjs'
@@ -79,8 +79,7 @@ export function openEngine({directory,profile,ctx,delay,providerFactory,auto=tru
       const b={...binding(r,role,session.id),sessionRole:session.role}
       if(execution==='live'&&b.provider==='api'&&r.usedCents+profile.maxCostCents>r.budgetCents)return blocked(r,'API 余额不足，不切换提供方')
       session.status='active'
-      const [,t]=step(r)
-      if(t)t.status=role
+      activateStep(r)
       const payload=message(r,session,role==='dispatcher'?{}:material(r,directory))
       if(synthetic(profile))check(r.calls<5,'合成验收达到 5 回合上限')
       tx.enqueue({binding:b,sessionRole:session.role,prompt:payload,stageId,taskId,controlVersion:r.revision})

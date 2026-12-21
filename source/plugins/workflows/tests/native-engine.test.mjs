@@ -442,3 +442,16 @@ test('long returns have an explicit truncation marker and do not expose technica
   await f.stage('dispatcher','report')
   assert.equal(f.last().context.returnHistory,undefined)
 })
+
+test('the first in-flight design activates only its stage, even before its first reply',async t=>{
+  const f=await fixture(t,{text:'A1 B1'})
+  await f.stage('architect','dispatch')
+  assert.deepEqual((await f.get()).stages.map(s=>s.status),['pending','pending'])
+  const design=await f.dispatch('design')
+  assert.deepEqual(design.context.order.map(row=>row[2]),['running','pending'])
+  await f.restart()
+  const pending=await f.get()
+  assert.equal(pending.stages[0].tasks[0].status,'design')
+  assert.deepEqual(pending.stages.map(s=>s.status),['running','pending'])
+  assert.equal(f.sent.length,2)
+})

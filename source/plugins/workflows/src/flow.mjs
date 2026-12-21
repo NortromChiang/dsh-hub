@@ -16,6 +16,12 @@ export const step=(r,cur=r.current)=>{
   const stage=r.stages.find(s=>s.id===cur?.stageId)
   return [stage,stage?.tasks.find(t=>t.id===cur?.taskId)]
 }
+export function activateStep(r){
+  const [stage,task]=step(r)
+  if(!task)return
+  stage.status='running'
+  task.status=r.current.role
+}
 const taskAt=(s,i=0)=>state(null,'design',s.id,s.tasks[i].id)
 const ev=(type,text)=>({type,text})
 export function makeRun({draft,owner,workspaceId,plan,execution,hostId,profileHash}){

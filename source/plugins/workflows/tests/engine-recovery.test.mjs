@@ -230,3 +230,16 @@ test('late development completion after stop cannot be converted to a replay by 
   await e.tick(id)
   assert.equal(writes,1)
 })
+
+test('the isolated driver sees its stage active while design is still in flight',async t=>{
+  const {open}=fixture(t)
+  const observed=[]
+  const engine=open({providerFactory:synth({async dispatch(a,r){
+    observed.push(r.stages.map(s=>s.status))
+    return packet(a,a.binding.role==='design'?{kind:'plan',text:'design'}:success)
+  }})})
+  const {id}=await create(engine)
+  await engine.tick(id)
+  await engine.tick(id)
+  assert.deepEqual(observed,[['pending','pending'],['running','pending']])
+})
