@@ -62,6 +62,55 @@ test('review rework preserves unchanged files, including those in the rejected c
   assert.notEqual(resubmitted.hash,rejected.hash)
 })
 
+test('a review with empty path lists returns to development and requires a fresh review and acceptance',t=>{
+  const {write,reply,run,context}=checkout(t,'L0a')
+  const empty={paths:[],deletedPaths:[]}
+  const hint=/仅开发的 kind=submit 回执使用 paths 和 deletedPaths/
+  assert.match(nativePrompt(run),hint)
+  write('out','v1')
+  const first=reply('submit',{paths:['out']})
+  assert.match(nativePrompt(run),hint)
+  const finding={text:'修复零值处理',reason:'零值用例失败'}
+  assert.equal(reply('return',{...finding,...empty}),undefined)
+  assert.equal(run.current.role,'develop')
+  assert.equal(context().feedback,finding.text)
+  assert.equal(context().returnHistory.items[0].reason,finding.reason)
+  assert.deepEqual(run.evidence,[first])
+  write('out','v2')
+  const revised=reply('submit',{paths:['out'],deletedPaths:[]})
+  assert.notEqual(revised.hash,first.hash)
+  write('out','unexpected change')
+  assert.throws(()=>reply('pass',empty),/交付文件已变化/)
+  write('out','v2')
+  assert.equal(reply('pass',empty).hash,revised.hash)
+  assert.equal(run.current.role,'accept')
+  assert.match(nativePrompt(run),hint)
+  assert.equal(reply('pass',empty).hash,revised.hash)
+  assert.equal(run.phase,'completed')
+})
+
+test('non-submit replies normalize only absent or empty path arrays and cannot claim a delivery',()=>{
+  for(const [role,kinds] of Object.entries({
+    architect:['dispatch','answer','report'],dispatcher:['dispatch','report'],
+    design:['plan','question'],develop:['question'],review:['pass','return','question'],accept:['pass','return','question'],
+  }))for(const kind of kinds){
+    const base={kind,text:'说明',reason:'依据',...(kind==='question'?{recommendation:'建议'}:{})}
+    const read=extra=>nativeReply(role,JSON.stringify({...base,...extra}))
+    for(const fields of [{},{paths:[]},{deletedPaths:[]},{paths:[],deletedPaths:[]}])
+      assert.deepEqual(read(fields),base)
+    for(const field of ['paths','deletedPaths']){
+      for(const value of [['out'],[null],{},'out','',null,false,0])
+        assert.throws(()=>read({paths:[],deletedPaths:[],[field]:value}),new RegExp(field))
+    }
+    for(const files of [[],{},null,false,{'out':'unexpected'}])
+      assert.throws(()=>read({paths:[],deletedPaths:[],files}),/不能修改文件/)
+    if(role!=='develop')assert.throws(()=>read({kind:'submit',paths:['out']}),/角色/)
+  }
+  const empty={paths:[],deletedPaths:[],text:'结论'}
+  assert.throws(()=>nativeReply('review',JSON.stringify({...empty,kind:'pass'})),/验证依据/)
+  assert.throws(()=>nativeReply('develop',JSON.stringify({...empty,kind:'submit',reason:'依据'})),/实际交付文件/)
+})
+
 test('deletions bind prior contents and stay absent through review, acceptance and later tasks',t=>{
   const {root,write,run,reply,context}=checkout(t,'A1 A2 B1')
   mkdirSync(join(root,'old'))

@@ -57,6 +57,7 @@ function renderPrompt(r,compact) {
     JSON.stringify(context),
     lead?'本轮动作必须是 '+operation+'。按任务单处理。若收到普通用户消息，正常用中文回答，不要重复派工。':
       '遇到需要裁决的技术问题可用 kind=question，同时给出 text 和 recommendation。不要代替用户授权。发现无法继续的风险请说明，不要宣称完成。',
+    '仅开发的 kind=submit 回执使用 paths 和 deletedPaths，其他动作请省略这两个字段。需要指出问题文件时，在 text 或 reason 中说明。',
     '字符串长度按 JavaScript 计。原始回复最多 '+limits.raw+'，末行 JSON 最多 '+limits.json+
       '。字符串字段上限为 text '+limits.text+'、reason '+limits.reason+'、recommendation '+limits.recommendation+'。请精简表述，保留验证依据。'+
       (role==='develop'?'paths 和 deletedPaths 两个字符串数组合计最多 '+limits.paths+' 个路径，每条最多 '+limits.path+'，全程累计最多 '+limits.manifest+' 个路径，不得漏报。':''),
@@ -87,7 +88,14 @@ export function nativeReply(role,text) {
       }
     }
     check(!deletedPaths.some(name=>paths.includes(name)),'同一文件不能同时交付和删除')
-  }else check(obj.deletedPaths===undefined,'仅限开发提交删除清单')
+  }else{
+    // Some roles echo the submission schema. Empty lists make no file claim.
+    for(const field of ['paths','deletedPaths']){
+      if(!Object.hasOwn(obj,field))continue
+      check(Array.isArray(obj[field])&&obj[field].length===0,field+' 仅限开发在 kind=submit 时申报，其他动作请省略该字段')
+      delete obj[field]
+    }
+  }
   return obj
 }
 
