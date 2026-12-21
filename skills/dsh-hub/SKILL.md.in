@@ -1,0 +1,47 @@
+---
+name: dsh-hub
+description: DSH Hub 单仓开发、插件发布、跨项目验收、恢复与清理约定。任务涉及 DSH Hub、dsh-hub 或相关路径时，先读项目背景，再按用户授权的范围操作。
+---
+
+# DSH Hub 工作约定
+
+先读[项目 README]({{HUB}}/README.md)，确认支持范围、插件索引和任务入口。正本不可访问时参考[背景副本](references/README.md)，声明无法实时核对的部分。实际版本以运行中的 Host、安装清单和发布摘要为准。仅查询时只读核实。普通文档、Skill 或工具改动按影响做回归，无需启动升级、批量部署或重启。
+
+## 开发与资料边界
+
+- 工作目录为 `{{HUB}}`。修改前读[仓库规则]({{HUB}}/AGENTS.md)和[贡献指南]({{HUB}}/CONTRIBUTING.md)，检查分支、工作树及既有改动。仓库仅支持 README 列出的已验证 Apple silicon Mac 环境。Linux 是登记的远端 Web 执行端。
+- 在本地 `develop` 开发。每个可独立回退的 patch 都要单独提交，文档和测试也适用。仅暂存本次明确路径，检查暂存差异、运行相关测试，提交后回读提交号与工作树。保留无关改动，未经另行授权不得推送。用 `git revert` 撤销代码改动，运行版本按验收手册另行恢复。
+- 源码在 `source/plugins/`，共享接口在 `source/common/`。按角色核对 `release/manifest.json`、`release/SHA256SUMS` 和 `release/acceptance.json`。安装包放在 `release/latest/`，不入 Git。正式 profile 引用仓外按摘要保管的包。
+- 私有配置只在本机仓库根的 `dsh.local.toml`（0600）及仓外私有存储维护。禁止提交个人路径、真实标识、认证资料、会话、原始验收记录、备份、依赖和安装包。导出前按贡献指南执行 `scripts/privacy.py history` 和源码、包内容扫描并人工复审。
+- 以下命令均从仓库根执行。临时目录用上一级工程的 `_tmp/`。启用 Node 24，设置 `umask 077`、`TMPDIR="$(cd ../_tmp && pwd -P)"` 和 `PYTHONDONTWRITEBYTECODE=1` 并导出环境变量。若目录缺失，先创建 `../_tmp/`。
+
+## Skill 同步
+
+[仓内模板]({{HUB}}/skills/dsh-hub/SKILL.md.in)维护通用规则，发布时渲染本机路径。正文改动先改模板，插件版本只在发布清单和 README 维护。每次发布都核对两端版本、共享正本和副本。核对失败时先检查本机是否有独立修改，保留有效内容，修正模板或项目 README。仅在确认的主检出中显式执行同步，再复查。禁止从隔离副本覆盖日常 Skill。
+
+```sh
+python3 -B scripts/hub_skill.py check
+# 只有需要更新共享文件且已复核差异时才执行以下两行
+python3 -B scripts/hub_skill.py sync
+python3 -B scripts/hub_skill.py check
+```
+
+## 插件发布与升级验收
+
+实际更新插件时，先盘点两个本地工作区、六个远端项目及对应 Host。根据最新登记逐处确认角色，共用 Host 的项目合并部署、分别验收。执行 DSH、插件、Codex CLI、AGY CLI 升级或排查升级异常时，读[验收与回退手册]({{HUB}}/scripts/dsh_guard/README.md)。升级前后分别执行以下检查并保存差异。带 `--fleet` 的命令会访问远端。
+
+```sh
+python3 -B scripts/hub_config.py
+python3 -B scripts/check_hub.py --mac --tests --mobile
+python3 -B scripts/dsh_guard/check.py --fleet
+python3 -B scripts/dsh_guard/replay.py --fleet
+```
+
+1. 核对实际 Host、插件、订阅 CLI 的版本、路径、架构、官方来源、更新通道、签名、摘要、Linux npm 完整性和锁文件。核对已登记的专用长连接开关。不得复制远端进程的完整环境变量。
+2. 在干净检出中从固定源码和锁定输入重建，保留源码、版本、清单、可重建输入和 SHA-256 的对应关系。用 `scripts/dsh_guard/verify.py` 核验候选真实运行库及冻结源，覆盖压缩、原生历史、Plan、附件、授权和接手。核对 `--manifest` 下分角色包名、版本、摘要及脚本。更新 README 索引，独立提交发布元数据及 `sourceCommit`。仅用 `scripts/promote.py` 恢复已固定的同一包组。补齐故障测试，不放宽版本或身份校验。
+3. 在隔离 profile 核验实际加载、主会话、`/btw`、Plan、链接和提醒。涉及桌面交互时使用 Computer Use 按[桌面实测]({{HUB}}/scripts/dsh_guard/README.md#桌面实测)从简单到复杂验证。检查中文紧邻、标点和空格后的斜杠菜单各只出现一次。Plan 先改稿再批准执行，核对右栏、文件和旧稿。用 `notification_receipt.py` 核对同一会话的 macOS 展示记录、横幅和任务标记，只见内部回执时单列未验证项。
+4. 工作流入口为 `/workflow`。检查草案、取消、模式互斥、真实角色窗口、暂停、停点与恢复。用户默认只和总师或调度员交互，子任务保留原生操作，意外输入或停止时核对在途状态。分别验证工作流与 Codingns4DSH 原有功能。模型或强度缺失时先查 Codex、AGY 回连隧道，再运行 `python3 -B scripts/dsh_guard/picker.py 1 2 3 4 5 6`，核对 `cli/models` 预览、实时目录、选项及重新打开后的回显。缓存和占位结果须单列，不改日常选择。
+5. 测试优先用合成数据、离线回放和只读 RPC。验收实发仅在隔离工作区使用 Codex Terra 或 AGY Hydrogen，按 `verify.py` 的 `smoke_choice` 选最低可用思考档，发送前后核实。不可用时停止对应测试并记录，禁止回退到其他模型、默认值或 API。不得重发日常任务或改变生产预设。
+6. 切换前按手册保存同卷回退点和必要备份，复查会话、配置、工作区、日程、回执及完整队列。运行中、待输入、待审批、工具、侧聊、自动任务、未处理通知或未知状态均不得停机。已持久化的上下文通知也算未处理队列。不得沿用以前的一次性重启授权。协议变化时保留可用版本和用户数据，针对受损接口修复复测。
+7. 每处回读实际加载的版本、校验结果和授权 API。用 `cli-probe.mjs` 核验账号归属、当前及归档历史、正文、续聊预检、错误账号拒绝和 AGY ACP。逐环境报告通过、待切换、离线、失败和跳过项。仅在所有适用环境验收通过且 Skill 再次核对通过后完成发布。
+8. 回退窗口结束后才清理已替换的旧包与旧源码。核对 profile、清单、脚本、进程和链接引用，以及组合包内其他插件的正式来源。保护仍在用的工程临时目录、私有运行依赖、独有改动、恢复资料、用户数据和会话。保留版本、摘要及验收记录。禁止用旧数据库覆盖现有状态。
