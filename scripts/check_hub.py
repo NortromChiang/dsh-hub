@@ -27,7 +27,7 @@ def inspect(offline=False):
     if offline:return
     import workflows_mac as mac
     from project_runtime import projection as mapping
-    from connect import registered,names
+    from dsh_tree.connect import registered,names
     local=load()
     mac.signed()
     mac.profile_state(mac.PROFILE,*mac.packages())
