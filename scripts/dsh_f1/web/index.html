@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#123238">
+<title>DSH · 用量报表</title>
+<link rel="icon" href="mark.svg">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header><img src="mark.svg" width="32" height="32" alt=""><strong>DSH</strong><span>用量报表</span><span class="state" id="state">只读快照</span></header>
+<div class="layout">
+<aside id="sidebar">
+<section><div class="row"><h2>工作区</h2><small>本机 + 6 远端</small></div><div id="hosts"></div></section>
+<nav><button id="usage">用量与额度</button><button id="refresh">同步账本</button></nav>
+<p class="hint">点击工作区查看每日用量与任务。</p>
+</aside>
+<main>
+<div id="notice" role="status" hidden></div>
+<div id="toast" role="status" hidden></div>
+<section id="totals"></section>
+</main></div>
+</body></html>
