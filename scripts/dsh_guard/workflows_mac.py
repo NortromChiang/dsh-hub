@@ -183,10 +183,7 @@ def outstanding(home):
 NOTICES = r"""
 const notices = []
 const tasks = Object.values(JSON.parse(readFileSync(join(process.argv[2],'../storages/schedule.json'))).tables.tasks)
-const known = new Map([
- ['7cf18198eef2a4bdb6678140fa226e50219877ba3b389439c7f2139cace896b0','schedule'],
- ['e59302d71ee56b4378df631c462edb7221dd87e2b459b09f0b5a763a533817ca','user-approval']
-])
+const known = new Map(__NOTICE_DIGESTS__)
 function review(id,queue,path,raw) {
  if(!queue['next-step'].length)return
  const events=(path.endsWith('.zstd')?zstdDecompressSync(raw):raw).toString().trimEnd().split('\n').map(JSON.parse.bind(null))
@@ -220,7 +217,11 @@ def queue(home):
     ensure(digest(regular(AUDIT))=='96e4c938af0ef015b413f361c6232e2aa325349af60f23e8445de857a50a9ae9','queue-replay-hash')
     raw = AUDIT.read_text().replace('contents.push([name, sha(raw)])',
                                     'review(id,queue,path,raw);contents.push([name, sha(raw)])')
-    code = raw.replace('let report\n', NOTICES+'\nlet report\n').replace('report = audit(process.argv[2])',
+    # Load only operator-pinned, source-matched notices for diagnostics.
+    # Empty and missing maps never grant eligibility or consume queued work.
+    keys = load()['desktop'].get('notice_digests',{})
+    notices = NOTICES.replace('__NOTICE_DIGESTS__',json.dumps([[v,k] for k,v in keys.items()]))
+    code = raw.replace('let report\n', notices+'\nlet report\n').replace('report = audit(process.argv[2])',
                       'report = {...audit(process.argv[2]),notices}')
     proc = subprocess.run([NODE,'--input-type=module','-',directory(home/'sessions')],
                           input=code.encode(),timeout=90,capture_output=True)

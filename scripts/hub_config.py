@@ -27,6 +27,10 @@ def validate(cfg):
         desktop[key] = str(path)
     require(len(set(desktop['local_ids']))==len(desktop['local_ids'])==2,'local_ids')
     require(re.fullmatch(r'127\.0\.0\.1:\d{2,5}',desktop['proxy']),'proxy')
+    notices=desktop.get('notice_digests',{})
+    require(isinstance(notices,dict) and set(notices).issubset({'schedule','user-approval'})
+            and all(isinstance(d,str) and re.fullmatch(r'[a-f0-9]{64}',d) for d in notices.values())
+            and len(set(notices.values()))==len(notices),'notice_digests')
     rows=cfg['remote']
     require(len(rows)==6,'remote')
     for key in ('profile','label','port','hostId','projectId','catalog_id'):

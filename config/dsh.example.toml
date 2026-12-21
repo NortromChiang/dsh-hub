@@ -96,3 +96,6 @@ catalog_id = "example-6"
 state = "example-6"
 port = 38106
 long_stream = false
+
+# Optional local diagnostic fingerprints. Never permit stopping with a queue.
+[desktop.notice_digests]

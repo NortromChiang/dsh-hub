@@ -19,6 +19,11 @@ class ConfigTests(unittest.TestCase):
                     item=config.load(f)
                     item['remote'][0][key]=value
                     config.validate(item)
+            for bad in [{'unregistered':'0'*64}, {'schedule':'unverified'}, {'schedule':'1'*64,'user-approval':'1'*64}]:
+                with self.assertRaises(ValueError):
+                    item=config.load(f)
+                    item['desktop']['notice_digests']=bad
+                    config.validate(item)
             f.chmod(0o644)
             with self.assertRaises(ValueError):config.load(f)
             link=Path(folder)/'link'
