@@ -282,6 +282,67 @@ test('unrelated input in an inactive child pauses new dispatch and requires expl
   assert.match(a.context.userInstructions.at(-1),/保留设计/)
 })
 
+test('a native input notice follows repeated waits on the same turn without polling writes',async t=>{
+  const f=await fixture(t)
+  await f.stage('architect','dispatch')
+  const design=await f.dispatch('design')
+  const sent=await f.get()
+  const waiting=await f.settle({status:'waiting'})
+  assert.equal(waiting.reason,'设计 窗口需要处理原生审批或输入')
+  assert.equal(waiting.version,sent.version+1)
+  assert.equal((await f.tick()).version,waiting.version)
+  assert.deepEqual(await f.settle({status:'queued'}),waiting)
+  await f.restart()
+  const resumed=await f.settle({status:'running'})
+  assert.equal(resumed.reason,'')
+  assert.equal(resumed.phase,'running')
+  assert.equal(resumed.version,waiting.version+1)
+  assert.equal(resumed.revision,sent.revision)
+  assert.equal((await f.tick()).version,resumed.version)
+  const again=await f.settle({status:'waiting'})
+  assert.equal(again.reason,waiting.reason)
+  assert.equal(again.version,resumed.version+1)
+  assert.deepEqual(again.events.slice(-3).map(e=>e.type),['input','inputCleared','input'])
+  assert.deepEqual({...f.db().outbox.at(-1)},{id:design.id,phase:'sent'})
+  const done=await f.settle(receipt('plan'))
+  assert.equal(done.reason,'')
+  assert.equal(done.current.role,'develop')
+  assert.equal(f.sent.length,2)
+})
+
+test('a native input notice cannot clear stop or interference warnings',async t=>{
+  const f=await fixture(t)
+  await f.dispatch('architect')
+  await f.settle({status:'waiting'})
+  const stopping=await f.control('pause')
+  assert.equal(stopping.phase,'stopping')
+  assert.match(stopping.reason,/正在核对在途动作/)
+  assert.deepEqual(await f.settle({status:'running'}),stopping)
+  const blocked=await f.settle({status:'interference',code:'OTHER_INPUT'})
+  assert.equal(blocked.phase,'blocked')
+  assert.match(blocked.reason,/OTHER_INPUT/)
+  assert.deepEqual(await f.settle({status:'running'}),blocked)
+})
+
+test('a stop point set during native input reconciliation survives stale polling',async t=>{
+  const f=await fixture(t)
+  await f.stage('architect','dispatch')
+  await f.dispatch('design')
+  await f.settle({status:'waiting'})
+  const latest=f.driver.latest
+  f.driver.latest=async id=>{
+    f.driver.latest=latest
+    await f.control('stopAfter',{target:'A1'})
+    return latest(id)
+  }
+  const changed=await f.settle({status:'running'})
+  assert.equal(changed.phase,'running')
+  const current=await f.tick()
+  assert.equal(current.reason,'')
+  assert.equal(current.stopAfter,'A1')
+  assert.equal(f.db().outbox.at(-1).phase,'sent')
+})
+
 test('stop waits for the matching terminal receipt and rejects an intervening completion',async t=>{
   for (const status of ['cancelled','completed']){
     const f=await fixture(t)

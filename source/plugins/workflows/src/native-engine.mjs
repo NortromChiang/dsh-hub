@@ -255,9 +255,13 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
       else {
         const change=await unexpected(r,false)
         if(change)return change
-        if(receipt.status==='waiting'&&!r.reason)return safeEdit(r,next=>{
-          next.reason=names[a.role]+' 窗口需要处理原生审批或输入'
-          return event('input',next.reason)
+        const notice=names[a.role]+' 窗口需要处理原生审批或输入'
+        const waiting=receipt.status==='waiting'&&!r.reason
+        const resumed=receipt.status==='running'&&r.reason===notice
+        // A control may have advanced the run while checking other windows.
+        if((waiting||resumed)&&!closed&&r.version===peek(r.id).version)return safeEdit(r,next=>{
+          next.reason=waiting?notice:''
+          return waiting?event('input',notice):event('inputCleared',names[a.role]+' 窗口已继续运行')
         })
       }
       return r
