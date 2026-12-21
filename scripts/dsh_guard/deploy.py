@@ -465,6 +465,11 @@ def main():
     os.umask(0o077)
     try:
         sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
+        # Check before staging and again before shutdown. Recovery and a
+        # handoff already in progress must not depend on a user's skill files.
+        if not args.rollback and args.action in ('stage', 'ready'):
+            import hub_skill
+            hub_skill.check()
         from hub_config import load
         from dsh_guard import workflows_mac
         deployment = Deployment(workflows_mac, load()['desktop'], args.previous, args.attempt, args.rollback)

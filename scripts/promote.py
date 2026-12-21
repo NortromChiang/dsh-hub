@@ -17,6 +17,7 @@ import sys
 import tempfile
 
 import build
+import hub_skill
 import privacy
 from dsh_guard import active_releases
 
@@ -120,7 +121,9 @@ def promote(source):
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require(identity(RELEASE) == release_id, 'Release path changed')
         reference = records()
-        _, _, expected = reference
+        metadata, _, expected = reference
+        # Check the same pinned inventory without requiring an installed skill.
+        hub_skill.expected_files(metadata)
         source_id = verify(source, reference, build_output=True)
         latest = RELEASE/'latest'
         old_id = identity(latest) if os.path.lexists(latest) else None

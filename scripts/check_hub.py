@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import hub_skill
 from build import inventory, checksums, require, digest
 from hub_config import ROOT, load
 
@@ -65,10 +66,21 @@ def test(with_mac):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ['mac','tests','mobile','candidate']:p.add_argument('--'+name,action='store_true')
+    p.add_argument('--skill',action='store_true',
+                   help='Require the shared skill and README snapshot (automatic for full Mac acceptance)')
     a=p.parse_args()
     os.umask(0o077)
     TMP.mkdir(mode=0o700,exist_ok=True)
     os.environ.update(TMPDIR=str(TMP),PYTHONDONTWRITEBYTECODE='1')
+    try:
+        if a.skill or (a.mac and a.tests and not a.candidate):
+            hub_skill.check()
+            print('OK  Shared DSH Hub skill, README snapshot and release index')
+        elif a.candidate or not a.mac:
+            hub_skill.expected_files()
+            print('OK  Repository skill template and release index only')
+    except (RuntimeError, OSError) as exc:
+        p.exit(1, (str(exc) if isinstance(exc, RuntimeError) else 'Skill file access failed') + '\n')
     inspect(offline=not a.mac or a.candidate)
     if a.tests:test(a.mac)
     if a.mobile:

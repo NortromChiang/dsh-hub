@@ -49,6 +49,13 @@ class RestorePinnedPackages(unittest.TestCase):
             scope.start()
             self.addCleanup(scope.stop)
 
+    def test_stale_skill_inputs_block_before_exchange(self):
+        with patch.object(p.hub_skill, 'expected_files', side_effect=RuntimeError('stale index')) as check:
+            with self.assertRaisesRegex(RuntimeError, 'stale index'):
+                p.promote(self.out)
+        check.assert_called_once_with(self.metadata)
+        self.assertFalse(self.latest.exists())
+
     def test_bootstrap_then_replace_only_the_pinned_payload(self):
         p.promote(self.out)
         first = p.identity(self.latest)

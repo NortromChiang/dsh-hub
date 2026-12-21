@@ -51,9 +51,9 @@ def verify_index(readme, release):
         raise RuntimeError('README.md: check the supported Host and workflow command')
 
 
-def expected_files():
+def expected_files(release=None):
     readme = (ROOT/'README.md').read_bytes()
-    verify_index(readme.decode(), manifest())
+    verify_index(readme.decode(), manifest() if release is None else release)
     template = (ROOT/TEMPLATE).read_text(encoding='utf-8')
     if not (template.startswith('---\nname: dsh-hub\n') and '({{HUB}}/README.md)' in template
             and '(references/README.md)' in template and 'scripts/hub_skill.py check' in template):
