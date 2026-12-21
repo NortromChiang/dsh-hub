@@ -47,11 +47,32 @@
     for (const id of ['review','accept']) roles[id]={provider:'codex',model:'gpt-6.1-terra',effort:'low'}
     return roles
   }
+  // The desktop loads a classic script. Keep this grammar aligned with both
+  // entry points through the shared command cases in tests/ui.test.mjs.
+  const roleError='请核对评审或验收的模型与思考档位，每个角色只能指定一组。例如，评审和验证都用 GPT-6.2 Sol ultra。'
+  function roleRequests(text) {
+    const out={}
+    const assign=/((?:评审|验收|验证)(?:\s*[和与及、，,/]\s*(?:评审|验收|验证))?)\s*(?:模型\s*)?(?:都|均)?(?:改为|设为|改用|使用|采用|是|为|用|[:：=])\s*gpt/giu
+    for(const hit of text.matchAll(assign)){
+      const spec=/^[\s-]*(\d+(?:\.\d+)?)[\s-]+([a-z][a-z0-9]*)\s+([a-z][\w-]*)(?=$|[\s,，。；;、.!！）)])/iu.exec(text.slice(hit.index+hit[0].length))
+      if(!spec)return null
+      const model='GPT-'+spec[1]+' '+spec[2][0].toUpperCase()+spec[2].slice(1).toLowerCase()
+      const effort=spec[3].toLowerCase()
+      for(const name of hit[1].match(/评审|验收|验证/gu)){
+        const id=name==='评审'?'review':'accept'
+        if(out[id]&&(out[id].model!==model||out[id].effort!==effort))return null
+        out[id]={provider:'codex',model,effort}
+      }
+    }
+    return out
+  }
+  const differentRoute = (role,route) => route &&
+    ['provider','model','effort'].some(key => role[key] !== route[key])
   function fromCommand(text, saved) {
     const draft = normalize({ text, roles: saved?.roles, mode: saved?.mode })
     const selected = /总师模式|主控模式|调度模式|经理模式/u.exec(text)?.[0]
     if (selected) draft.mode = /总师|主控/u.test(selected) ? 'architect' : 'dispatcher'
-    if (/验收(?:改为|为|使用|用)\s*gpt[- ]?6\.2\s+sol\s+ultra/iu.test(text)) draft.roles.accept = preset('review')
+    for (const [id,route] of Object.entries(roleRequests(text) ?? {})) Object.assign(draft.roles[id],route)
     return draft
   }
   function groups(value) {
@@ -211,7 +232,8 @@
     let page = 'draft', run = null, preview = null, selected = '', note = '', error = ''
     let disposed = false, busy = false, request = 0, runs = []
     let trial = false, verification = ''
-    let input = '', target = null, confirm = false, touchedMode = false, touchedAccept = false
+    let input = '', target = null, confirm = false, touchedMode = false
+    const touchedRoles = cache.touchedRoles ??= new Set()
     function checkScope() {
       if (!workspaceId || !sessionId || opts.valid?.() === false) throw Error('工作区已变化，请重新打开工作流。')
     }
@@ -285,12 +307,19 @@
       trial = false
       go('draft')
       function load(value) {
+        if (text || !cache.baseRoles) cache.baseRoles = normalize(value).roles
         if (text) {
           draft = fromCommand(text,value)
-          touchedMode = touchedAccept = false
+          touchedMode = false
+          touchedRoles.clear()
           tasks = ''
         } else {
           draft = normalize(value)
+          if (!cache.draft) {
+            // A persisted role can already override the command before this pane opens.
+            for (const [id,route] of Object.entries(roleRequests(draft.text) ?? {}))
+              if (differentRoute(draft.roles[id],route)) touchedRoles.add(id)
+          }
           tasks = cache.tasks ?? layout(draft.stages)
         }
         remember()
@@ -317,6 +346,7 @@
     }
     function data() {
       if (!Number.isSafeInteger(draft.budgetCents) || draft.budgetCents < 0) throw Error('请填写非负整数预算，单位为分。')
+      if (!roleRequests(draft.text)) throw Error(roleError)
       return normalize({ ...draft, roles:trial ? smokeRoles(draft) : draft.roles, stages:groups(tasks) })
     }
     function save() {
@@ -397,15 +427,19 @@
         item.setAttribute('aria-pressed', String(draft.mode===key))
         toggle.append(item)
       }
+      const invalid = !roleRequests(draft.text)
       const text = field('任务与范围','text','textarea',draft.text, value => {
         change('text',value)
-        const parsed = fromCommand(value,draft)
-        if (!touchedMode && draft.mode !== parsed.mode) { draft.mode = parsed.mode; render() }
-        if (!trial && !touchedAccept && /验收(?:改为|为|使用|用)\s*gpt[- ]?6\.2\s+sol\s+ultra/iu.test(value)) {
-          draft.roles.accept = parsed.roles.accept
-          touchedAccept = true
-          render()
+        const parsed = fromCommand(value,{mode:draft.mode,roles:cache.baseRoles})
+        let redraw = invalid !== !roleRequests(value)
+        if (!touchedMode && draft.mode !== parsed.mode) { draft.mode = parsed.mode; redraw = true }
+        for (const id of ['review','accept']) {
+          if (touchedRoles.has(id) || !differentRoute(draft.roles[id],parsed.roles[id])) continue
+          const {provider,model,effort} = parsed.roles[id]
+          Object.assign(draft.roles[id],{provider,model,effort})
+          redraw = true
         }
+        if (redraw) render()
       })
       text.lastChild.rows = 3
       text.lastChild.placeholder = '例如，完成求和工具 A1 及测试 A2，再验收阶段 A。'
@@ -420,7 +454,8 @@
       const approval = field('计划确认','requirePlan',{'auto':'按已授权的计划推进','ask':'每个任务先由我确认计划'},
         draft.requirePlan ? 'ask':'auto',x=>change('requirePlan',x==='ask'))
       main.append(toggle,small(draft.mode === 'architect' ? '总师统筹架构，负责技术决策。' : '调度员负责派工，执行角色在授权范围内自行决策。'),
-        text,path,stages,approval,box('split',stop,budget),small('0 表示禁止付费 API。任务编号后停在评审通过时，阶段编号后停在验收出结果时。'),
+        text,invalid ? notice(roleError,true) : small('评审和验收可在指令中指定模型。手工修改的角色配置优先。'),
+        path,stages,approval,box('split',stop,budget),small('0 表示禁止付费 API。任务编号后停在评审通过时，阶段编号后停在验收出结果时。'),
         box('spread',bold('角色与模型'),button(trial ? '恢复日常配置':'本次验收预设',()=>{
           trial = !trial; edit(); render()
         },'plain')),
@@ -434,7 +469,7 @@
         const model = node('span','muted',role.model+' · '+role.effort)
         const summary = box('spread',box('row',bold(label(id)),inactive && pill('本轮停用',true)),model)
         const update = key => value => {
-          if (id === 'accept') touchedAccept = true
+          if (key !== 'account') touchedRoles.add(id)
           role[key] = value
           model.textContent = role.model+' · '+role.effort
           edit()
@@ -444,12 +479,13 @@
             field('思考档位',id+'-effort','input',role.effort,update('effort'))),
           field('模型',id+'-model','input',role.model,update('model')),
           field('账号引用（勿填密钥）',id+'-account','input',role.account,update('account')),
-          button('恢复'+label(id)+'默认值',() => { draft.roles[id]=preset(id); if (id==='accept') touchedAccept=true; edit(); render() },'plain'))
+          button('恢复'+label(id)+'默认值',() => { Object.assign(role,preset(id)); touchedRoles.add(id); edit(); render() },'plain'))
         panel.append(fold(summary,trial ? box('inset',small(providers[role.provider])) : fields,id,false))
       }
       main.append(panel)
       if (!trial) footer.append(button('保存草案',save))
       footer.append(button('预检并确认',preflight,'primary'))
+      if (invalid) for (const item of footer.children) item.disabled = true
     }
     function drawPreview() {
       const {draft:d,issues,execution,ready,previewId} = preview
@@ -461,10 +497,13 @@
         node('h3','','阶段与验收'),small(d.requirePlan || execution==='live' ? '每个任务先确认计划，再开始开发。' : '按预授权的计划自动推进。'))
       for (const s of d.stages) main.append(box('log',bold('阶段 '+s.id),box('',s.tasks.join(' → ')+' → 阶段验收')))
       main.append(node('h3','','本轮角色'))
+      const requested = roleRequests(d.text)
       for (const [id,r] of Object.entries(d.roles)) {
         if (unused(d.mode,id)) continue
         main.append(box('log',box('spread',bold(label(id)),r.model+' · '+r.effort),
           small([providers[r.provider],r.account].filter(Boolean).join(' · '))))
+        if (differentRoute(r,requested?.[id]))
+          main.append(notice(label(id)+'按'+(trial?'验收预设':'右栏配置')+'执行，与指令中的模型或档位不同。',true))
       }
       main.append(box('bubble','停点　'+(d.stopAfter||'无')+'\nAPI 限额　'+(d.budgetCents ? d.budgetCents+' 分' : '禁止实费调用')))
       if (execution==='native' || d.roles && Object.values(d.roles).some(r=>r.provider==='api'))

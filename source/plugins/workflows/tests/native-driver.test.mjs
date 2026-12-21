@@ -2,6 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {nativeDriver} from '../src/native-driver.mjs'
+import {normalize} from '../src/plan.mjs'
 
 const agy = {provider:'agy',model:'Gemini Neon',effort:'xhigh'}
 const codex = {provider:'codex',model:'GPT-6.2 Sol',effort:'ultra'}
@@ -113,6 +114,15 @@ function setup(binding = agy) {
   }
   return {d,ctx,project,services,ctl,calls,selection,saved,state,agent,catalog,events,create,send,inspect,emit,begin,answer,end}
 }
+
+test('joint role requests never fall back to the available Sol ultra binding',async()=>{
+  const f=setup(codex)
+  for(const [model,code] of [['GPT 6.3 Astra ultra','MODEL_UNAVAILABLE'],['GPT 6.2 Sol low','EFFORT_UNAVAILABLE']]){
+    const {roles}=normalize({text:'评审和验证都是 '+model})
+    for(const id of ['review','accept'])assert.deepEqual(await f.d.preflight(roles[id]),{ok:false,code})
+  }
+  assert.deepEqual(f.calls,[])
+})
 
 test('rc.4 task windows validate the selected catalog, effort and live session before prompting',async () => {
   for (const [binding,model] of [[agy,'gemini-4-neon'],[codex,'gpt-6.2-sol'],[deepseek,'deepseek-v4.1-flash']]) {

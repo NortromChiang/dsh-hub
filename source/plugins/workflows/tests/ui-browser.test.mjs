@@ -251,3 +251,73 @@ test('offline native-session contract • origin, controller, child, interferenc
   await page.evaluate(()=>window.ui.destroy())
   assert.deepEqual(errors,[])
 })
+
+test('edited GPT assignments follow the text until a role is manually changed, including after remount',{
+  skip:enabled ? false : 'requires WORKFLOW_PLAYWRIGHT and WORKFLOW_CHROME for desktop checks',timeout:45000,
+},async t=>{
+  const {chromium}=await import(playwright)
+  mkdirSync(scratch,{recursive:true})
+  const browser=await chromium.launch({executablePath,headless:true,env:{...process.env,TMPDIR:scratch},args:['--disable-background-networking']})
+  t.after(()=>browser.close())
+  const page=await browser.newPage()
+  page.setDefaultTimeout(2800)
+  await page.route(/^https?:/,r=>r.abort())
+  const saved=defaultDraft(), previews=[], errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  saved.roles.review.account='review-ref'
+  saved.roles.accept.account='accept-ref'
+  await page.exposeFunction('workflowRpc',(method,p)=>{
+    if(method==='workflows/draft')return {draft:saved}
+    assert.equal(method,'workflows/preview')
+    const draft=normalize(p.draft)
+    previews.push(draft)
+    return {draft,issues:[],execution:'native',ready:true,previewId:'fixture'}
+  })
+  await page.setContent('<div id="pane" style="height:100vh"></div>')
+  await page.addScriptTag({path:fileURLToPath(new URL('../ui/client.js',import.meta.url))})
+  const sol='A1。评审和验证都是 gpt 6.2 sol ultra'
+  const astra='A1。评审和验证都是 gpt 6.3 astra ultra'
+  const mount=text=>page.evaluate(text=>{
+    window.ui?.destroy()
+    window.ui=window.DSHWorkflows.mount(document.querySelector('#pane'),{
+      text,workspaceId:'test',sessionId:'owner',cache:window.cache??={},rpc:window.workflowRpc
+    })
+  },text)
+  const input=key=>page.locator('[name='+key+']')
+  const button=name=>page.getByRole('button',{name,exact:true})
+  await mount(sol)
+  await page.locator('section[aria-busy=false]').waitFor()
+  assert.equal(await input('accept-model').inputValue(),'GPT-6.2 Sol')
+  await input('text').fill(astra)
+  assert.equal(await input('review-model').inputValue(),'GPT-6.3 Astra')
+  await input('text').fill('A1')
+  assert.equal(await input('review-model').inputValue(),'GPT-6.2 Sol')
+  assert.equal(await input('accept-model').inputValue(),'GPT-6.3 Astra')
+  await input('text').fill('A1。评审与验收都用 GPT 6.3 Astra')
+  await page.getByRole('alert').filter({hasText:'模型与思考档位'}).waitFor()
+  assert.ok(await button('预检并确认').isDisabled())
+  assert.equal(previews.length,0)
+  await input('text').fill(astra)
+  await page.locator('summary').filter({hasText:'评审'}).click()
+  await input('review-model').fill('gpt-6.1-terra')
+  await input('review-effort').fill('low')
+  await mount()
+  await input('text').fill(sol)
+  assert.equal(await input('review-model').inputValue(),'gpt-6.1-terra')
+  assert.equal(await input('accept-model').inputValue(),'GPT-6.2 Sol')
+  await button('预检并确认').click()
+  await button('启动工作流').waitFor()
+  await page.getByText('评审按右栏配置执行，与指令中的模型或档位不同。').waitFor()
+  assert.equal(previews.length,1)
+  assert.deepEqual(previews[0].roles.review,{provider:'codex',model:'gpt-6.1-terra',effort:'low',account:'review-ref'})
+  assert.deepEqual(previews[0].roles.accept,{provider:'codex',model:'GPT-6.2 Sol',effort:'ultra',account:'accept-ref'})
+  // Reload a persisted draft with a fresh renderer, independent of the pane cache.
+  Object.assign(saved,previews[0])
+  await page.evaluate(()=>{delete window.cache})
+  await mount()
+  await page.locator('section[aria-busy=false]').waitFor()
+  await input('text').fill(astra)
+  assert.equal(await input('review-model').inputValue(),'gpt-6.1-terra')
+  assert.equal(await input('accept-model').inputValue(),'GPT-6.3 Astra')
+  assert.deepEqual(errors,[])
+})

@@ -59,6 +59,25 @@ function role(input, fallback) {
   }
   return {provider:r.provider,model:r.model.trim(),effort:r.effort.trim(),...(r.account?{account:r.account}:{})}
 }
+// The desktop loads a classic script. Keep this grammar aligned with both
+// entry points through the shared command cases in tests/ui.test.mjs.
+const roleError='请核对评审或验收的模型与思考档位，每个角色只能指定一组。例如，评审和验证都用 GPT-6.2 Sol ultra。'
+function roleRequests(text) {
+  const out={}
+  const assign=/((?:评审|验收|验证)(?:\s*[和与及、，,/]\s*(?:评审|验收|验证))?)\s*(?:模型\s*)?(?:都|均)?(?:改为|设为|改用|使用|采用|是|为|用|[:：=])\s*gpt/giu
+  for(const hit of text.matchAll(assign)){
+    const spec=/^[\s-]*(\d+(?:\.\d+)?)[\s-]+([a-z][a-z0-9]*)\s+([a-z][\w-]*)(?=$|[\s,，。；;、.!！）)])/iu.exec(text.slice(hit.index+hit[0].length))
+    if(!spec)return null
+    const model='GPT-'+spec[1]+' '+spec[2][0].toUpperCase()+spec[2].slice(1).toLowerCase()
+    const effort=spec[3].toLowerCase()
+    for(const name of hit[1].match(/评审|验收|验证/gu)){
+      const id=name==='评审'?'review':'accept'
+      if(out[id]&&(out[id].model!==model||out[id].effort!==effort))return null
+      out[id]={provider:'codex',model,effort}
+    }
+  }
+  return out
+}
 export function normalize(input={}){
   const d=defaultDraft()
   d.text=compact(input.text)
@@ -66,8 +85,9 @@ export function normalize(input={}){
   d.planPath=compact(input.planPath)||d.text.match(/(?:^|[\s，、用])([A-Za-z0-9_\-./]+\.md)\b/iu)?.[1]||''
   d.mode=input.mode??(/(?:经理|调度)(?:员)?模式|dispatcher-led/i.test(d.text)?'dispatcher':'architect')
   check(['architect','dispatcher'].includes(d.mode),'只能选一个总角色')
-  for(const key of Object.keys(names))d.roles[key]=role(input.roles?.[key],defaults[key])
-  if (!input.roles?.accept && /验收.{0,10}gpt[ -]?6\.2\s+sol\s+ultra/i.test(d.text)) d.roles.accept={...defaults.review}
+  const requested=roleRequests(d.text)
+  check(requested,roleError)
+  for(const key of Object.keys(names))d.roles[key]=role(input.roles?.[key],requested[key]??defaults[key])
   d.stages=input.stages?.length?input.stages.map(s=>({id:compact(s.id),tasks:s.tasks.map(t=>compact(t.id??t))})):parseStages(d.text)
   d.stopAfter=compact(input.stopAfter)
   d.requirePlan=input.requirePlan===true

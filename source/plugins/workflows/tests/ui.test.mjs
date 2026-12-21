@@ -122,6 +122,36 @@ test('typed groups infer the same numbered stages as the Host unless the user su
   assert.deepEqual(plain(groups('A：L0a L1a')),[{id:'A',tasks:['L0a','L1a']}])
 })
 
+test('role assignments in commands agree across the sidebar and Host without moving account bindings',()=>{
+  const {fromCommand}=rig().tools
+  const saved=defaultDraft(), accounts={review:{account:'review-one'},accept:{account:'accept-two'}}
+  for(const id in accounts)Object.assign(saved.roles[id],accounts[id])
+  const before=structuredClone(saved)
+  const sol='GPT-6.2 Sol',astra='GPT-6.3 Astra'
+  for(const [text,review,accept] of [
+    ['/workflow 调度模式，请执行 examples/L0-L6/plan.md 的 L0a, L0b, L0c 三个任务，共 L0 一个大阶段。评审与验收均用 GPT-6.2 Sol ultra',sol,sol],
+    ['/workflow 总师模式，请执行 examples/L0-L6/plan.md 的 L0a, L0b, L0c，L1a，L1b 五个任务，共 L0，L1 两个大阶段。评审与验收均用 GPT-6.3 Astra ultra',astra,astra],
+    ['评审与验收均用 GPT-6.3-Astra ULTRA',astra,astra],
+    ['验收改为 GPT-6.2 Sol ultra，评审用 GPT-6.3 Astra ultra',astra,sol],
+    ['验证使用 gpt-6.2-sol ultra',sol,sol],
+    ['评审用例和验证结果，记录 GPT-6.2 Sol ultra',sol,astra],
+  ]){
+    const ui=plain(fromCommand(text,saved)),host=hostDraft({text,roles:accounts})
+    assert.deepEqual(ui.roles,host.roles,text)
+    assert.deepEqual(hostDraft(ui),host)
+    for(const [id,model] of Object.entries({review,accept}))
+      assert.deepEqual(host.roles[id],{provider:'codex',model,effort:'ultra',...accounts[id]})
+  }
+  assert.deepEqual(saved,before)
+})
+test('explicit role selection wins, malformed or conflicting assignments cannot use defaults',()=>{
+  const text='评审和验证都用 GPT-6.2 Sol ultra'
+  const accept={provider:'codex',model:'gpt-6.1-terra',effort:'low',account:'accept'}
+  assert.deepEqual(hostDraft({text,roles:{accept}}).roles.accept,accept)
+  for(const invalid of ['评审与验证都用 GPT-6.2 Sol',text+'，验收使用 GPT-6.3 Astra ultra'])
+    assert.throws(()=>hostDraft({text:invalid}),/模型与思考档位/)
+})
+
 test('Mac and web guests always post to their owning renderer, with same-origin credentials',async()=>{
   const {tools,api}=rig()
   const args={sessionId:'s',workspaceId:'w',runId:'r'}
