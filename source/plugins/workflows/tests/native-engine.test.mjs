@@ -196,6 +196,7 @@ test('a durable sent action is inspected after restart, never resubmitted, and a
   assert.equal(f.created.length,1)
   const blocked=await f.settle({status:'interference',code:'OTHER_INPUT'})
   assert.equal(blocked.phase,'blocked')
+  await assert.rejects(f.control('authorizeRework',{confirmRework:true,text:'批准返工'}),/退回/)
   assert.equal(f.db().outbox[0].phase,'unknown')
   assert.equal(f.health().active,1)
   assert.equal(f.health().unsettled,1)
@@ -474,4 +475,179 @@ test('the first in-flight design activates only its stage, even before its first
   assert.equal(pending.stages[0].tasks[0].status,'design')
   assert.deepEqual(pending.stages.map(s=>s.status),['running','pending'])
   assert.equal(f.sent.length,2)
+})
+
+async function exhaustReview(t,repeat=false){
+  const f=await fixture(t)
+  await f.stage('architect','dispatch')
+  await f.stage('design','plan')
+  const rounds=repeat?2:3
+  for(let i=1;i<=rounds;i++){
+    f.write('out',repeat?'v1':'v'+i)
+    await f.stage('develop','submit',{paths:['out']})
+    const state=await f.stage('review','return',{text:'补充边界',reason:'零值时复现'})
+    assert.equal(state.phase,i===rounds?'blocked':'running')
+  }
+  return f
+}
+function grant(run){
+  const {target,returnId,snapshotId}=run.reworkOffer
+  return {version:run.version,confirmRework:true,target,returnId,snapshotId,text:'按最后退回项复验零值'}
+}
+
+test('an owner can authorize one more task revision, never a pass or a fresh automatic budget',async t=>{
+  const f=await exhaustReview(t)
+  const stopped=await f.get()
+  assert.equal(stopped.exhausted,true)
+  assert.equal(stopped.reworkOffer.target,'A1')
+  assert.equal(stopped.reworkOffer.returnId,f.last().id)
+  assert.equal(stopped.reworkOffer.reason,'零值时复现')
+  const approval=grant(stopped)
+  await f.restart()
+  const race=await Promise.allSettled([f.control('authorizeRework',approval),
+    f.control('authorizeRework',{...approval,sessionId:stopped.ownerSessionId})])
+  assert.equal(race.filter(x=>x.status==='fulfilled').length,1)
+  const ready=await f.get()
+  assert.equal(ready.phase,'running')
+  assert.equal(ready.current.role,'develop')
+  assert.equal(ready.stages[0].tasks[0].attempts,3)
+  assert.deepEqual(ready.evidence,stopped.evidence)
+  assert.equal(ready.calls,stopped.calls)
+  await assert.rejects(f.control('authorizeRework',approval),/状态已更新/)
+  await f.restart()
+  const develop=await f.dispatch('develop')
+  assert.equal(develop.context.returnHistory.items.length,3)
+  assert.ok(develop.context.userInstructions.at(-1).includes(approval.text))
+  f.write('out','v4')
+  await f.settle(receipt('submit',{paths:['out']}))
+  const again=await f.stage('review','return',{text:'仍未解决'})
+  assert.equal(again.phase,'blocked')
+  assert.equal(again.exhausted,true)
+  assert.equal(again.stages[0].tasks[0].attempts,4)
+  await assert.rejects(f.control('authorizeRework',{...approval,version:again.version}),/退回/)
+  await f.control('authorizeRework',grant(again))
+  await f.dispatch('develop')
+  f.write('out','v5')
+  await f.settle(receipt('submit',{paths:['out']}))
+  await f.stage('review','pass')
+  await f.stage('accept','pass')
+  const done=await f.stage('architect','report')
+  assert.equal(done.phase,'completed')
+  assert.equal(done.events.filter(e=>e.type==='authorizeRework').length,2)
+  assert.equal(done.evidence.filter(e=>e.role==='review').length,1)
+  assert.equal(done.evidence.at(-1).role,'accept')
+})
+
+test('one more stage revision must redesign and review every task and pass independent acceptance',async t=>{
+  const f=await fixture(t,{mode:'dispatcher',text:'A1 A2'})
+  await f.stage('dispatcher','dispatch')
+  for(let round=1;round<=5;round++){
+    for(const id of ['A1','A2']){
+      await f.stage('design','plan')
+      assert.equal(f.last().context.task,id)
+      await f.dispatch('develop')
+      f.write(id,'r'+round)
+      await f.settle(receipt('submit',{paths:[id]}))
+      if(round===4&&id==='A1'){
+        const taskReturn=await f.stage('review','return')
+        assert.equal(taskReturn.phase,'running')
+        await f.dispatch('develop')
+        f.write(id,'corrected')
+        await f.settle(receipt('submit',{paths:[id]}))
+      }
+      await f.stage('review','pass')
+    }
+    const state=await f.stage('accept',round===5?'pass':'return',{text:'缺少联合测试'})
+    if(round<3)assert.equal(state.phase,'running')
+    if(round===3||round===4){
+      assert.equal(state.phase,'blocked')
+      assert.equal(state.reworkOffer.target,'A')
+      assert.equal(state.reworkOffer.role,'accept')
+      assert.equal(state.reworkOffer.text,'缺少联合测试')
+      const granted=await f.control('authorizeRework',{...grant(state),sessionId:state.ownerSessionId})
+      assert.equal(granted.stages[0].attempts,round)
+      assert.ok(granted.stages[0].tasks.every(t=>t.status==='invalidated'))
+      assert.equal(granted.current.taskId,'A1')
+    }
+  }
+  const done=await f.stage('dispatcher','report')
+  assert.equal(done.phase,'completed')
+  assert.equal(done.stages[0].status,'passed')
+  assert.equal(done.evidence.filter(p=>p.role==='review').length,10)
+  assert.equal(done.evidence.filter(p=>p.role==='accept').length,1)
+})
+
+test('extra rework requires a fresh explicit decision, idle sessions and an unchanged plan and candidate',async t=>{
+  const f=await exhaustReview(t,true)
+  const blocked=await f.get(), args=grant(blocked), child=f.last().sessionId
+  const allow=extra=>f.control('authorizeRework',{...args,...extra})
+  await assert.rejects(f.control('resume'),/未核对/)
+  await assert.rejects(f.control('recheck',{confirm:true,text:'仅重试'}))
+  await assert.rejects(allow({sessionId:child}),/总角色/)
+  for(const invalid of [{confirmRework:false,confirm:true},{text:'  '},{text:'x'.repeat(4001)},
+    {returnId:'stale'},{snapshotId:'stale'},{target:'A'},{version:blocked.version-1}])
+    await assert.rejects(allow(invalid))
+  for(const id of [actor.sessionId,...blocked.sessions.map(s=>s.id)]){
+    f.busy.add(id)
+    await assert.rejects(allow(),/空闲/)
+    f.busy.clear()
+  }
+  const prior=f.latest.get(child)
+  f.latest.set(child,{requestId:'outside'})
+  await assert.rejects(allow(),/输入/)
+  f.latest.set(child,prior)
+  f.write('plan.md','A1 A2 B1 changed')
+  await assert.rejects(allow(),/原计划内容已变/)
+  f.write('plan.md','A1 A2 B1\n')
+  f.write('out','v2')
+  await assert.rejects(allow(),/交付文件已变化/)
+  assert.deepEqual(await f.get(),blocked)
+  f.write('out','v1')
+  await allow()
+  f.write('out','v3')
+  assert.match((await f.tick()).reason,/交付文件已变化/)
+  assert.equal(f.sent.length,blocked.calls)
+})
+
+test('explicit extra rework does not bypass the lifetime dispatch cap',async t=>{
+  const f=await exhaustReview(t)
+  while(f.sent.length<42){
+    const blocked=await f.get()
+    await f.control('authorizeRework',grant(blocked))
+    await f.dispatch('develop')
+    f.write('out','rev '+f.sent.length)
+    await f.settle(receipt('submit',{paths:['out']}))
+    await f.stage('review','return')
+  }
+  const blocked=await f.get()
+  assert.equal(blocked.calls,42)
+  assert.equal(blocked.reworkOffer,undefined)
+  await assert.rejects(f.control('authorizeRework',{confirmRework:true,text:'继续'}),/上限/)
+  await f.tick()
+  assert.equal(f.sent.length,42)
+  assert.equal((await f.control('cancel')).phase,'cancelled')
+})
+
+test('legacy returns without snapshot metadata require a matching original native reply',async t=>{
+  const f=await exhaustReview(t)
+  const db=new DatabaseSync(join(f.root,'../journal/runs.sqlite'))
+  try{
+    const r=JSON.parse(db.prepare('SELECT data FROM runs WHERE id=?').get(f.runId).data)
+    const review=r.sessions.find(s=>s.role==='review')
+    review.transcript=review.transcript.map(({role,text,at,kind})=>({role,text,at,kind}))
+    db.prepare('UPDATE runs SET data=? WHERE id=?').run(JSON.stringify(r),f.runId)
+  }finally{db.close()}
+  await f.restart()
+  const run=await f.get()
+  assert.equal(run.reworkOffer.reason,undefined)
+  const original=f.answers.get(f.last().id)
+  for(const changed of [{status:'unknown'},receipt('pass'),receipt('return',{text:'其他退回'})]){
+    f.answers.set(f.last().id,changed)
+    await assert.rejects(f.control('authorizeRework',grant(run)),/退回/)
+    assert.deepEqual(await f.get(),run)
+  }
+  f.answers.set(f.last().id,original)
+  const granted=await f.control('authorizeRework',grant(run))
+  assert.equal(granted.current.role,'develop')
+  assert.equal(granted.phase,'running')
 })

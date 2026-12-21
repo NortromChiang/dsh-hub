@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto'
 import {realpathSync} from 'node:fs'
 import {openJournal} from './journal.mjs'
 import {nativeContract,nativePrompt,nativeReply,nativeProof,verifyHandOff} from './native-contract.mjs'
-import {control,advance,makeRun,roleHash,sessionFor,activateStep,view} from './flow.mjs'
+import {control,advance,makeRun,roleHash,sessionFor,activateStep,step,view as publicRun} from './flow.mjs'
 import {normalize,defaultDraft,activeRoles,check,digest,names,readPlan,controlFromText} from './plan.mjs'
 
 const event=(type,text)=>({type,text})
@@ -10,6 +10,36 @@ const terminal=r=>['cancelled','completed'].includes(r.phase)
 const running=r=>['running','stopping'].includes(r.phase)
 const errorText=e=>String(e?.code||e?.message||'会话操作失败').slice(0,320)
 const visible=(r,id)=>r.originSessionId===id||r.ownerSessionId===id||r.sessions.some(s=>s.id===id)
+const withinLimit=r=>r.calls<Math.min(3000,24+r.stages.flatMap(s=>s.tasks).length*18)
+
+// Only a settled return at the automatic limit can be extended. Keep the counters:
+// the next return for this target must stop again, even after a restart.
+function reworkOffer(r){
+  if(r.phase!=='blocked'||r.exhausted!==true||r.actionId||r.pending||!withinLimit(r))return
+  const [stage,task]=step(r)
+  if(!task)return
+  const whole=r.current.role==='design'
+  if(whole){
+    if(stage.status!=='returned'||!(stage.attempts>2)||stage.tasks[0]!==task||
+      !stage.tasks.every(t=>t.status==='invalidated'))return
+  }else if(r.current.role!=='develop'||task.status!=='returned'||!(task.attempts>=2))return
+  const role=whole?'accept':'review', target=whole?stage:task
+  const candidate=(whole?stage.tasks.at(-1):task).candidate
+  const last=r.usage.at(-1)
+  if(!candidate?.snapshotId||candidate.source!=='native'||candidate.projectPlanHash!==r.planHash||
+    candidate.snapshotId!==r.evidence.findLast(e=>e.role==='develop')?.snapshotId||
+    last?.role!==role||last.status!=='completed')return
+  const session=r.sessions.find(s=>s.role===role&&s.stageId===stage.id&&s.taskId===(whole?'':task.id))
+  const entry=session?.transcript.at(-1)
+  if(entry?.kind!=='return'||entry.text!==target.feedback||session.lastRequestId!==last.actionId||
+    (entry.actionId&&entry.actionId!==last.actionId)||(entry.snapshotId&&entry.snapshotId!==candidate.snapshotId)||
+    (entry.hash&&entry.hash!==candidate.hash))return
+  return {target:target.id,role,returnId:last.actionId,snapshotId:candidate.snapshotId,text:entry.text,reason:entry.reason}
+}
+function view(r){
+  const offer=reworkOffer(r)
+  return offer?{...publicRun(r),reworkOffer:offer}:publicRun(r)
+}
 function block(r,text) {
   r.phase='blocked';r.reason=r.interference=text
   return event('blocked',text)
@@ -29,6 +59,46 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     scope()
     check(r.profileHash===profileHash&&r.execution==='native','运行环境或协议变化，先核对已有工作')
     check(digest(readPlan(root,r))===r.planHash,'原计划内容已变，已暂停交接')
+  }
+  const verifyInput=r=>verifyHandOff(root,r.reworkSource?{...r,current:r.reworkSource}:r)
+  async function authorizeRework(r,p){
+    check(withinLimit(r),'达到派发上限')
+    const offer=reworkOffer(r)
+    check(offer&&p.target===offer.target&&p.returnId===offer.returnId&&p.snapshotId===offer.snapshotId,'退回目标或候选已变化，请重新核对')
+    check(p.confirmRework===true&&typeof p.text==='string'&&p.text.trim()&&p.text.length<=4000,'请确认额外返工风险并填写补充要求')
+    const record=db.load(offer.returnId),a=record?.data
+    check(record?.phase==='settled'&&record.receipt?.status==='completed'&&a.runId===r.id&&
+      a.id===offer.returnId&&a.role===offer.role&&a.controlVersion===r.revision&&
+      r.sessions.some(s=>s.id===a.sessionId&&s.lastRequestId===a.id),'最后退回回执不符')
+    // Older transcripts have no snapshot metadata. Re-read the exact native turn,
+    // including its original prompt and binding, before accepting an extension.
+    const observed=await driver.inspect(a.sessionId,a.id,a.binding,a.prompt)
+    check(observed.status==='completed'&&!observed.interference,'无法核实最后退回回执')
+    const answer=nativeReply(a.role,observed.text)
+    check(answer.kind==='return'&&answer.text===offer.text&&(!offer.reason||offer.reason===answer.reason),'退回结论已变化')
+    for(const s of r.sessions){
+      scope(s.id)
+      check((await driver.latest(s.id))?.requestId===s.lastRequestId,'任务窗口收到新的输入，请核对后结束本次运行')
+    }
+    for(const id of new Set([r.originSessionId,...r.sessions.map(s=>s.id)])){
+      scope(id)
+      check(await driver.idle(id),'执行尚未空闲，禁止额外返工')
+    }
+    scope(p.sessionId)
+    check(!closed,'工作流已关闭')
+    stable(r)
+    const source={role:a.role,stageId:r.current.stageId,taskId:a.role==='review'?r.current.taskId:''}
+    verifyHandOff(root,{...r,current:source})
+    return safeEdit(r,next=>{
+      next.revision++
+      next.exhausted=false
+      next.phase='running';next.reason='';next.interference=''
+      next.reworkSource=source
+      const text=(a.role==='review'?'任务 ':'阶段 ')+offer.target+' 额外返工一次，补充要求为 '+p.text.trim()
+      next.instructions.push(text)
+      return {...event('authorizeRework',text),caller:p.sessionId,target:offer.target,
+        returnId:offer.returnId,snapshotId:offer.snapshotId}
+    })
   }
   function schedule(r,ms=delay) {
     if(!r||closed||!auto||terminal(r)||r.phase==='blocked'||r.phase==='creating')return
@@ -129,11 +199,11 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
   }
   async function dispatch(r){
     stable(r)
-    check(r.calls<Math.min(3000,24+r.stages.flatMap(s=>s.tasks).length*18),'达到派发上限')
+    check(withinLimit(r),'达到派发上限')
     const change=await unexpected(r,true)
     if(change)return change
     const role=r.current.role
-    verifyHandOff(root,r)
+    verifyInput(r)
     const s=await createRole(r,role)
     if(closed)return
     const latest=peek(r.id)
@@ -158,7 +228,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     const {data:a}=db.load(r.actionId)
     if(closed||r.phase!=='running')return
     stable(r);scope(a.sessionId)
-    verifyHandOff(root,r)
+    verifyInput(r)
     const sent=safeEdit(r,(next,tx)=>{
       check(next.revision===a.controlVersion,'派工指令过期')
       tx.mark('queued','sent');next.calls++
@@ -170,6 +240,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
       const m=peek(r.id)
       check(!closed&&m.phase==='running'&&m.actionId===a.id&&m.revision===a.controlVersion,'本轮授权已撤回')
       scope(a.sessionId)
+      if(m.reworkSource){stable(m);verifyInput(m)}
     }
     await driver.send({...a,requestId:a.id,authorize:stillCurrent,previousRequestId:r.sessions.find(s=>s.id===a.sessionId)?.lastRequestId??null})
     return sent
@@ -209,6 +280,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     }
     return safeEdit(r,(next,tx)=>{
       finish(next,tx,'settled',{status:receipt.status,code:receipt.code})
+      delete next.reworkSource
       next.usage.push({actionId:a.id,role:a.role,...a.binding,status:receipt.status})
       const s=next.sessions.find(x=>x.id===a.sessionId)
       s.status='done';next.reason=''
@@ -292,7 +364,9 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     check(method==='workflows/control'&&[r.ownerSessionId,r.originSessionId].includes(caller),'请回到总角色窗口')
     check(Number.isSafeInteger(p.version)&&p.version===r.version,'状态已更新，请刷新后再试')
     let updated
-    if(p.command==='recheck'||(p.command==='cancel'&&r.phase==='blocked')){
+    if(p.command==='authorizeRework'){
+      updated=await authorizeRework(r,p)
+    }else if(p.command==='recheck'||(p.command==='cancel'&&r.phase==='blocked')){
       check(r.phase==='blocked','仅限待核对运行')
       if(p.command==='recheck'){
         check(r.sessions.length&&r.current&&!r.exhausted&&p.confirm===true&&typeof p.text==='string'&&p.text.trim()&&p.text.length<=4000,'核对后请填写重试说明')

@@ -383,7 +383,7 @@
         // Each dispatch/receipt advances the journal version independently of user intent.
         // Never rebase approvals or a human-confirmed retry. Other controls read once, never retry.
         let base = version
-        if (!['approve','reject','recheck'].includes(command)) {
+        if (!['approve','reject','recheck','authorizeRework'].includes(command)) {
           const current = await call('get',{runId})
           if (disposed || run?.id !== runId || selected || page!=='run' ||
               current.run?.id !== runId || current.run.workspaceId!==workspaceId || !owner(current.run))
@@ -591,26 +591,43 @@
     function drawControls() {
       if (run.phase==='cancelled' || run.phase==='stopping') return
       if (run.execution==='native' && run.phase==='blocked') {
-        const send=button('确认重试当前步骤',()=>{
-          const text=verification.trim()
-          if (!text || !ack.checked) return
-          void control('recheck',{confirm:true,text})
-        },'danger')
-        const ack=node('input','')
-        ack.type='checkbox'
-        ack.name='confirmRecheck'
-        ack.style.cssText='width:auto;display:inline-block;margin:0 6px 0 0;vertical-align:middle'
-        const ready=()=>{send.disabled=!verification.trim() || !ack.checked}
-        ack.onchange=ready
-        const note=field('核对说明','verification','textarea',verification,v=>{verification=v;ready()})
-        ready()
-        const current = run.current
-        main.append(node('h3','','核对'+[current?.taskId||current?.stageId,label(current?.role)].filter(Boolean).join(' · ')),
-          notice('请先检查任务窗口、文件和回执。重试可能重复执行、写入文件并消耗额度。确认前不会重新派发。',true),
-          note,node('label','',ack,'我已核对，接受本次重试可能重复执行。'),send)
         if (!confirm) footer.append(button('结束工作流',()=>{confirm=true;render()},'danger'))
         else footer.append(button('返回',()=>{confirm=false;render()}),
           button('确认结束',()=>control('cancel'),'danger'))
+        const offer=run.exhausted && run.reworkOffer
+        if (run.exhausted && !offer) {
+          main.append(notice('暂不能授权额外返工。请核对退回记录、交付快照和剩余派发次数。',true))
+          return
+        }
+        const send=button(offer?'授权额外返工一次':'确认重试当前步骤',()=>{
+          const text=verification.trim()
+          if (!text || !ack.checked) return
+          if (offer) {
+            const {target,returnId,snapshotId}=offer
+            void control('authorizeRework',{confirmRework:true,target,returnId,snapshotId,text})
+          } else void control('recheck',{confirm:true,text})
+        },'danger')
+        const ack=node('input','')
+        ack.type='checkbox'
+        ack.name=offer?'confirmRework':'confirmRecheck'
+        ack.style.cssText='width:auto;display:inline-block;margin:0 6px 0 0;vertical-align:middle'
+        const ready=()=>{send.disabled=!verification.trim() || !ack.checked}
+        ack.onchange=ready
+        const note=field(offer?'本次返工的补充要求':'核对说明','verification','textarea',verification,v=>{verification=v;ready()})
+        note.lastChild.maxLength=4000
+        ready()
+        const current = run.current
+        if (offer) {
+          const stage=offer.role==='accept'
+          main.append(node('h3','',(stage?'阶段 ':'任务 ')+offer.target+' 额外返工'),
+            box('bubble',bold('最后一次'+label(offer.role)+'退回'),box('message',offer.text),
+              offer.reason?box('message',offer.reason):small('无单独理由，请核对原窗口。')),
+            notice((stage?'整个阶段将从首项设计开始，逐项重新开发和评审。':'当前任务将重新开发并独立评审。')+
+              '仍须通过阶段验收。本次可能修改文件并消耗额度。',true),
+            note,node('label','',ack,'我已核对退回依据和文件，接受风险，仅授权本次返工。'),send)
+        } else main.append(node('h3','','核对'+[current?.taskId||current?.stageId,label(current?.role)].filter(Boolean).join(' · ')),
+          notice('请先检查任务窗口、文件和回执。重试可能重复执行、写入文件并消耗额度。确认前不会重新派发。',true),
+          note,node('label','',ack,'我已核对，接受本次重试可能重复执行。'),send)
         return
       }
       if (run.phase==='completed') {

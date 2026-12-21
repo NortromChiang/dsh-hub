@@ -321,3 +321,77 @@ test('edited GPT assignments follow the text until a role is manually changed, i
   assert.equal(await input('accept-model').inputValue(),'GPT-6.3 Astra')
   assert.deepEqual(errors,[])
 })
+
+test('only the controlling pane can grant one explicit, versioned task or stage rework',{
+  skip:enabled ? false : 'requires WORKFLOW_PLAYWRIGHT and WORKFLOW_CHROME for desktop checks',timeout:45000,
+},async t=>{
+  const {chromium}=await import(playwright)
+  mkdirSync(scratch,{recursive:true})
+  const browser=await chromium.launch({executablePath,headless:true,env:{...process.env,TMPDIR:scratch},args:['--disable-background-networking']})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:390,height:815}})
+  page.setDefaultTimeout(3200)
+  await page.route(/^https?:/,r=>r.abort())
+  await page.setContent('<div id="pane" style="height:100vh"></div>')
+  await page.addScriptTag({path:fileURLToPath(new URL('../ui/client.js',import.meta.url))})
+  const run={...defaultDraft(),id:'run',workspaceId:'work',execution:'native',mode:'architect',
+    ownerSessionId:'lead',originSessionId:'origin',phase:'blocked',exhausted:true,version:5,revision:1,
+    current:{stageId:'A',taskId:'A1',role:'develop'},sessions:[
+      {id:'lead',role:'architect',transcript:[]},{id:'child',stageId:'A',taskId:'A1',role:'design',transcript:[]}
+    ],stages:[{id:'A',status:'running',tasks:[{id:'A1',status:'returned'}]}],
+    reworkOffer:{target:'A1',role:'review',text:'缺少零值测试',reason:'命令返回非零',returnId:'last',snapshotId:'v3'}}
+  const commands=[]
+  await page.exposeFunction('workflowRpc',(method,p)=>{
+    if(method==='workflows/get')return {run}
+    assert.equal(method,'workflows/control')
+    commands.push(p)
+    if(p.version!==run.version)throw Error('版本过期')
+    run.phase='running';run.version++;run.exhausted=false
+    return {run}
+  })
+  const mount=sessionId=>page.evaluate(sessionId=>{
+    window.ui?.destroy()
+    window.ui=window.DSHWorkflows.mount(document.querySelector('#pane'),{
+      workspaceId:'work',sessionId,runId:'run',rpc:window.workflowRpc
+    })
+  },sessionId)
+  const button=name=>page.getByRole('button',{name,exact:true}).first()
+  const extra=button('授权额外返工一次')
+  await mount('child')
+  await button('查看当前任务记录').waitFor()
+  assert.equal(await extra.count(),0)
+  await mount('lead')
+  await page.getByText('任务 A1 额外返工').waitFor()
+  await page.getByText(/缺少零值测试/).waitFor()
+  await page.getByText(/命令返回非零/).waitFor()
+  assert.equal(await button('确认重试当前步骤').count(),0)
+  const field=page.locator('[name=verification]'),ack=page.locator('[name=confirmRework]')
+  await ack.check()
+  assert.ok(await extra.isDisabled())
+  await field.fill('补上测试')
+  run.version++
+  await extra.click()
+  await page.getByText(/版本过期/).waitFor()
+  assert.equal(commands.length,1)
+  assert.equal(commands[0].version,5)
+  assert.ok(await extra.isDisabled())
+  run.current.role='design'
+  run.reworkOffer={...run.reworkOffer,target:'A',role:'accept',returnId:'accept'}
+  await button('刷新').click()
+  await page.getByText('阶段 A 额外返工').waitFor()
+  assert.equal(await field.inputValue(),'')
+  await field.fill('重新验证整个阶段')
+  assert.ok(await extra.isDisabled())
+  await ack.check()
+  await extra.click()
+  await button('立即暂停').waitFor()
+  assert.deepEqual(commands.at(-1),{workspaceId:'work',sessionId:'lead',runId:'run',version:6,
+    command:'authorizeRework',confirmRework:true,target:'A',returnId:'accept',snapshotId:'v3',text:'重新验证整个阶段'})
+  Object.assign(run,{phase:'blocked',exhausted:true,version:8})
+  delete run.reworkOffer
+  await button('刷新').click()
+  await page.getByText(/暂不能授权额外返工/).waitFor()
+  assert.equal(await button('确认重试当前步骤').count(),0)
+  assert.equal(await extra.count(),0)
+  await button('结束工作流').waitFor()
+})
