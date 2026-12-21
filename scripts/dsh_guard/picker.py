@@ -7,7 +7,6 @@ import shlex
 import subprocess
 import sys
 
-from fleet import command, registered, names
 from verify import HERE, smoke_choice
 
 
@@ -48,6 +47,7 @@ def inspect_host(observer):
 
 
 def probe_picker(remote, key):
+    from fleet import command
     script = '\n'.join([(HERE.parent/'dsh_tree/observer.py').read_text(),
                         inspect.getsource(smoke_choice), inspect.getsource(summarize),
                         inspect.getsource(inspect_host), 'observer=Observer(sys.argv[1])',
@@ -56,6 +56,7 @@ def probe_picker(remote, key):
 
 
 def check_pickers(ids):
+    from fleet import registered, names
     def check_one(n):
         key = 'r' + str(n)
         try:

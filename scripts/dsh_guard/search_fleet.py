@@ -19,7 +19,6 @@ import tarfile
 import zlib
 
 from active_releases import CURRENT
-from fleet import registered, command, names
 
 
 def replay_titles(source, payload):
@@ -469,6 +468,7 @@ def main():
     if not args.ids or any(i not in range(1,7) for i in args.ids) or len(set(args.ids))!=len(args.ids):
         parser.error('Specify unique registered host IDs in 1..6')
     run=script(args.release)
+    from fleet import registered, command, names
     def one(n):
         profile='r'+str(n)
         return json.loads(command(registered(names[n],profile),run+' '+profile+(' inventory' if args.inventory else ' live'),timeout=250))
