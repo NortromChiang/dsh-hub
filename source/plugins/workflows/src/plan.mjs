@@ -51,6 +51,9 @@ function parseStages(text){
   return rows
 }
 function role(input, fallback) {
+  // A partial provider selection cannot inherit another provider's model.
+  if(input?.provider && input.provider!==fallback.provider)
+    fallback=Object.values(defaults).find(r=>r.provider===input.provider)
   const r={...fallback,...input}
   check(['agy','codex','deepseek','api'].includes(r.provider),'未知提供方')
   for(const field of ['model','effort','account']){

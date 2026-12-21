@@ -26,16 +26,26 @@
   const closed = run => ['completed','cancelled'].includes(run.phase)
   const inProgress = new Set(['running','active','design','develop','review','accept','rework','queued','waiting','stopping','retry'])
   const unused = (mode, role) => Object.hasOwn(modes, role) && mode !== role
-  const preset = id => {
-    const [, provider, model, effort] = defaults[id]
-    return { provider, model, effort }
+  const preset = (id,provider=defaults[id][1]) => {
+    const source = defaults[id][1]===provider ? defaults[id] : Object.values(defaults).find(role=>role[1]===provider)
+    return { provider, model:source?.[2]??'', effort:source?.[3]??'' }
+  }
+  // Keep the account reference with its original role and provider. Only
+  // the current selection enters the draft sent to the Host.
+  function selectProvider(roles,id,provider,choices,route) {
+    const current = roles[id]
+    if (current.provider!==provider) {
+      choices?.set(id+':'+current.provider,{...current})
+      roles[id] = {...(choices?.get(id+':'+provider) ?? preset(id,provider))}
+    }
+    if (route) Object.assign(roles[id],{model:route.model,effort:route.effort})
   }
   function normalize(draft = {}) {
     return {
       text: '', planPath: '', stages: [], budgetCents: 0, stopAfter: '', ...draft,
       mode: Object.hasOwn(modes, draft.mode) ? draft.mode : 'architect',
       roles: Object.fromEntries(Object.keys(defaults).map(key =>
-        [key, { ...preset(key), ...draft.roles?.[key] }])),
+        [key, { ...preset(key,draft.roles?.[key]?.provider), ...draft.roles?.[key] }])),
     }
   }
   const executions = ['isolated','live','native']
@@ -69,11 +79,12 @@
   }
   const differentRoute = (role,route) => route &&
     ['provider','model','effort'].some(key => role[key] !== route[key])
-  function fromCommand(text, saved) {
+  function fromCommand(text, saved, choices) {
     const draft = normalize({ text, roles: saved?.roles, mode: saved?.mode })
     const selected = /总师模式|主控模式|调度模式|经理模式/u.exec(text)?.[0]
     if (selected) draft.mode = /总师|主控/u.test(selected) ? 'architect' : 'dispatcher'
-    for (const [id,route] of Object.entries(roleRequests(text) ?? {})) Object.assign(draft.roles[id],route)
+    for (const [id,route] of Object.entries(roleRequests(text) ?? {}))
+      selectProvider(draft.roles,id,route.provider,choices,route)
     return draft
   }
   function groups(value) {
@@ -243,6 +254,7 @@
     let trial = false, verification = ''
     let input = '', target = null, confirm = false, touchedMode = false
     const touchedRoles = cache.touchedRoles ??= new Set()
+    const providerChoices = cache.providerChoices ??= new Map()
     function checkScope() {
       if (!workspaceId || !sessionId || opts.valid?.() === false) throw Error('工作区已变化，请重新打开工作流。')
     }
@@ -318,7 +330,8 @@
       function load(value) {
         if (text || !cache.baseRoles) cache.baseRoles = normalize(value).roles
         if (text) {
-          draft = fromCommand(text,value)
+          providerChoices.clear()
+          draft = fromCommand(text,value,providerChoices)
           touchedMode = false
           touchedRoles.clear()
           tasks = ''
@@ -356,7 +369,11 @@
     function data() {
       if (!Number.isSafeInteger(draft.budgetCents) || draft.budgetCents < 0) throw Error('请填写非负整数预算，单位为分。')
       if (!roleRequests(draft.text)) throw Error(roleError)
-      return normalize({ ...draft, roles:trial ? smokeRoles(draft) : draft.roles, stages:groups(tasks) })
+      const roles=trial ? smokeRoles(draft) : draft.roles
+      for (const [id,role] of Object.entries(roles))
+        if (role.provider==='api' && (!role.model.trim() || !role.effort.trim()))
+          throw Error(label(id)+'使用独立 API，请填写模型和思考档位。')
+      return normalize({ ...draft, roles, stages:groups(tasks) })
     }
     function save() {
       if (trial) return
@@ -444,8 +461,7 @@
         if (!touchedMode && draft.mode !== parsed.mode) { draft.mode = parsed.mode; redraw = true }
         for (const id of ['review','accept']) {
           if (touchedRoles.has(id) || !differentRoute(draft.roles[id],parsed.roles[id])) continue
-          const {provider,model,effort} = parsed.roles[id]
-          Object.assign(draft.roles[id],{provider,model,effort})
+          selectProvider(draft.roles,id,parsed.roles[id].provider,providerChoices,parsed.roles[id])
           redraw = true
         }
         if (redraw) render()
@@ -469,26 +485,34 @@
           trial = !trial; edit(); render()
         },'plain')),
         trial ? notice('本轮使用 Hydrogen 和 Terra 最低档，仅用于隔离验收。日常角色配置不变。')
-          : small('展开角色可修改预设。独立 API 必须有可验证的费用硬上限。'))
+          : small('切回接入方式时，恢复本草案中该角色在此方式下的设置。独立 API 需手填模型和档位，并有可验证的费用硬上限。'))
       const panel = box('card')
       const visibleRoles = trial ? smokeRoles(draft) : draft.roles
       for (const id of Object.keys(defaults)) {
         const role = visibleRoles[id]
         const inactive = unused(draft.mode,id)
-        const model = node('span','muted',role.model+' · '+role.effort)
+        const description = () => (role.model||'待填模型')+' · '+(role.effort||'待填档位')
+        const model = node('span','muted',description())
         const summary = box('spread',box('row',bold(label(id)),inactive && pill('本轮停用',true)),model)
         const update = key => value => {
           if (key !== 'account') touchedRoles.add(id)
           role[key] = value
-          model.textContent = role.model+' · '+role.effort
+          model.textContent = description()
           edit()
         }
+        const choose = (provider,route) => {
+          if (provider===role.provider && !route) return
+          selectProvider(draft.roles,id,provider,providerChoices,route)
+          touchedRoles.add(id)
+          edit()
+          render()
+        }
         const fields = box('inset',
-          box('split',field('接入方式',id+'-provider',providers,role.provider,update('provider')),
+          box('split',field('接入方式',id+'-provider',providers,role.provider,choose),
             field('思考档位',id+'-effort','input',role.effort,update('effort'))),
           field('模型',id+'-model','input',role.model,update('model')),
           field('账号引用（勿填密钥）',id+'-account','input',role.account,update('account')),
-          button('恢复'+label(id)+'默认值',() => { Object.assign(role,preset(id)); touchedRoles.add(id); edit(); render() },'plain'))
+          button('恢复'+label(id)+'默认值',() => choose(defaults[id][1],preset(id)),'plain'))
         panel.append(fold(summary,trial ? box('inset',small(providers[role.provider])) : fields,id,false))
       }
       main.append(panel)

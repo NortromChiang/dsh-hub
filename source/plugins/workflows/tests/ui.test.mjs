@@ -48,7 +48,7 @@ function rig() {
   }
   const fetch=async(...args)=>{api.fetch=args;return {ok:true,json:async()=>({})}}
   const win={__ModuleLoader__:{load:m=>{assert.equal(m.id,'@local/dsh-workflows');m.factory(()=>({})).apply(ctx)}}}
-  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch})
+  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post,selectProvider}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch})
   return {api,state,workspace,workspaces,entry:api.trigger,tools:win.helpers}
 }
 
@@ -130,6 +130,71 @@ test('all six role defaults match the Host and preset edits never alias another 
   assert.throws(()=>groups('A:'),/任务编号/)
 })
 
+test('provider changes restore only the matching role and provider settings in this draft',()=>{
+  const {normalize,selectProvider}=rig().tools
+  const saved=defaultDraft(), before=structuredClone(saved)
+  const {roles}=normalize(saved),choices=new Map()
+  const pick=(provider,id='dispatcher')=>selectProvider(roles,id,provider,choices)
+  const deep={provider:'deepseek',model:'my-flash',effort:'custom',account:'deep-ref'}
+  const agy={provider:'agy',model:'my-agy',effort:'low',account:'agy-ref'}
+  Object.assign(roles.dispatcher,deep)
+  pick('deepseek')
+  assert.deepEqual(plain(roles.dispatcher),deep)
+  pick('agy')
+  assert.deepEqual(plain(roles.dispatcher),before.roles.architect)
+  Object.assign(roles.dispatcher,agy)
+  pick('agy')
+  assert.deepEqual(plain(roles.dispatcher),agy)
+  pick('api')
+  assert.deepEqual(plain(roles.dispatcher),{provider:'api',model:'',effort:''})
+  const api={provider:'api',model:'private-model',effort:'custom',account:'api-ref'}
+  Object.assign(roles.dispatcher,api)
+  pick('codex')
+  assert.deepEqual(plain(roles.dispatcher),before.roles.review)
+  pick('api','review')
+  assert.deepEqual(plain(roles.review),{provider:'api',model:'',effort:''})
+  pick('deepseek','accept')
+  assert.deepEqual(plain(roles.accept),before.roles.dispatcher)
+  pick('codex','accept')
+  assert.deepEqual(plain(roles.accept),before.roles.accept)
+  for(const expected of [deep,agy,api]){
+    pick(expected.provider)
+    assert.deepEqual(plain(roles.dispatcher),expected)
+  }
+  assert.deepEqual(saved,before)
+  assert.deepEqual(defaultDraft(),before)
+})
+
+test('provider-only drafts use matching Host and sidebar defaults and never guess an API configuration',()=>{
+  const {normalize}=rig().tools
+  for(const [id,provider,source] of [['dispatcher','agy','design'],['design','deepseek','dispatcher'],
+    ['design','codex','review'],['accept','codex','accept']]){
+    const partial={roles:{[id]:{provider}}}
+    const expected=defaultDraft().roles[source]
+    assert.deepEqual(plain(normalize(partial).roles[id]),expected)
+    assert.deepEqual(hostDraft(partial).roles[id],expected)
+  }
+  const partial={roles:{dispatcher:{provider:'api'}}}
+  assert.deepEqual(plain(normalize(partial).roles.dispatcher),{provider:'api',model:'',effort:''})
+  assert.throws(()=>hostDraft(partial),/模型/)
+  const manual={provider:'api',account:'manual',model:'user-model',effort:'user-effort'}
+  assert.deepEqual(hostDraft({roles:{dispatcher:manual}}).roles.dispatcher,manual)
+})
+
+test('a command cannot move account references between providers, including when removing the command',()=>{
+  const {fromCommand,selectProvider}=rig().tools
+  const saved=defaultDraft(),choices=new Map()
+  saved.roles.review={provider:'agy',account:'agy-ref',model:'custom',effort:'low'}
+  saved.roles.accept.account='codex-ref'
+  const {roles}=fromCommand('评审和验证都用 GPT-6.3 Astra ultra',saved,choices)
+  assert.deepEqual(plain(roles.review),defaultDraft().roles.accept)
+  assert.equal(roles.accept.account,'codex-ref')
+  const base=saved.roles.review
+  selectProvider(roles,'review','agy',choices,base)
+  assert.deepEqual(plain(roles.review),base)
+  selectProvider(roles,'review','codex',choices,defaultDraft().roles.review)
+  assert.deepEqual(plain(roles.review),defaultDraft().roles.review)
+})
 
 test('typed groups infer the same numbered stages as the Host unless the user supplies labels',()=>{
   const {groups}=rig().tools
