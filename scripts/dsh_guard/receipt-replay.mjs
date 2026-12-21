@@ -1,6 +1,4 @@
-// Run with Node's test runner. Normal replay reads active_releases.py and
-// uses the pinned adapter tarball. DSH_GUARD_SOURCE selects a candidate's
-// src/ next to its manifest.json. Set DSH_GUARD_ROLE=linux to exercise Web.
+// Replay actual release receipts against either mac or linux with DSH_GUARD_ROLE.
 // Only disposable SQLite journals and synthetic native events are used.
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
@@ -50,7 +48,7 @@ const { reconcileAutomatic }=await load('a4-reconcile')
 const { createCrossProvider }=await load('cross-provider')
 const { projectTaskLookup }=await load('task-identity')
 const { planFold }=await load('plan-review')
-const nativeReceipts=typeof (await load('cross-provider')).createCrossProvider==='function' && Number(spec.directory.slice('codingns4dsh-ux'.length))>=27
+const nativeReceipts=typeof (await load('cross-provider')).createCrossProvider==='function' && Number(spec.version.split('.ux.').at(-1))>=27
 const today=Date.parse('2026-12-19T01:00Z'), tomorrow=today+86400000
 const binding={adapterId:'codex',sessionId:'dsh-1',hostId:'host',accountScope:'account',storeId:'store',
   projectId:'p',workspaceId:'w',sourceId:'codex',entryKey:'imported',nativeSessionId:'original',model:'fixture'}
