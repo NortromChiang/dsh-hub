@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 import {defaultDraft,normalize as hostDraft} from '../src/plan.mjs'
+import {sessionFor} from '../src/flow.mjs'
 
 const src=readFileSync(new URL('../ui/client.js',import.meta.url),'utf8')
 const plain=value=>JSON.parse(JSON.stringify(value))
@@ -48,11 +49,47 @@ function rig() {
   }
   const fetch=async(...args)=>{api.fetch=args;return {ok:true,json:async()=>({})}}
   const win={__ModuleLoader__:{load:m=>{assert.equal(m.id,'@local/dsh-workflows');m.factory(()=>({})).apply(ctx)}}}
-  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post,selectProvider}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch})
+  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post,selectProvider,sessionView}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch})
   return {api,state,workspace,workspaces,entry:api.trigger,tools:win.helpers}
 }
 
 const session={sessionId:'here'}
+test('a shared window follows only the active design or development step for its own stage and task',()=>{
+  const {sessionView}=rig().tools
+  const run={...defaultDraft(),id:'trial',phase:'running',sessions:[],current:{stageId:'L0',taskId:'L0a',role:'design'}}
+  const shared=sessionFor(run)
+  shared.status='active'
+  const original=structuredClone(shared)
+  assert.equal(sessionView(run,shared).name,'设计')
+  run.current.role='develop'
+  assert.equal(sessionFor(run),shared)
+  const view=sessionView(run,shared)
+  assert.equal(view.name,'开发')
+  assert.equal(view.role,'develop')
+  assert.equal(view.title,shared.title+' · 当前开发')
+  for (const other of [{role:'review'},{stageId:'L1'},{taskId:'L0b'}])
+    assert.equal(sessionView({...run,current:{...run.current,...other}},shared).name,'设计开发')
+  for (const phase of ['paused','blocked','waiting','cancelled','completed'])
+    assert.equal(sessionView({...run,phase},shared).name,'设计开发')
+  const idle=sessionView(run,{...shared,status:'done'})
+  assert.equal(idle.name,'设计开发')
+  assert.equal(idle.title,shared.title)
+  assert.deepEqual(shared,original)
+})
+test('independent role labels do not change when development takes over the same task',()=>{
+  const {sessionView}=rig().tools
+  const run={...defaultDraft(),id:'trial',phase:'running',sessions:[],current:{stageId:'L0',taskId:'L0a',role:'design'}}
+  run.roles.develop={...run.roles.develop,account:'separate'}
+  const design=sessionFor(run)
+  run.current.role='develop'
+  const developer=sessionFor(run)
+  assert.notEqual(design.id,developer.id)
+  for(const s of [design,developer])s.status='active'
+  assert.equal(sessionView(run,design).name,'设计')
+  assert.equal(sessionView(run,design).title,design.title)
+  assert.equal(sessionView(run,developer).name,'开发')
+  assert.equal(sessionView(run,developer).title,developer.title)
+})
 test('rc4 browser module installs one slash source and a single tab, never modifying native controls',async()=>{
   const {api,entry}=rig()
   assert.equal(api.tab.kind,api['sidebar.right.pane.tab'].key)

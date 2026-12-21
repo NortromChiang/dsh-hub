@@ -185,10 +185,10 @@ test('offline native-session contract • origin, controller, child, interferenc
       assert.equal(p.draft.roles.dispatcher.model,'gemini-4-hydrogen')
       assert.equal(p.draft.roles.accept.model,'gpt-6.1-terra')
       run={...p.draft,workspaceId:'work',id:'run',execution:'native',phase:'running',version:4,revision:1,
-        originSessionId:p.sessionId,ownerSessionId:'lead',title:'求和任务',current:{taskId:'A1',role:'design'},
+        originSessionId:p.sessionId,ownerSessionId:'lead',title:'求和任务',current:{stageId:'A',taskId:'A1',role:'design'},
         sessions:[{id:'lead',role:'dispatcher',title:'调度员',status:'done',transcript:[]},
-          {id:'dev',role:'design',title:'A1 设计开发',taskId:'A1',stageId:'A',status:'running',transcript:[{role:'design',text:'计划明细'}]}],
-        stages:[{id:'A',tasks:[{id:'A1',status:'planned'}],status:'running'}]}
+          {id:'dev',role:'design',title:'A1 设计开发',taskId:'A1',stageId:'A',status:'active',transcript:[{role:'design',text:'计划明细'}]}],
+        stages:[{id:'A',tasks:[{id:'A1',status:'design'}],status:'running'}]}
       return {run}
     }
     if (method==='workflows/control') {
@@ -234,24 +234,43 @@ test('offline native-session contract • origin, controller, child, interferenc
   await page.getByText('下一停点　A1',{exact:true}).waitFor()
   assert.equal(controls.length,1)
   await snapshot('native-origin')
-  await click('打开设计开发任务')
+  await click('打开设计任务')
   await page.waitForFunction(()=>!!window.ui)
   assert.deepEqual(opens.at(-1),['dev','run'])
   await mount('dev')
   await button('查看当前任务记录').waitFor()
+  await page.getByText(/当前为设计任务。/).waitFor()
+  run.current.role='develop'
+  run.stages[0].tasks[0].status='develop'
+  run.version++
+  await click('刷新')
+  await page.getByText(/当前为开发任务。/).waitFor()
+  assert.equal(await page.getByText(/当前为设计任务。/).count(),0)
+  await button('开发 · 进行中').waitFor()
+  await page.getByText('开发 · 开发中',{exact:true}).waitFor()
   assert.equal(await button('立即暂停').count(),0)
   assert.equal(await page.getByText(/只读/).count(),0)
   await click('查看当前任务记录')
   await page.getByText('计划明细').waitFor()
+  await page.getByText('A1 设计开发 · 当前开发',{exact:true}).waitFor()
+  assert.equal(await page.locator('.bubble small').first().textContent(),'设计')
   await snapshot('native-role')
   await click('打开调度员会话')
   await page.waitForFunction(()=>!!window.ui)
   assert.deepEqual(opens.at(-1),['lead','run'])
+  await mount('lead')
+  await button('打开开发任务').waitFor()
+  assert.equal(await button('打开设计任务').count(),0)
+  await click('开发 · 进行中')
+  await page.getByText('A1 设计开发 · 当前开发',{exact:true}).waitFor()
+  await button('打开开发任务').waitFor()
+  run.sessions[1].status='done'
   run.phase='blocked'
   run.interference='检测到 A1 在其他窗口修改'
   run.version++
   await mount('lead')
   await page.getByText(run.interference).waitFor()
+  await button('打开设计开发任务').waitFor()
   const retry='确认重试当前步骤'
   assert.equal(await button(retry).isDisabled(),true)
   await page.locator('[name=verification]').fill('无重复写入')

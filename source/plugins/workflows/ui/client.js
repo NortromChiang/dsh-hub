@@ -24,6 +24,20 @@
   const phase = state => status[state] || state || '未开始'
   const passed = state => ['done','passed','completed','accepted'].includes(state)
   const closed = run => ['completed','cancelled'].includes(run.phase)
+  // A combined window keeps its original design identity across both steps.
+  // Only the active step describes what that window is doing now.
+  function sessionView(run,session) {
+    const shared = session.role==='design' && session.title?.endsWith('设计开发')
+    const current = run.current
+    const active = shared && run.phase==='running' && ['active','running'].includes(session.status) &&
+      session.taskId && session.taskId===current?.taskId && session.stageId===current.stageId &&
+      ['design','develop'].includes(current.role)
+    const role = active ? current.role : session.role
+    const base = shared ? '设计开发' : label(session.role)
+    const name = active ? label(role) : base
+    const title = active ? session.title+' · 当前'+name : session.title || base
+    return {role,base,name,title}
+  }
   const inProgress = new Set(['running','active','design','develop','review','accept','rework','queued','waiting','stopping','retry'])
   const unused = (mode, role) => Object.hasOwn(modes, role) && mode !== role
   const preset = (id,provider=defaults[id][1]) => {
@@ -570,11 +584,11 @@
     function sessionLinks(sessions) {
       const links = box('tools')
       for (const s of sessions) {
-        const role = s.title?.endsWith('设计开发') ? '设计开发' : label(s.role)
-        links.append(button(role+' · '+progressPhase(s.status),() => { selected=s.id;render(true) }))
+        const view = sessionView(run,s)
+        links.append(button(view.name+' · '+progressPhase(s.status),() => { selected=s.id;render(true) }))
         if (run.execution==='native' && s.id && s.id!==sessionId) {
-          const jump = button('打开'+role+'任务',()=>navigate(s.id))
-          jump.title=s.title || s.id
+          const jump = button('打开'+view.name+'任务',()=>navigate(s.id))
+          jump.title=view.title
           links.append(jump)
         }
       }
@@ -590,12 +604,13 @@
         : native ? '在任务窗口可直接输入或停止。建议日常指令交给'+endpoint()+'，直接干预可能暂停工作流。'
         : '执行会话只读。如需修改要求，请在'+endpoint()+'会话下达指令。'))
       if (session) {
-        const role = run.roles[session.role]
-        main.append(node('h2','',session.title || label(session.role)),box('row',pill(progressPhase(session.status)),
+        const view = sessionView(run,session)
+        const role = run.roles[view.role]
+        main.append(node('h2','',view.title),box('row',pill(progressPhase(session.status)),
           small([role?.model,role?.effort].filter(Boolean).join(' · '))),
-          transcript(session.role,session.transcript))
+          transcript(view.base,session.transcript))
         if (native && selected!==sessionId)
-          main.append(button('打开'+label(session.role)+'任务',()=>navigate(session.id),'primary'))
+          main.append(button('打开'+view.name+'任务',()=>navigate(session.id),'primary'))
       } else main.append(notice('此执行记录暂不可用。',true))
       if (native && run.ownerSessionId!==sessionId) footer.append(button('打开'+endpoint()+'会话',()=>navigate(run.ownerSessionId)))
       footer.append(button(backText,back,'primary'))
@@ -720,7 +735,7 @@
       if (run.execution==='native') {
         const here = run.sessions.find(s=>s.id===sessionId)
         if (run.phase!=='cancelled') main.append(box('bubble',
-          (here && !owner(run) ? '当前为'+label(here.role)+'任务。' : '')+
+          (here && !owner(run) ? '当前为'+sessionView(run,here).name+'任务。' : '')+
           '各任务窗口均可输入或停止。建议直接与'+endpoint()+'对话，干预执行任务可能暂停工作流。'))
         if (sessionId!==run.ownerSessionId) main.append(button('打开'+endpoint()+'会话',()=>navigate(run.ownerSessionId),'primary'))
         if (run.interference && run.interference!==run.reason) main.append(notice(run.interference,true))
