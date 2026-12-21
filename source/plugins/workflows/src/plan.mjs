@@ -17,12 +17,37 @@ export function defaultDraft(){
 const uniq = arr => new Set(arr).size === arr.length
 const compact = s => String(s??'').trim()
 function parseStages(text){
-  const tasks = [...new Set(text.match(/(?<![A-Za-z0-9_.])[A-Z]\d{1,3}(?:\.\d+)*(?![A-Za-z0-9_.])/g)??[])]
+  const ambiguous='阶段与任务范围不明确，请在“阶段和任务”中明确分组，例如 A0: A0a A0b | A1: A1a'
+  // A plan path can contain both task IDs and milestone ranges. Neither grants scope.
+  text=text.replace(/[\w./\\-]+/gu,word=>/[/\\]/u.test(word)||/\.md$/iu.test(word)?' ':word)
+    .replace(/DeepSeek\s+V\d+(?:\.\d+)*\b/giu,' ')
+  check(!/\b[A-Z]\d{1,3}(?:[a-zA-Z]|(?:\.\d+)*)\s*[-–—~～至到]\s*[A-Z]\d/u.test(text),ambiguous)
+  const summaries=[]
+  const summary=/(?:共计?|分为)\s*([A-Z]\d{0,3}(?:[\s,，、和与及|]+[A-Z]\d{0,3})*)\s*(?:(\d+|[一二两三四五六七八九十])\s*(?:个\s*)?)?大?阶段/gu
+  text=text.replace(summary,(_,list,count)=>{
+    const ids=list.split(/[\s,，、和与及|]+/u)
+    if(count)check(ids.length===(Number(count)||'零一二三四五六七八九十'.indexOf(count.replace('两','二'))),ambiguous)
+    summaries.push(ids)
+    return ' '
+  })
+  text=text.replace(/\b([A-Z]\d{1,3})\s*[:：]\s*(?=([A-Z]\d{1,3})[a-zA-Z]\b)/gu,(_,label,parent)=>{
+    check(label===parent,ambiguous)
+    return ' '
+  })
+  const tasks=[...new Set(text.match(/(?<![\w.-])[A-Z]\d{1,3}(?:[a-zA-Z]|(?:\.\d+)*)(?![\w.-])/gu)??[])]
   const rows=[]
+  const numbered=new Map()
   for (const task of tasks) {
-    if(rows.at(-1)?.id!==task[0]) rows.push({id:task[0],tasks:[]})
+    // A1 and A1.2 belong to A. A1a belongs to A1. Do not guess what bare A1
+    // means if both conventions are used for the same letter.
+    const suffix=/[a-zA-Z]$/u.test(task)
+    check(!numbered.has(task[0])||numbered.get(task[0])===suffix,ambiguous)
+    numbered.set(task[0],suffix)
+    const id=suffix?task.slice(0,-1):task[0]
+    if(rows.at(-1)?.id!==id)rows.push({id,tasks:[]})
     rows.at(-1).tasks.push(task)
   }
+  for(const ids of summaries)check(ids.length===rows.length&&ids.every((id,i)=>rows[i].id===id),ambiguous)
   return rows
 }
 function role(input, fallback) {
