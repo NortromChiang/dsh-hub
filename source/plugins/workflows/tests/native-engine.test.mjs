@@ -445,6 +445,44 @@ test('invalid reply schemas and a missing review basis never create evidence',as
   assert.equal(denied.stages[0].tasks[0].review,undefined)
 })
 
+test('a denied command environment blocks the same role without accepting or returning the candidate',async t=>{
+  const f=await fixture(t)
+  await f.stage('architect','dispatch')
+  await f.stage('design','plan')
+  f.write('out','v1')
+  await f.stage('develop','submit',{paths:['out']})
+  for(const role of ['review','accept']){
+    const original=await f.dispatch(role)
+    const before=await f.get()
+    for(const kind of ['return','pass']){
+      const blocked=await f.settle({...receipt(kind,{paths:[],deletedPaths:[]}),executionIssue:'BWRAP_NAMESPACE_DENIED'})
+      assert.equal(blocked.phase,'blocked')
+      assert.match(blocked.reason,/bwrap.*命名空间/)
+      assert.equal(blocked.current.role,role)
+      assert.deepEqual(blocked.stages,before.stages)
+      assert.deepEqual(blocked.evidence,before.evidence)
+      assert.equal(blocked.reworkOffer,undefined)
+      assert.equal(f.db().outbox.at(-1).phase,'settled')
+      const count=f.sent.length
+      await f.restart()
+      assert.equal((await f.tick()).phase,'blocked')
+      assert.equal(f.sent.length,count)
+      await assert.rejects(f.control('recheck',{text:'核对环境'}),/重试说明/)
+      await f.control('recheck',{text:'已核对执行环境及候选，重新验证',confirm:true})
+      const next=await f.dispatch(role)
+      assert.equal(next.sessionId,original.sessionId)
+      assert.notEqual(next.id,original.id)
+      assert.equal(next.context.returnHistory,undefined)
+    }
+    await f.settle(receipt('pass'))
+  }
+  const result=await f.stage('architect','report')
+  assert.equal(result.phase,'completed')
+  assert.equal(result.evidence.length,3)
+  assert.equal(result.stages[0].tasks[0].revision,1)
+  assert.equal(f.sent.filter(x=>x.role==='develop').length,1)
+})
+
 test('returned evidence survives a restart, a revised candidate and a second task without leaking across scopes',async t=>{
   const f=await fixture(t,{text:'A1 A2 B1'})
   await f.stage('architect','dispatch')

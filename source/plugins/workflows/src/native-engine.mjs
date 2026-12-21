@@ -278,12 +278,16 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     if(!stopping&&receipt.status==='completed'){
       try{
         stable(r)
+        // A terminal model message can accompany a process that never started.
+        // Neither a pass nor a return is evidence about the candidate in that case.
+        check(receipt.executionIssue!=='BWRAP_NAMESPACE_DENIED',
+          names[a.role]+'窗口的命令均未能启动，bwrap 无权创建命名空间。请核对该窗口的执行环境和文件，恢复后重试本步骤。')
         answer=nativeReply(a.role,receipt.text)
         proof=nativeProof(root,r,a,answer)
       }catch(e){problem=errorText(e)}
     }
     return safeEdit(r,(next,tx)=>{
-      finish(next,tx,'settled',{status:receipt.status,code:receipt.code})
+      finish(next,tx,'settled',{status:receipt.status,code:receipt.executionIssue||receipt.code})
       delete next.reworkSource
       next.usage.push({actionId:a.id,role:a.role,...a.binding,status:receipt.status})
       const s=next.sessions.find(x=>x.id===a.sessionId)
