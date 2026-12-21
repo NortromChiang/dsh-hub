@@ -23,6 +23,7 @@ def digest(file):
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
 def inventory(out):
+    privacy.load_private_words()
     manifest={'host':HOST,'profiles':{'mac':{},'linux':{}}}
     for file in sorted(out.glob('*.tgz')):
         require(file.resolve()==file,'Unsafe archive path')

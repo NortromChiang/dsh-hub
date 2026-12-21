@@ -17,8 +17,8 @@ import sys
 import tempfile
 
 import build
-from dsh_guard import active_releases
 import privacy
+from dsh_guard import active_releases
 
 RELEASE = build.ROOT/'release'
 SWAP, EXCLUSIVE = 2, 4  # Darwin RENAME_SWAP and RENAME_EXCL
@@ -173,9 +173,7 @@ def main():
     parser.add_argument('output', type=Path, help='Clean build.py output with both records and nine archives')
     args = parser.parse_args()
     os.umask(0o077)
-    words = os.environ.get('DSH_PRIVATE_WORDS')
-    if words:
-        privacy.BLOCKED.extend(w.lower() for w in Path(words).read_bytes().splitlines() if w)
+    privacy.load_private_words()
     promote(args.output)
     print('Verified and installed nine pinned archives in release/latest.')
 

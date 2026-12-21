@@ -95,7 +95,7 @@ def load_private_words():
         path=Path(key)
         if not path.is_absolute() or path.resolve(strict=True)!=path or not path.is_file():
             raise ValueError('Expected an absolute, regular privacy dictionary')
-        BLOCKED.extend(w.lower() for w in path.read_bytes().splitlines() if w)
+        BLOCKED.extend(w.lower() for w in path.read_bytes().splitlines() if w and w.lower() not in BLOCKED)
 
 def main():
     ap=argparse.ArgumentParser()
