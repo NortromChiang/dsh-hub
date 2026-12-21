@@ -32,7 +32,8 @@ def scan(name, data, depth=0):
         m = re.search(p,raw)
         if m:
             raise ValueError(f'Private or machine-specific data in {name} line {raw[:m.start()].count(bytes([10]))}')
-    if any(needle in raw.lower() for needle in BLOCKED):
+    lower=raw.lower()
+    if any(needle in lower for needle in BLOCKED):
         raise ValueError('Private identifier in '+name)
     if data.startswith(b'PK\x03\x04'):
         with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -51,6 +52,13 @@ def scan(name, data, depth=0):
         raise ValueError('Review binary: '+name)
 
 def tree(rev):
+    with subprocess.Popen(['git','cat-file','--batch'],cwd=ROOT,stdin=subprocess.PIPE,stdout=subprocess.PIPE) as batch:
+        try:
+            _tree(rev,batch)
+        finally:
+            batch.stdin.close()
+
+def _tree(rev,batch):
     rows = git('ls-files','-s','-z') if not rev else git('ls-tree','-rz',rev)
     for row in rows.strip(b'\0').split(b'\0'):
         if not row: continue
@@ -62,7 +70,13 @@ def tree(rev):
         if name.endswith((b'.tgz',b'.tar',b'.zip',b'.tar.gz')): raise ValueError('Archive tracked in Git')
         key=(name,oid)
         if key not in SEEN:
-            scan(name.decode(),git('cat-file','blob',oid))
+            batch.stdin.write(oid+b'\n')
+            batch.stdin.flush()
+            key_id,kind,size = batch.stdout.readline().split()
+            if (key_id,kind)!=(oid,b'blob'): raise ValueError('Bad Git object')
+            blob = batch.stdout.read(int(size))
+            if batch.stdout.read(1)!=b'\n': raise ValueError('Short read')
+            scan(name.decode(),blob)
             SEEN.add(key)
 
 def main():
