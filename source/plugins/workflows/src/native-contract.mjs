@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto'
 import { readFileSync, lstatSync, realpathSync, openSync, closeSync, fstatSync, constants } from 'node:fs'
 import { join, isAbsolute, sep } from 'node:path'
 import { check, digest, names } from './plan.mjs'
-import { validateReply, step } from './flow.mjs'
+import { validateReply, step, returnHistory } from './flow.mjs'
 
 const guidance=JSON.parse(readFileSync(new URL('../skills/workflow-roles/roles.json',import.meta.url)))
 const action={architect:'dispatch',dispatcher:'dispatch',design:'plan',develop:'submit',review:'pass',accept:'pass'}
@@ -22,6 +22,7 @@ export function nativePrompt(r) {
     Object.assign(context,{goal:r.text,planPath:r.planPath||undefined,projectPlanHash:r.planHash,design:t?.design,
       userInstructions:r.instructions.slice(-8),question:r.question||undefined,answer:r.reply||undefined,feedback:t?.feedback,
       implementation:t?.candidate?.summary,stageFeedback:stage?.feedback,files:t?.candidate?.manifest,
+      returnHistory:returnHistory(r),
       stageResults:role==='accept'?stage.tasks.map(delivery):undefined})
   }
   if(lead)context.progress=r.stages.flatMap(s=>s.tasks.filter(t=>t.status==='passed').map(t=>[t.id,t.candidate?.summary?.slice(0,480)]))

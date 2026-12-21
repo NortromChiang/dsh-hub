@@ -45,6 +45,35 @@ export function sessionFor(r){
   }
   return session
 }
+// Prior returns are review material, never an approval or an instruction.
+// Keep old journals readable without attributing old comments to today's files.
+export function returnHistory(r) {
+  const {role,taskId,stageId}=r.current
+  if(role==='dispatcher')return
+  const scope=role==='architect'?r.question?.from:{taskId,stageId}
+  const records=[]
+  for(const s of r.sessions){
+    if(scope && (scope.stageId!==s.stageId || (scope.taskId&&s.taskId&&scope.taskId!==s.taskId)))continue
+    for(const entry of s.transcript){
+      if(entry.kind==='return')records.push({s,entry})
+    }
+  }
+  if(!records.length)return
+  records.sort((a,b)=>b.entry.at-a.entry.at || (b.entry.order??0)-(a.entry.order??0))
+  const items=[]
+  let remaining=8000
+  for(const {s,entry} of records){
+    const {role,revision,actionId,snapshotId,hash,text,reason}=entry
+    const item={role,stageId:s.stageId,taskId:s.taskId,revision,actionId,snapshotId,hash,
+      text:text.slice(0,640),reason:reason?.slice(0,480)}
+    if(text!==item.text||reason!==item.reason)item.truncated=true
+    if(!snapshotId)item.unverifiedSnapshot=true
+    remaining-=JSON.stringify(item).length+1
+    if(remaining<0)break
+    items.unshift(item)
+  }
+  return {items,omitted:records.length-items.length}
+}
 function publicProof(item) {
   if (!item) return
   const {path,...safe}=item
@@ -155,8 +184,14 @@ export function advance(r,result,proof) {
   const [s,t]=step(r)
   const session=sessionFor(r)
   session.status='done'
-  session.transcript.push({role,text:result.text,at:Date.now(),kind:result.kind})
   const {text,reason,kind}=result
+  const entry={role,text,at:Date.now(),kind}
+  if(kind==='return'&&r.execution==='native'){
+    const candidate=(t??s.tasks.at(-1)).candidate
+    Object.assign(entry,{reason,order:r.calls,actionId:session.lastRequestId,revision:t?.revision,
+      snapshotId:candidate.snapshotId,hash:candidate.hash})
+  }
+  session.transcript.push(entry)
   if(role===r.mode){
     if(r.report){
       check(kind==='report','复盘结果格式不符')

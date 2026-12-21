@@ -382,3 +382,63 @@ test('invalid reply schemas and a missing review basis never create evidence',as
   assert.equal(denied.evidence.length,1)
   assert.equal(denied.stages[0].tasks[0].review,undefined)
 })
+
+test('returned evidence survives a restart, a revised candidate and a second task without leaking across scopes',async t=>{
+  const f=await fixture(t,{text:'A1 A2 B1'})
+  await f.stage('architect','dispatch')
+  await f.stage('design','plan')
+  f.write('out','v1')
+  const first=await f.stage('develop','submit',{paths:['out']})
+  const review=await f.dispatch('review')
+  await f.settle(receipt('return',{text:'缺少边界',reason:'零长度时复现'}))
+  await f.restart()
+  f.write('out','v2')
+  const second=await f.stage('develop','submit',{paths:['out']})
+  const history=f.last().context.returnHistory
+  assert.equal(history.omitted,0)
+  assert.equal(history.items.length,1)
+  assert.deepEqual(history.items[0],{
+    role:'review',stageId:'A',taskId:'A1',revision:1,actionId:review.id,
+    snapshotId:first.evidence[0].snapshotId,hash:first.evidence[0].hash,
+    text:'缺少边界',reason:'零长度时复现'
+  })
+  assert.notEqual(history.items[0].hash,second.evidence.at(-1).hash)
+  await f.stage('review','question',{text:'是否接受',recommendation:'已修复'})
+  await f.stage('architect','answer')
+  assert.deepEqual(f.last().context.returnHistory,history)
+  await f.stage('review','pass')
+  await f.stage('design','plan')
+  assert.equal(f.last().context.returnHistory,undefined)
+  f.write('other','unchanged')
+  await f.stage('develop','submit',{paths:['other']})
+  await f.stage('review','pass')
+  const accept=await f.dispatch('accept')
+  assert.deepEqual(accept.context.returnHistory,history)
+  await f.settle(receipt('return',{text:'增加联合测试',reason:'隔离时通过'}))
+  await f.stage('design','plan')
+  const both=f.last().context.returnHistory.items
+  assert.equal(both.length,2)
+  assert.equal(both[1].role,'accept')
+  assert.equal(both[1].taskId,'')
+  assert.equal(both[1].actionId,accept.id)
+  assert.equal(both[1].reason,'隔离时通过')
+  assert.equal(both[1].hash,(await f.get()).stages[0].tasks[1].candidate.hash)
+})
+
+test('long returns have an explicit truncation marker and do not expose technical feedback to dispatchers',async t=>{
+  const f=await fixture(t,{mode:'dispatcher'})
+  await f.stage('dispatcher','dispatch')
+  await f.stage('design','plan')
+  f.write('out','v1')
+  await f.stage('develop','submit',{paths:['out']})
+  await f.stage('review','return',{text:'x'.repeat(7900),reason:'y'.repeat(3900)})
+  f.write('out','v2')
+  await f.stage('develop','submit',{paths:['out']})
+  const prior=f.last().context.returnHistory
+  assert.equal(prior.items[0].truncated,true)
+  assert.ok(JSON.stringify(prior).length<8192)
+  await f.stage('review','pass')
+  await f.stage('accept','pass')
+  await f.stage('dispatcher','report')
+  assert.equal(f.last().context.returnHistory,undefined)
+})
