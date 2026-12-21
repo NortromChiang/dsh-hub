@@ -112,6 +112,15 @@ def filename(pkg):
 def build(src, output):
     # Fresh npm cache, no lifecycle scripts, network, ambient project settings,
     # or installed dependency tree required.
+    # npm packs the source mode. A 0077 checkout must match a 0022 checkout.
+    # Normalize only the private copy, never the developer's worktree.
+    inspect_source(src)
+    clean = output / 'inputs'
+    shutil.copytree(src,clean)
+    for member in clean.rglob('*'):
+        if member.is_file():
+            member.chmod(0o644)
+    src = clean
     env = {k: os.environ[k] for k in ('PATH', 'LANG', 'LC_ALL') if k in os.environ}
     env.update(TMPDIR=str(output), HOME=str(output), npm_config_cache=str(output / 'npm-cache'),
                npm_config_ignore_scripts='true', npm_config_update_notifier='false',
