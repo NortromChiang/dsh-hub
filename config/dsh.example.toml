@@ -1,0 +1,98 @@
+# Copy to dsh.local.toml with mode 0600. Paths and labels below are examples.
+[desktop]
+data_dir = "~/.dsh"
+store = "~/Example/private"
+catalog = "~/.dsh/desktop-projects/catalog/config.json"
+installation = "~/.dsh/desktop-projects/installation.json"
+local_ids = ["local-a", "local-b"]
+registry = "~/Example/registry.json"
+routes = "~/Example/routes.json"
+proxy = "127.0.0.1:18000"
+history = "~/Example/private/accounting/validation.json"
+node_modules = "~/Example/private/dependencies/codingns/node_modules"
+runtime = "~/Example/private/runtime/linux-x64.tgz"
+browser = "~/Example/private/test/browser.mjs"
+
+[[remote]]
+profile = "r1"
+label = "remote-1"
+projectId = "example-project-1"
+projectKind = "remote"
+path = "/workspace/example-1"
+hostId = "managed:example-1"
+hostDisplayName = "remote-1"
+isGitRepository = true
+catalog_id = "example-1"
+state = "example-1"
+port = 38101
+long_stream = false
+
+[[remote]]
+profile = "r2"
+label = "remote-2"
+projectId = "example-project-2"
+projectKind = "remote"
+path = "/workspace/example-2"
+hostId = "managed:example-2"
+hostDisplayName = "remote-2"
+isGitRepository = true
+catalog_id = "example-2"
+state = "example-2"
+port = 38102
+long_stream = false
+
+[[remote]]
+profile = "r3"
+label = "remote-3"
+projectId = "example-project-3"
+projectKind = "remote"
+path = "/workspace/example-3"
+hostId = "managed:example-3"
+hostDisplayName = "remote-3"
+isGitRepository = true
+catalog_id = "example-3"
+state = "example-3"
+port = 38103
+long_stream = false
+
+[[remote]]
+profile = "r4"
+label = "remote-4"
+projectId = "example-project-4"
+projectKind = "remote"
+path = "/workspace/example-4"
+hostId = "managed:example-4"
+hostDisplayName = "remote-4"
+isGitRepository = true
+catalog_id = "example-4"
+state = "example-4"
+port = 38104
+long_stream = false
+
+[[remote]]
+profile = "r5"
+label = "remote-5"
+projectId = "example-project-5"
+projectKind = "remote"
+path = "/workspace/example-5"
+hostId = "managed:example-5"
+hostDisplayName = "remote-5"
+isGitRepository = true
+catalog_id = "example-5"
+state = "example-5"
+port = 38105
+long_stream = false
+
+[[remote]]
+profile = "r6"
+label = "remote-6"
+projectId = "example-project-6"
+projectKind = "remote"
+path = "/workspace/example-6"
+hostId = "managed:example-6"
+hostDisplayName = "remote-6"
+isGitRepository = true
+catalog_id = "example-6"
+state = "example-6"
+port = 38106
+long_stream = false
