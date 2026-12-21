@@ -7,6 +7,13 @@ import { validateReply, step, returnHistory } from './flow.mjs'
 const guidance=JSON.parse(readFileSync(new URL('../skills/workflow-roles/roles.json',import.meta.url)))
 const action={architect:'dispatch',dispatcher:'dispatch',design:'plan',develop:'submit',review:'pass',accept:'pass'}
 export const nativeContract=digest([guidance,action,'native-1'])
+function absences(manifest=[]){
+  const deletedPaths=[],unverifiedMissingPaths=[]
+  for(const file of manifest){
+    if(file.missing)(file.unverified?unverifiedMissingPaths:deletedPaths).push(file.name)
+  }
+  return {...(deletedPaths.length?{deletedPaths}:{}),...(unverifiedMissingPaths.length?{unverifiedMissingPaths}:{})}
+}
 export function nativePrompt(r) {
   const {role,taskId,stageId}=r.current
   const [stage,t]=step(r)
@@ -14,22 +21,24 @@ export function nativePrompt(r) {
   const lead=role===r.mode
   const notes=r.decisions.slice(-32).map(d=>[d.id,d.taskId||d.stageId,d.text.slice(0,600),r.mode==='architect'?d.reason?.slice(0,400):undefined])
   const delivery=task=>({id:task.id,version:task.revision,status:task.status,
-    plan:task.design?.text.slice(0,2000),outcome:task.candidate?.summary,paths:task.candidate?.manifest?.map(x=>x.name),
+    plan:task.design?.text.slice(0,2000),outcome:task.candidate?.summary,
+    paths:task.candidate?.manifest?.filter(x=>!x.missing).map(x=>x.name),...absences(task.candidate?.manifest),
     review:r.evidence.find(p=>p.actionId===task.review)?.summary})
   const context={run:r.id,stage:stageId,task:taskId,operation,order:r.stages.map(s=>[s.id,s.tasks.map(t=>t.id),s.status]),
     decisions:notes,report:r.report||undefined,stopAfter:r.stopAfter||undefined}
   if(role!=='dispatcher'){
     Object.assign(context,{goal:r.text,planPath:r.planPath||undefined,projectPlanHash:r.planHash,design:t?.design,
       userInstructions:r.instructions.slice(-8),question:r.question||undefined,answer:r.reply||undefined,feedback:t?.feedback,
-      implementation:t?.candidate?.summary,stageFeedback:stage?.feedback,files:t?.candidate?.manifest,
+      implementation:t?.candidate?.summary,stageFeedback:stage?.feedback,
+      files:t?.candidate?.manifest?.filter(x=>!x.missing),...absences(t?.candidate?.manifest),
       returnHistory:returnHistory(r),
       stageResults:role==='accept'?stage.tasks.map(delivery):undefined})
   }
   if(lead)context.progress=r.stages.flatMap(s=>s.tasks.filter(t=>t.status==='passed').map(t=>[t.id,t.candidate?.summary?.slice(0,480)]))
   const sample={kind:operation,text:'本轮实际结论',reason:'可复核的事实及依据'}
-  if(role==='develop')sample.paths=['相对项目根目录的实际交付文件']
-  const scope=role==='develop'?'按批准的本任务设计在当前项目中实际完成修改并运行适用验证。paths 列出实际新增或修改的文件。':
-    role==='review'||role==='accept'?'只读核对工作区的实际文件，独立执行必要验证，列出命令和结果。不合格时用 kind=return 说明返工要求，不能自行改动。':
+  if(role==='develop')Object.assign(sample,{paths:['相对工作区根目录的实际交付文件'],deletedPaths:[]})
+  const scope=role==='develop'?'按批准的本任务设计在当前项目中实际完成修改并运行适用验证。相对工作区根目录列出路径，保留子项目目录前缀。paths 填新增、修改或恢复的文件，deletedPaths 填删除的文件。纯删除交付须有此前交付的原件证据。':
+    role==='review'||role==='accept'?'只读核对工作区的实际文件，独立执行必要验证，列出命令和结果。deletedPaths 表示相对此前交付的删除。unverifiedMissingPaths 仅确认缺失，须独立核实原件和删除依据。不合格时用 kind=return 说明返工要求，不能自行改动。':
     '只读。不要执行开发或自行派发下一步。工作流会按你的回复推进。'
   return [
     '工作流 '+r.id.slice(0,6)+' · '+(taskId||stageId||'全局')+' · '+names[role],guidance[role],scope,
@@ -52,15 +61,40 @@ export function nativeReply(role,text) {
   check(raw&&typeof raw==='object','回合已结束，但没有结构化结论。请核对执行窗口')
   const obj=validateReply(role,JSON.stringify(raw))
   if(['pass','submit'].includes(obj.kind))check(obj.reason?.trim(),'交接缺少验证依据')
-  if(obj.kind==='submit')check(Array.isArray(obj.paths)&&obj.paths.length>0&&obj.paths.length<=256,'开发必须列出实际交付文件')
+  if(obj.kind==='submit'){
+    const {paths,deletedPaths=[]}=obj
+    check(Array.isArray(paths)&&Array.isArray(deletedPaths)&&paths.length+deletedPaths.length>0&&
+      paths.length+deletedPaths.length<=256,'开发必须列出实际交付文件')
+    check(!deletedPaths.some(name=>paths.includes(name)),'同一文件不能同时交付和删除')
+  }else check(obj.deletedPaths===undefined,'仅限开发提交删除清单')
   return obj
 }
-function scan(root,paths) {
+
+// A missing leaf is not enough. Reject dangling links and non-directory
+// ancestors, including ones introduced after the developer submitted.
+function verifyAbsent(root,name){
+  let path=root
+  const parts=name.split('/')
+  for(const [index,part] of parts.entries()){
+    path=join(path,part)
+    const st=lstatSync(path,{throwIfNoEntry:false})
+    if(!st)return
+    check(index<parts.length-1,'申报删除的文件仍存在 '+name)
+    check(st.isDirectory()&&realpathSync(path)===path,'删除路径包含链接或无效目录')
+  }
+}
+const entries=manifest=>new Map(manifest?.map(f=>[f.name,f]))
+function scan(root,files) {
   check(realpathSync(root)===root,'项目目录有变化')
   let total=0
-  return [...new Set(paths)].sort().map(name=>{
+  return [...files.keys()].sort().map(name=>{
     check(typeof name==='string'&&name.length>0&&name.length<=1024&&!isAbsolute(name)&&
-      !/[\0-\x1f]/.test(name)&&!name.split(/[\\/]/).some(s=>['','..','.','.git'].includes(s)),'工件路径超出项目')
+      !/[\0-\x1f\\]/.test(name)&&!name.split('/').some(s=>['','..','.','.git'].includes(s.toLowerCase())),'工件路径超出项目')
+    const item=files.get(name)
+    if(item?.missing){
+      verifyAbsent(root,name)
+      return item
+    }
     const file=join(root,name)
     check(file.startsWith(root+sep)&&realpathSync(file)===file&&lstatSync(file).isFile(),'文件不在项目内或为链接')
     const fd=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
@@ -78,7 +112,7 @@ export function verifyHandOff(root,r) {
   const role=r.current.role
   if(!['review','accept'].includes(role))return
   const proof=role==='review'?t.candidate:s.tasks.at(-1).candidate
-  check(proof?.manifest?.length&&digest(scan(root,proof.manifest.map(x=>x.name)))===proof.hash,'交付文件已变化，不能沿用当前评审')
+  check(proof?.manifest?.length&&digest(scan(root,entries(proof.manifest)))===proof.hash,'交付文件已变化，不能沿用当前评审')
 }
 export function nativeProof(root,r,a,result){
   if(!['submit','pass'].includes(result.kind))return
@@ -88,12 +122,27 @@ export function nativeProof(root,r,a,result){
   if(role==='develop'){
     // Re-hashing a carried file must not bless an edit the new task never declared.
     const previous=r.evidence.findLast(p=>p.role==='develop')
-    const carried=new Map(previous?.manifest.map(f=>[f.name,f]))
+    check(!previous||previous.source==='native'&&digest(previous.manifest)===previous.hash,'此前交付清单与快照不符')
+    const carried=entries(previous?.manifest)
     const declared=new Set(result.paths)
-    manifest=scan(root,[...carried.keys(),...declared])
-    check(manifest.length<=512,'当前运行的累计交付文件数量超限')
+    for(const name of declared)carried.set(name,null)
+    // Only an earlier Host snapshot can supply the original file digest.
+    // A model assertion or the contents of a nested repository cannot.
+    let verifiedDeletion=false
+    for(const name of result.deletedPaths??[]){
+      const old=carried.get(name)
+      if(old?.missing)continue
+      if(old){
+        check(/^[a-f0-9]{64}$/.test(old.sha256),'此前交付缺少原件摘要')
+        verifiedDeletion=true
+      }
+      carried.set(name,old?{name,missing:true,previousSha256:old.sha256}:{name,missing:true,unverified:true})
+    }
+    check(carried.size<=512,'当前运行的累计交付文件数量超限')
+    manifest=scan(root,carried)
+    check(declared.size||verifiedDeletion,'缺少原件证据，不能仅凭文件缺失验证删除交付')
     for(const file of manifest){
-      if(declared.has(file.name))continue
+      if(declared.has(file.name)||file.missing)continue
       const old=carried.get(file.name)
       check(old.bytes===file.bytes&&old.sha256===file.sha256,'历史交付存在未申报的变更 '+file.name)
     }
@@ -103,7 +152,9 @@ export function nativeProof(root,r,a,result){
     const proof=t?t.candidate:s.tasks.at(-1).candidate
     ;({manifest,snapshotId}=proof)
   }
+  const missing=manifest.filter(f=>f.unverified).length
+  const warning=missing?'清单中 '+missing+' 项仅确认缺失，Host 未核实原件。':''
   return {jobId:a.id,actionId:a.id,snapshotId,hash:digest(manifest),manifest,
     projectPlanHash:r.planHash,designHash:t?.design?.hash,designVersion:t?.design?.version,
-    stageId,taskId,role,ok:true,source:'native',summary:(result.text+' '+result.reason).slice(0,1600)}
+    stageId,taskId,role,ok:true,source:'native',summary:(warning+result.text+' '+result.reason).slice(0,1600)}
 }
