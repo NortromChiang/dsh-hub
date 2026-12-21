@@ -1,0 +1,1133 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createElement, type ReactElement, type ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { modelMenuLeftOffset, registerCliConversationSlots, useCliSessionTranslationEnabled } from '../src/client/cli-slots.js'
+import { resolveCodingNsTranslator } from '../src/client/locale.js'
+import { SESSION_TRANSLATION_ADAPTER_IDS } from '../src/shared/contracts/session-translation.js'
+import type { CodingNsCliModelGroup } from '../src/shared/contracts/cli-adapter.js'
+import { notifyNativeTranslationDefaultChanged, readNativeTranslationDefault, setNativeTranslationDefaultReader } from '../src/client/native-translation-default.js'
+import { watchNativeModelMenu } from '../src/client/native-model-translation-menu.js'
+import { createHookRenderer } from './fixtures/react-hook-renderer.js'
+import { ConversationTranslationSettings } from '../src/client/conversation-translation-settings.js'
+import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+
+const t = resolveCodingNsTranslator()
+const locale = {
+  bind: () => t,
+  getSnapshot: () => ({ revision: 0 }),
+  subscribe: () => () => undefined,
+  register: () => () => undefined,
+} as never
+
+function createProbe(adapterId = 'dsh', options: {
+  readDefault?: () => boolean | undefined
+  translationEnabled?: boolean | undefined
+  failSessionSet?: boolean
+  modelGroups?: readonly CodingNsCliModelGroup[]
+  modelId?: string
+  officialSubscription?: boolean
+  currentModel?: string
+  teamMember?: boolean
+  failTeamMode?: boolean
+} = {}) {
+  const registered = new Map<string, { component: (props: any) => ReactElement | null; props: Record<string, unknown> }>()
+  let selection = { adapterId, modelId: options.modelId ?? 'test-model', effortId: 'high', translationEnabled: 'translationEnabled' in options ? options.translationEnabled : true }
+  const calls: Array<{ endpoint: string; payload: any }> = []
+  const rpc = {
+    async call(_channel: string, endpoint: string, payload: any) {
+      calls.push({ endpoint, payload })
+      let value: unknown
+      if (endpoint === 'cli/session/get') value = selection
+      else if (endpoint === 'cli/session/set') {
+        if (options.failSessionSet) throw new Error('session update failed')
+        value = selection = { ...selection, ...payload }
+      }
+      else if (endpoint === 'cli/team/mode') {
+        if (options.failTeamMode) throw new Error('flush failed')
+        value = { enabled: payload.enabled }
+      }
+      else if (endpoint === 'cli/catalog') value = SESSION_TRANSLATION_ADAPTER_IDS.map((id) => ({ id, name: id, installed: true, enabled: true, ...(options.teamMember === undefined ? {} : { team: { member: options.teamMember, lead: options.teamMember } }) }))
+      else if (endpoint === 'cli/models') value = {
+        groups: options.modelGroups ?? [{ id: adapterId, name: adapterId, models: [{ id: 'test-model', name: 'Test model', efforts: ['high'] }] }],
+        currentModel: options.currentModel ?? options.modelId ?? 'test-model', currentEffort: 'high',
+        officialSubscription: options.officialSubscription,
+      }
+      else throw new Error(`Unexpected RPC: ${endpoint}`)
+      return { ok: true as const, value }
+    },
+  }
+  const sessionId = `translation-slot-${adapterId}-${nextSessionId++}`
+  const slots = {
+    inject(_name: string, callback: () => () => void) { return callback() },
+    register(options: any, component: (props: any) => ReactElement | null) {
+      registered.set(options.id, { component, props: options.inject(sessionId) })
+      return () => { registered.delete(options.id) }
+    },
+  }
+  const dispose = registerCliConversationSlots(slots as never, rpc, locale, options.readDefault ?? (() => true), {} as never)
+  return { registered, rpc, calls, sessionId, dispose }
+}
+
+let nextSessionId = 0
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+test('Claude menu pins Fable and sorts providers, names and context variants without mutating other Agent catalogs', async () => {
+  const models = [
+    { id: 'tlp/sonnet', name: 'Claude Sonnet 5.5 · tlp', efforts: [], magpieProviderId: 'tlp' },
+    { id: 'hl/gpt-12', name: 'GPT-12 · hl', efforts: [], magpieProviderId: 'hl' },
+    { id: 'hl/sonnet[1m]', name: 'Claude Sonnet 5.5 [1m] · hl', efforts: [], magpieProviderId: 'hl' },
+    { id: 'haiku', name: 'haiku', efforts: [] },
+    { id: 'tlp/gpt-6', name: 'GPT-6 · tlp', efforts: [], magpieProviderId: 'tlp' },
+    { id: 'hl/opus', name: 'claude-opus-5-5 · hl', efforts: [], magpieProviderId: 'hl' },
+    { id: 'opus', name: 'opus', efforts: [] },
+    { id: 'hl/gpt-6', name: 'GPT-6 · hl', efforts: [], magpieProviderId: 'hl' },
+    { id: 'hl/sonnet', name: 'Claude Sonnet 5.5 · hl', efforts: [], magpieProviderId: 'hl' },
+    { id: 'fable', name: 'Fable', efforts: [] },
+    { id: 'sonnet', name: 'sonnet', efforts: [] },
+    { id: 'provider-default', name: 'Default', efforts: [] },
+  ]
+  const originalIds = models.map((model) => model.id)
+  Object.freeze(models)
+  for (const adapterId of ['claude-code', 'codex']) {
+    const probe = createProbe(adapterId, { modelGroups: [{ id: 'models', name: 'Models', models }], modelId: 'sonnet' })
+    const slot = probe.registered.get('codingns4dsh-model')!
+    const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+    try {
+      const tree = await openModelPane(renderer)
+      const actual = modelOptions(tree).map((element) => element.key)
+      const expected = adapterId === 'claude-code' ? [
+        'provider-default', 'sonnet', 'opus', 'haiku', 'fable',
+        'hl/opus', 'hl/sonnet', 'hl/sonnet[1m]', 'hl/gpt-6', 'hl/gpt-12', 'tlp/sonnet', 'tlp/gpt-6',
+      ] : originalIds
+      assert.deepEqual(actual, expected.map((id) => `models:${id}`))
+      assert.deepEqual(models.map((model) => model.id), originalIds, 'sorting must not mutate the cached Host catalog')
+    } finally { renderer.dispose(); probe.dispose() }
+  }
+})
+
+test('Antigravity model menu puts provider-default first and sorts Magpie providers and model names', async () => {
+  const models = [
+    { id: 'magpie/tlp/gpt-6.1-sol', name: 'GPT-6.1 Sol · tlp', efforts: [], source: 'magpie' as const, magpieProviderId: 'tlp' },
+    { id: 'provider-default', name: '跟随 Antigravity 默认模型', efforts: [] },
+    { id: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash', efforts: ['low', 'medium', 'high'] },
+    { id: 'magpie/hl/gpt-6-astra', name: 'GPT-6 Astra · hl', efforts: [], source: 'magpie' as const, magpieProviderId: 'hl' },
+    { id: 'magpie/tlp/gemini-4-argon', name: 'Gemini 4 Argon · tlp', efforts: ['low', 'medium', 'high'], source: 'magpie' as const, magpieProviderId: 'tlp' },
+    { id: 'magpie/hl/claude-sonnet-5-5', name: 'Claude Sonnet 5.5 · hl', efforts: ['low', 'high'], source: 'magpie' as const, magpieProviderId: 'hl' },
+    { id: 'magpie/hl/gpt-6.1-sol', name: 'GPT-6.1 Sol · hl', efforts: [], source: 'magpie' as const, magpieProviderId: 'hl' },
+    { id: 'magpie/tlp/gpt-6-astra', name: 'GPT-6 Astra · tlp', efforts: [], source: 'magpie' as const, magpieProviderId: 'tlp' },
+    { id: 'magpie/hl/claude-opus-5-5', name: 'Claude Opus 5.5 · hl', efforts: [], source: 'magpie' as const, magpieProviderId: 'hl' },
+  ]
+  const originalIds = models.map(model => model.id)
+  Object.freeze(models)
+  const probe = createProbe('antigravity', { modelGroups: [{ id: 'antigravity', name: 'Antigravity', models }], modelId: 'provider-default' })
+  const slot = probe.registered.get('codingns4dsh-model')!
+  const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+  try {
+    const tree = await openModelPane(renderer)
+    assert.deepEqual(modelOptions(tree).map(element => element.key), [
+      'antigravity:provider-default',
+      'antigravity:gemini-3.7-flash',
+      'antigravity:magpie/hl/claude-opus-5-5',
+      'antigravity:magpie/hl/claude-sonnet-5-5',
+      'antigravity:magpie/hl/gpt-6.1-sol',
+      'antigravity:magpie/hl/gpt-6-astra',
+      'antigravity:magpie/tlp/gemini-4-argon',
+      'antigravity:magpie/tlp/gpt-6.1-sol',
+      'antigravity:magpie/tlp/gpt-6-astra',
+    ])
+    assert.deepEqual(models.map(model => model.id), originalIds, 'sorting must not mutate the cached Host catalog')
+    modelOptions(tree).find(element => element.key === 'antigravity:magpie/tlp/gpt-6.1-sol')!.props.onClick()
+    await flush()
+    assert.ok(probe.calls.some(call => call.endpoint === 'cli/session/set' && call.payload.modelId === 'magpie/tlp/gpt-6.1-sol'))
+  } finally { renderer.dispose(); probe.dispose() }
+})
+
+test('Antigravity lists one Orchestrator entry and keeps its original selectable model ID', async () => {
+  const models = [
+    { id: 'provider-default', name: 'Default', efforts: [] },
+    { id: 'gemini-pro-orchestrator-argon', name: 'Orchestrator (Argon)', efforts: [] },
+    { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)', efforts: [] },
+    { id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)', efforts: [] },
+    { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['high'] },
+    { id: 'magpie/agy-cli/gemini-pro-orchestrator', name: 'Relay Orchestrator', efforts: [], source: 'magpie' as const },
+  ]
+  for (const [modelId, currentModel, expected] of [
+    ['gemini-pro-orchestrator-argon', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator-argon'],
+    ['provider-default', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator-neon'],
+    ['provider-default', 'gemini-4-neon', 'gemini-pro-orchestrator'],
+  ]) {
+    const probe = createProbe('antigravity', { modelGroups: [{ id: 'agy', name: 'Antigravity', models }], modelId, currentModel })
+    const slot = probe.registered.get('codingns4dsh-model')!
+    const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+    const updates = () => probe.calls.filter(call => call.endpoint === 'cli/session/set')
+    try {
+      renderer.render()
+      await flush()
+      renderer.render()
+      await flush()
+      const initialUpdates = updates().length
+      elementWhere(renderer.render(), element => element.props['aria-haspopup'] === 'menu')!.props.onClick()
+      elementWhere(renderer.render(), element => element.key === 'model')!.props.onClick()
+      const options = modelOptions(renderer.render())
+      const orchestrators = options.filter(option => String(option.key).startsWith('agy:gemini-pro-orchestrator'))
+      assert.equal(orchestrators.length, 1)
+      const [orchestrator] = orchestrators
+      assert.equal(orchestrator?.key, `agy:${expected}`)
+      assert.equal(orchestrator?.props.title, 'Orchestrator · Antigravity')
+      assert.equal(orchestrator?.props['aria-checked'], modelId === expected)
+      assert.ok(options.some(option => option.key === 'agy:magpie/agy-cli/gemini-pro-orchestrator'))
+      assert.equal(updates().length, initialUpdates)
+      orchestrator!.props.onClick()
+      await flush()
+      assert.equal(updates().at(-1)?.payload.modelId, expected)
+    } finally { renderer.dispose(); probe.dispose() }
+  }
+})
+
+test('Antigravity Orchestrator exposes separate native Planner and Executor choices and saves them together', async () => {
+  const models = [
+    { id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)', efforts: [] },
+    { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'high', 'xhigh'] },
+    { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', efforts: ['low', 'high', 'xhigh'] },
+    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', efforts: ['low', 'medium', 'high'] },
+    { id: 'magpie/neon', name: 'Gemini 4 Neon · Relay', efforts: ['high'], source: 'magpie' as const },
+  ]
+  const probe = createProbe('antigravity', { modelGroups: [{ id: 'agy', name: 'Antigravity', models }], modelId: models[0]!.id })
+  const slot = probe.registered.get('codingns4dsh-model')!
+  const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+  const find = (key: string) => elementWhere(renderer.render(), element => element.key === key)
+  const open = () => elementWhere(renderer.render(), element => element.props['aria-haspopup'] === 'menu')!.props.onClick()
+  const saved = () => probe.calls.filter(call => call.endpoint === 'cli/session/set').at(-1)?.payload
+  try {
+    renderer.render()
+    await flush()
+    renderer.render()
+    await flush()
+    open()
+    assert.ok(!find('effort'))
+    find('planner')!.props.onClick()
+    assert.equal(find('default')?.props['aria-checked'], true)
+    assert.ok(!find('Gemini 4 Hydrogen (Low)'))
+    find('Gemini 4 Neon (XHigh)')!.props.onClick()
+    await flush()
+    open()
+    find('executor')!.props.onClick()
+    assert.ok(!find('Gemini 4 Neon (High)'))
+    find('Claude Sonnet 5.5 (Medium)')!.props.onClick()
+    await flush()
+    assert.deepEqual(saved().antigravityOrchestrator, {
+      planner: 'Gemini 4 Neon (XHigh)', executor: 'Claude Sonnet 5.5 (Medium)',
+    })
+    open()
+    find('planner')!.props.onClick()
+    assert.equal(find('Gemini 4 Neon (XHigh)')?.props['aria-checked'], true)
+    find('default')!.props.onClick()
+    await flush()
+    assert.deepEqual(saved().antigravityOrchestrator, { executor: 'Claude Sonnet 5.5 (Medium)' })
+  } finally { renderer.dispose(); probe.dispose() }
+})
+
+test('Antigravity keeps native and Magpie Gemini choices visibly distinct with their exact selection IDs', async () => {
+  const models = [
+    { id: 'provider-default', name: '跟随 Antigravity 默认模型', efforts: [] },
+    ...['3.8-flash', '4-argon'].flatMap(version => {
+      const name = version === '3.8-flash' ? 'Gemini 3.8 Flash' : 'Gemini 4 Argon'
+      return [
+        { id: `gemini-${version}`, name, efforts: ['low', 'medium', 'high'] },
+        { id: `magpie/tlp/gemini-${version}`, name: `${name} · tlp`, efforts: ['low', 'high'], source: 'magpie' as const, magpieProviderId: 'tlp' },
+      ]
+    }),
+  ]
+  for (const selected of models.slice(1)) {
+    const probe = createProbe('antigravity', { modelGroups: [{ id: 'antigravity', name: 'Antigravity', models }], modelId: selected.id })
+    const slot = probe.registered.get('codingns4dsh-model')!
+    const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+    try {
+      const options = modelOptions(await openModelPane(renderer))
+      assert.equal(options.length, models.length, 'both sources remain selectable')
+      for (const model of models) {
+        const option = options.find(element => element.key === `antigravity:${model.id}`)!
+        const native = model.id !== 'provider-default' && !model.id.startsWith('magpie/')
+        assert.equal(option.props.title, native ? `${model.name} · Antigravity` : model.name)
+        const markup = renderToStaticMarkup(option)
+        if (model.id.startsWith('magpie/')) assert.match(markup, /data-codingns-magpie-model-tag/u)
+        else assert.doesNotMatch(markup, /data-codingns-magpie-model-tag/u)
+      }
+      options.find(element => element.key === `antigravity:${selected.id}`)!.props.onClick()
+      await flush()
+      assert.ok(probe.calls.some(call => call.endpoint === 'cli/session/set' && call.payload.modelId === selected.id))
+    } finally { renderer.dispose(); probe.dispose() }
+  }
+})
+
+test('Antigravity omits the provider suffix when no Magpie models are present in the catalog', async () => {
+  const models = [
+    { id: 'provider-default', name: '跟随 Antigravity 默认模型', efforts: [] },
+    { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'] },
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['low', 'medium', 'high'] },
+    { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)', efforts: [] },
+  ]
+  const probe = createProbe('antigravity', {
+    modelGroups: [{ id: 'antigravity', name: 'Antigravity', models }],
+    modelId: 'gemini-4-hydrogen',
+  })
+  const slot = probe.registered.get('codingns4dsh-model')!
+  const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+  try {
+    const options = modelOptions(await openModelPane(renderer))
+    assert.deepEqual(options.map(option => option.props.title), [
+      '跟随 Antigravity 默认模型',
+      'Claude Opus 5.5',
+      'Gemini 4 Hydrogen',
+      'Orchestrator',
+    ])
+    const trigger = elementWhere(renderer.render(), element => element.type === 'button' && element.props['aria-haspopup'] === 'menu')
+    assert.doesNotMatch(String(trigger?.props['aria-label'] ?? ''), /· Antigravity/u)
+  } finally { renderer.dispose(); probe.dispose() }
+})
+
+test('Antigravity 模型目录初次落入回退态时，重新打开模型选择器会重试并展示真实模型列表', async () => {
+  let modelCalls = 0
+  const fallbackModels = [{ id: 'provider-default', name: '跟随 Antigravity 默认模型', efforts: [] }]
+  const realModels = [
+    { id: 'provider-default', name: '跟随 Antigravity 默认模型', efforts: [] },
+    { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'medium', 'high', 'xhigh'] },
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['low', 'medium', 'high'] },
+  ]
+  const probe = createProbe('antigravity', {
+    modelGroups: [{ id: 'antigravity', name: 'Antigravity', models: fallbackModels }],
+    modelId: 'gemini-4-neon',
+  })
+  const baseCall = probe.rpc.call
+  probe.rpc.call = async (channel, endpoint, payload, signal) => {
+    if (endpoint === 'cli/models' && (payload as { adapterId?: string } | undefined)?.adapterId === 'antigravity') {
+      modelCalls += 1
+      return {
+        ok: true,
+        value: modelCalls === 1
+          ? { groups: [{ id: 'antigravity', name: 'Antigravity', models: fallbackModels }], currentModel: null, currentEffort: null, fallback: true }
+          : { groups: [{ id: 'antigravity', name: 'Antigravity', models: realModels }], currentModel: null, currentEffort: null },
+      }
+    }
+    return baseCall(channel, endpoint, payload, signal)
+  }
+  const slot = probe.registered.get('codingns4dsh-model')!
+  const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+  try {
+    renderer.render()
+    await flush()
+    renderer.render()
+    await flush()
+    assert.equal(modelCalls, 1)
+
+    elementWhere(renderer.render(), element => element.type === 'button' && element.props['aria-haspopup'] === 'menu')!.props.onClick()
+    renderer.render()
+    await flush()
+    elementWhere(renderer.render(), element => element.key === 'model')!.props.onClick()
+    const options = modelOptions(renderer.render())
+    assert.equal(modelCalls, 2, 'opening the picker from a fallback catalog should retry cli/models')
+    assert.deepEqual(options.map(element => element.key), [
+      'antigravity:provider-default',
+      'antigravity:claude-opus-5-5',
+      'antigravity:gemini-4-neon',
+    ])
+  } finally { renderer.dispose(); probe.dispose() }
+})
+
+test('Claude model menu keeps context variants distinct and submits their exact IDs', async () => {
+  const models = [
+    { id: 'hl/claude-sonnet-5-5', name: 'Claude Sonnet 5.5 · hl', efforts: ['high'], source: 'magpie' as const, magpieProviderId: 'hl' },
+    { id: 'hl/claude-sonnet-5-5[1m]', name: 'Claude Sonnet 5.5 · hl [1m]', efforts: ['high'], source: 'magpie' as const, magpieProviderId: 'hl' },
+    { id: 'tlp/claude-sonnet-5-5', name: 'Claude Sonnet 5.5 · tlp', efforts: ['high'], source: 'magpie' as const, magpieProviderId: 'tlp' },
+  ]
+  for (const selected of models) {
+    const probe = createProbe('claude-code', {
+      modelGroups: [{ id: 'claude', name: 'Claude', models }], modelId: 'sonnet',
+    })
+    const slot = probe.registered.get('codingns4dsh-model')!
+    const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+    try {
+      const tree = await openModelPane(renderer)
+      const options = modelOptions(tree)
+      assert.equal(options.length, 3)
+      for (const model of models) {
+        const option = options.find((element) => element.key === `claude:${model.id}`)!
+        assert.ok(renderToStaticMarkup(option).includes(model.name))
+      }
+      options.find((element) => element.key === `claude:${selected.id}`)!.props.onClick()
+      await flush()
+      assert.ok(probe.calls.some((call) => call.endpoint === 'cli/session/set' && call.payload.modelId === selected.id))
+    } finally { renderer.dispose(); probe.dispose() }
+  }
+})
+
+test('model submenu stays constrained to the picker width and exposes full names on truncated rows', async () => {
+  const longName = 'provider/very-long-model-name-that-must-not-expand-the-mobile-screen'
+  const probe = createProbe('codex', {
+    modelGroups: [{ id: 'models', name: 'Models', models: [{ id: 'long-model', name: longName, efforts: [] }] }],
+    modelId: 'long-model',
+  })
+  const slot = probe.registered.get('codingns4dsh-model')!
+  const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+  try {
+    const tree = await openModelPane(renderer)
+    const menu = elementWhere(tree, (element) => element.props.className === 'codingns4dsh-model-menu')!
+    const option = modelOptions(tree)[0]!
+    assert.equal(menu.props.style.width, 'min(420px, calc(100vw - 24px))')
+    assert.equal(menu.props.style.maxWidth, 'min(420px, calc(100vw - 24px))')
+    assert.equal(menu.props.style.boxSizing, 'border-box')
+    assert.equal(option.props.title, longName)
+    assert.equal(option.props.style.minWidth, 0)
+  } finally { renderer.dispose(); probe.dispose() }
+})
+
+test('model menu horizontal offset clamps an off-screen anchor into the viewport', () => {
+  assert.equal(modelMenuLeftOffset(520, 880, 420, 0, 660), -292, 'right-aligned menu is shifted left into the viewport')
+  assert.equal(modelMenuLeftOffset(-120, 240, 420, 0, 660), 132, 'left-shifted anchor is shifted right into the viewport')
+})
+
+test('Agent catalog failures remain visible and a retry restores the external Agents', async () => {
+  const probe = createProbe()
+  const call = probe.rpc.call
+  let catalogRequests = 0
+  probe.rpc.call = async (channel, endpoint, payload) => {
+    if (endpoint === 'cli/catalog' && ++catalogRequests === 1) throw new Error('Host unavailable')
+    return call(channel, endpoint, payload)
+  }
+  const slot = probe.registered.get('codingns4dsh-agent')!
+  const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+  try {
+    renderer.render()
+    await flush()
+    elementWhere(renderer.render(), element => element.type === 'button')!.props.onClick()
+    const failed = renderer.render()
+    assert.ok(elementWhere(failed, element => element.props.role === 'alert'))
+    assert.ok(elementWhere(failed, element => element.key === 'dsh'))
+    const retry = elementWhere(failed, element => element.type === 'button' && element.props.children === t('cli.retryCatalog'))!
+    retry.props.onClick()
+    renderer.render()
+    await flush()
+    const recovered = renderer.render()
+    assert.equal(catalogRequests, 2)
+    assert.equal(elementWhere(recovered, element => element.props.role === 'alert'), undefined)
+    assert.ok(elementWhere(recovered, element => element.key === 'gemini'))
+  } finally { renderer.dispose(); probe.dispose() }
+})
+
+test('pending translation follows the native default and per-session switches for native and external agents', async () => {
+  setNativeTranslationDefaultReader(() => true)
+  try {
+    for (const [adapterId, override, expected] of [
+      ['dsh', undefined, true], ['dsh', false, false], ['dsh', true, true],
+      ['codex', undefined, false], ['codex', false, false], ['codex', true, true],
+    ] as const) {
+      const probe = createProbe(adapterId, { translationEnabled: override })
+      const renderer = createHookRenderer(() => useCliSessionTranslationEnabled(probe.sessionId, probe.rpc), {})
+      try {
+        renderer.render()
+        await flush()
+        assert.equal(renderer.render(), expected, `${adapterId}: ${override}`)
+      } finally { renderer.dispose(); probe.dispose() }
+    }
+  } finally { setNativeTranslationDefaultReader(undefined) }
+})
+
+function elementWhere(node: ReactNode, predicate: (element: ReactElement<any>) => boolean): ReactElement<any> | undefined {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = elementWhere(child, predicate)
+      if (found !== undefined) return found
+    }
+  } else if (node !== null && typeof node === 'object' && 'props' in node) {
+    const element = node as ReactElement<any>
+    return predicate(element) ? element : elementWhere(element.props.children, predicate)
+  }
+  return undefined
+}
+
+test('DSH 原生会话保留原生模型席位，不显示独立的翻译按钮', () => {
+  const probe = createProbe()
+  try {
+    assert.deepEqual([...probe.registered.keys()], ['codingns4dsh-agent', 'codingns4dsh-model'])
+    const slot = probe.registered.get('codingns4dsh-model')!
+    const html = renderToStaticMarkup(createElement(slot.component, slot.props))
+    assert.doesNotMatch(html, /<button|翻译对话|codingns4dsh-model-root/u)
+  } finally { probe.dispose() }
+})
+
+test('the settings icon precedes the master switch and opens a dialog for native and external models', async () => {
+  for (const adapterId of ['dsh', 'codex']) {
+    const probe = createProbe(adapterId, { translationEnabled: false })
+    const slot = probe.registered.get('codingns4dsh-model')!
+    const dom = createNativeMenuProbe()
+    const renderer = createHookRenderer((props: Record<string, unknown>) => {
+      const root = slot.component(props)
+      if (root?.props.hidden) (root as any).ref.current = dom.anchor
+      return root
+    }, slot.props)
+    try {
+      renderer.render()
+      await flush(); renderer.render(); await flush()
+      if (adapterId !== 'dsh') elementWhere(renderer.render(), element => element.type === 'button')!.props.onClick()
+      const tree = renderer.render()!
+      const row = adapterId === 'dsh' ? (tree.props.children as any)[0].children : elementWhere(tree, element => element.key === 'translation')!
+      const controls = (row.type(row.props) as ReactElement<any>).props.children
+      assert.equal(controls[1].type, 'button')
+      assert.equal(controls[1].props['aria-label'], t('cli.translationSettings'))
+      assert.equal(controls[2].type, Switch)
+      assert.equal(controls[2].props.checked, false)
+      controls[1].props.onClick()
+      const dialog = elementWhere(renderer.render(), element => element.type === ConversationTranslationSettings)!
+      assert.ok(dialog)
+      assert.equal(dialog.props.adapterId, adapterId)
+      assert.equal(probe.calls.some(call => call.endpoint === 'cli/session/set'), false)
+      if (adapterId === 'dsh') {
+        dom.attributes.set('aria-expanded', 'false'); await dom.mutate()
+        assert.ok(elementWhere(renderer.render(), element => element.type === ConversationTranslationSettings), 'closing the native menu must not unmount settings')
+      }
+      dialog.props.onClose()
+      assert.equal(elementWhere(renderer.render(), element => element.type === ConversationTranslationSettings), undefined)
+    } finally { renderer.dispose(); probe.dispose() }
+  }
+})
+
+test('所有外部 Agent 从默认 DSH 状态加载配置后都能渲染模型菜单，Hooks 顺序保持不变', async () => {
+  for (const adapterId of SESSION_TRANSLATION_ADAPTER_IDS) {
+    const probe = createProbe(adapterId)
+    const slot = probe.registered.get('codingns4dsh-model')!
+    const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+    try {
+      renderer.render()
+      await flush()
+      renderer.render()
+      await flush()
+      const root = renderer.render()
+      assert.equal(root?.props.className, 'codingns4dsh-model-root', adapterId)
+      assert.ok(probe.calls.some((call) => call.endpoint === 'cli/models'), adapterId)
+      const trigger = elementWhere(root, (element) => element.type === 'button')!
+      assert.equal(trigger.props.disabled, false, adapterId)
+      trigger.props.onClick()
+      const menu = renderer.render()
+      assert.ok(elementWhere(menu, (element) => element.props.role === 'menu'), adapterId)
+      assert.ok(elementWhere(menu, (element) => element.key === 'translation'), adapterId)
+      assert.ok(elementWhere(menu, (element) => element.key === 'model'), adapterId)
+      assert.ok(elementWhere(menu, (element) => element.key === 'effort'), adapterId)
+    } finally { renderer.dispose(); probe.dispose() }
+  }
+})
+
+test('同一输入框在外部 Agent 与 DSH 之间来回切换后，模型选择器仍可使用', async () => {
+  const probe = createProbe('codex')
+  const modelSlot = probe.registered.get('codingns4dsh-model')!
+  const agentSlot = probe.registered.get('codingns4dsh-agent')!
+  const model = createHookRenderer(modelSlot.component, modelSlot.props, { checkHookOrder: true })
+  const agent = createHookRenderer(agentSlot.component, agentSlot.props, { checkHookOrder: true })
+  try {
+    model.render(); agent.render()
+    await flush()
+    model.render(); agent.render()
+    await flush()
+    assert.equal(model.render()?.props.className, 'codingns4dsh-model-root')
+    for (const adapterId of ['dsh', 'claude-code', 'dsh', 'codex']) {
+      elementWhere(agent.render(), (element) => element.type === 'button')!.props.onClick()
+      elementWhere(agent.render(), (element) => element.key === adapterId && element.props.role === 'menuitemradio')!.props.onClick()
+      model.render()
+      await flush()
+      model.render()
+      await flush()
+      const root = model.render()
+      if (adapterId === 'dsh') assert.equal(root?.props.hidden, true)
+      else assert.equal(root?.props.className, 'codingns4dsh-model-root')
+    }
+  } finally { model.dispose(); agent.dispose(); probe.dispose() }
+})
+
+/** 复现原生模型菜单的 Portal、aria-controls 与多会话作用域，不依赖 CSS 哈希。 */
+function createNativeMenuProbe() {
+  const observers = new Set<(records: unknown[]) => void>()
+  const attributes = new Map([['aria-controls', 'native-model-menu'], ['aria-expanded', 'true']])
+  let role = 'menu'
+  let rootPane = true
+  let clickCount = 0
+  let resizeCount = 0
+  const menu = {
+    children: [] as any[],
+    getAttribute: () => role,
+    querySelector: () => rootPane ? {} : null,
+    prepend(target: any) { target.parentElement = menu; menu.children.unshift(target) },
+  }
+  const trigger = {
+    getAttribute: (name: string) => attributes.get(name) ?? null,
+    click() { clickCount++; attributes.set('aria-expanded', 'false') },
+  }
+  const document = {
+    body: {},
+    defaultView: {
+      MutationObserver: class {
+        readonly callback: (records: unknown[]) => void
+        constructor(callback: (records: unknown[]) => void) { this.callback = callback }
+        observe() { observers.add(this.callback) }
+        disconnect() { observers.delete(this.callback) }
+      },
+      Event,
+      dispatchEvent() { resizeCount++ },
+    },
+    getElementById: (id: string) => id === 'native-model-menu' ? menu : null,
+    createElement() {
+      const listeners = new Map<string, (event: any) => void>()
+      return {
+        nodeType: 1, dataset: {}, parentElement: null as any, listeners,
+        addEventListener(name: string, listener: (event: any) => void) { listeners.set(name, listener) },
+        remove() {
+          const index = menu.children.indexOf(this)
+          if (index >= 0) menu.children.splice(index, 1)
+          this.parentElement = null
+        },
+      }
+    },
+  }
+  const anchor = { ownerDocument: document, closest: () => ({ querySelector: () => trigger }) } as unknown as HTMLElement
+  return {
+    anchor, attributes, menu, observers,
+    async mutate() {
+      for (const scan of observers) scan([])
+      await Promise.resolve()
+    },
+    setPane(nextRole: string, isRoot: boolean) { role = nextRole; rootPane = isRoot },
+    get clickCount() { return clickCount },
+    get resizeCount() { return resizeCount },
+  }
+}
+
+test('翻译行容器只进入当前会话的原生模型主菜单，关闭、进入子菜单和卸载时释放', async () => {
+  const current = createNativeMenuProbe()
+  const other = createNativeMenuProbe()
+  const targets: Array<HTMLElement | null> = []
+  const dispose = watchNativeModelMenu(current.anchor, (target) => targets.push(target))
+  try {
+    assert.equal(current.menu.children.length, 1)
+    assert.equal(other.menu.children.length, 0)
+    await current.mutate()
+    assert.equal(targets.length, 1, '重复 DOM 通知不能重复插入翻译行')
+    current.setPane('group', false)
+    await current.mutate()
+    assert.equal(current.menu.children.length, 0, '模型搜索列表保持原样')
+    current.setPane('menu', false)
+    await current.mutate()
+    assert.equal(current.menu.children.length, 0, '思考等级列表保持原样')
+    current.setPane('menu', true)
+    await current.mutate()
+    assert.equal(current.menu.children.length, 1)
+    current.menu.children[0].listeners.get('keydown')({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+    assert.equal(current.clickCount, 1, '翻译开关获得焦点后 Esc 仍关闭原生菜单')
+    await current.mutate()
+    assert.equal(current.menu.children.length, 0)
+    current.attributes.set('aria-expanded', 'true')
+    current.attributes.set('aria-controls', 'other-menu')
+    await current.mutate()
+    assert.equal(current.menu.children.length, 0, '不按全局菜单或文案猜测会话归属')
+    current.attributes.set('aria-controls', 'native-model-menu')
+    await current.mutate()
+    assert.equal(current.menu.children.length, 1)
+  } finally { dispose() }
+  assert.equal(current.menu.children.length, 0)
+  assert.equal(current.observers.size, 0)
+  assert.equal(current.resizeCount, 1)
+})
+
+test('原生翻译目标禁用时仍读取模型目录，但不向菜单插入空容器', async () => {
+  const current = createNativeMenuProbe()
+  let modelReads = 0
+  const dispose = watchNativeModelMenu(current.anchor, () => undefined, () => {
+    modelReads++
+    return []
+  }, false)
+  try {
+    assert.equal(modelReads, 1)
+    assert.equal(current.menu.children.length, 0)
+    await current.mutate()
+    assert.equal(modelReads, 2, 'Magpie tagging keeps observing even without translation UI')
+    assert.equal(current.menu.children.length, 0)
+  } finally { dispose() }
+})
+
+test('原生菜单中的共享翻译开关跟随设置更新、写回会话覆盖值，停用模块后立即移除', async () => {
+  let enabled = true
+  setNativeTranslationDefaultReader(() => enabled)
+  const probe = createProbe('dsh', { readDefault: readNativeTranslationDefault, translationEnabled: undefined })
+  const dom = createNativeMenuProbe()
+  const slot = probe.registered.get('codingns4dsh-model')!
+  const renderer = createHookRenderer((props: Record<string, unknown>) => {
+    const root = slot.component(props)
+    if (root?.props.hidden) (root as any).ref.current = dom.anchor
+    return root
+  }, slot.props, { checkHookOrder: true })
+  const toggleRow = () => (renderer.render()!.props.children as any)[0].children as ReactElement<any>
+  try {
+    renderer.render()
+    await flush()
+    assert.equal(dom.menu.children.length, 1)
+    assert.equal(toggleRow().props.checked, true)
+    assert.match(renderToStaticMarkup(toggleRow()), /role="switch"[^>]*aria-checked="true"/u)
+    enabled = false
+    notifyNativeTranslationDefaultChanged()
+    assert.equal(toggleRow().props.checked, false)
+    toggleRow().props.onChange(true)
+    await flush()
+    assert.equal(toggleRow().props.checked, true, '会话显式开启覆盖默认关闭')
+    assert.ok(probe.calls.some((call) => call.endpoint === 'cli/session/set' && call.payload.adapterId === 'dsh' && call.payload.translationEnabled === true))
+    setNativeTranslationDefaultReader(undefined)
+    assert.deepEqual(renderer.render()!.props.children, [null, null])
+    assert.equal(dom.menu.children.length, 0)
+  } finally { renderer.dispose(); probe.dispose(); setNativeTranslationDefaultReader(undefined) }
+})
+
+test('同一个模型槽位进入已缓存的新 DSH 会话时，采用该会话开关值', async () => {
+  const previous = createProbe('dsh', { readDefault: () => false, translationEnabled: false })
+  const next = createProbe('dsh', { readDefault: () => false, translationEnabled: true })
+  const nextSlot = next.registered.get('codingns4dsh-model')!
+  const preload = createHookRenderer(nextSlot.component, nextSlot.props)
+  try {
+    // Agent 槽位可能先读到新会话；此后模型槽位的 session/get 命中已发布的缓存。
+    preload.render()
+    await flush()
+    preload.render()
+  } finally { preload.dispose() }
+  const dom = createNativeMenuProbe()
+  const slot = previous.registered.get('codingns4dsh-model')!
+  const renderer = createHookRenderer((props: Record<string, unknown>) => {
+    const root = slot.component(props)
+    if (root?.props.hidden) (root as any).ref.current = dom.anchor
+    return root
+  }, slot.props, { checkHookOrder: true })
+  try {
+    renderer.render()
+    await flush()
+    assert.equal((renderer.render()!.props.children as any)[0].children.props.checked, false)
+    renderer.render(nextSlot.props)
+    await flush()
+    assert.equal((renderer.render()!.props.children as any)[0].children.props.checked, true, '不能沿用上一会话的关闭状态')
+  } finally { renderer.dispose(); previous.dispose(); next.dispose() }
+})
+
+const searchModelGroups: readonly CodingNsCliModelGroup[] = [
+  {
+    id: 'alpha', name: 'Alpha provider', models: [
+      { id: 'alpha-one', name: 'Alpha One', efforts: ['high'] },
+      { id: 'alpha-two', name: 'Alpha Two', efforts: ['high'] },
+      { id: 'beta-one', name: 'Beta One', efforts: ['high'] },
+    ],
+  },
+  {
+    id: 'beta', name: 'Beta provider', models: [
+      { id: 'gamma-one', name: 'Gamma One', efforts: ['high'] },
+      { id: 'delta-one', name: 'Delta One', efforts: ['high'] },
+      { id: 'epsilon-one', name: 'Epsilon One', efforts: ['high'] },
+    ],
+  },
+]
+
+/** 打开外部 Agent 的模型列表子面板，返回当前渲染树。 */
+async function openModelPane(renderer: ReturnType<typeof createHookRenderer>): Promise<ReactNode> {
+  renderer.render()
+  await flush()
+  renderer.render()
+  await flush()
+  elementWhere(renderer.render(), (element) => element.type === 'button' && element.props['aria-haspopup'] === 'menu')!.props.onClick()
+  elementWhere(renderer.render(), (element) => element.key === 'model')!.props.onClick()
+  return renderer.render()
+}
+
+function modelOptions(node: ReactNode): Array<ReactElement<any>> {
+  const found: Array<ReactElement<any>> = []
+  const visit = (child: ReactNode): void => {
+    if (Array.isArray(child)) { child.forEach(visit); return }
+    if (child === null || typeof child !== 'object' || !('props' in child)) return
+    const element = child as ReactElement<any>
+    if (element.props.role === 'menuitemradio' && typeof element.key === 'string' && element.key.includes(':')) found.push(element)
+    visit(element.props.children)
+  }
+  visit(node)
+  return found
+}
+
+test('Codex speed menu selects Ultrafast, preserves it on effort changes, and clears it on incompatible models', async () => {
+  const fast = { id: 'priority', name: 'Fast' }
+  const groups = [{ id: 'codex', name: 'Codex', models: [
+    { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', efforts: ['high', 'low'], serviceTiers: [fast, { id: 'ultrafast', name: 'Ultrafast' }] },
+    { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', efforts: ['high', 'low'], serviceTiers: [fast] },
+  ] }]
+  for (const officialSubscription of [true, false]) {
+    const probe = createProbe('codex', { modelGroups: groups, modelId: 'gpt-6.2-sol', officialSubscription })
+    const slot = probe.registered.get('codingns4dsh-model')!
+    const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+    const find = (key: string) => elementWhere(renderer.render(), (element) => element.key === key)
+    const selection = () => probe.calls.filter((call) => call.endpoint === 'cli/session/set').at(-1)?.payload
+    const openMenu = () => elementWhere(renderer.render(), (element) => element.props['aria-haspopup'] === 'menu')!.props.onClick()
+    const openSpeed = () => {
+      const row = find('service-tier')!
+      assert.equal(row.props.role, 'menuitem')
+      row.props.onClick()
+    }
+    try {
+      renderer.render()
+      await flush()
+      renderer.render()
+      await flush()
+      openMenu()
+      if (!officialSubscription) {
+        assert.ok(!find('service-tier'))
+        continue
+      }
+
+      openSpeed()
+      assert.equal(find('default')?.props['aria-checked'], true)
+      for (const [id, label] of [['default', '标准'], ['priority', '快速'], ['ultrafast', '超快']]) {
+        const option = find(id)!
+        assert.equal(option.props.role, 'menuitemradio')
+        assert.ok(renderToStaticMarkup(option).includes(label))
+      }
+      find('ultrafast')!.props.onClick()
+      await flush()
+      assert.equal(selection().serviceTierId, 'ultrafast')
+
+      openMenu()
+      assert.match(renderToStaticMarkup(find('service-tier')!), /超快/u)
+      find('effort')!.props.onClick()
+      find('low')!.props.onClick()
+      await flush()
+      assert.equal(selection().effortId, 'low')
+      assert.equal(selection().serviceTierId, 'ultrafast')
+
+      openMenu()
+      find('model')!.props.onClick()
+      find('codex:gpt-6.2-astra')!.props.onClick()
+      await flush()
+      assert.equal(selection().modelId, 'gpt-6.2-astra')
+      assert.equal(selection().serviceTierId, 'default')
+      openMenu()
+      openSpeed()
+      assert.equal(find('default')?.props['aria-checked'], true)
+      assert.ok(!find('ultrafast'))
+      find('priority')!.props.onClick()
+      await flush()
+      assert.equal(selection().serviceTierId, 'priority')
+    } finally { renderer.dispose(); probe.dispose() }
+  }
+})
+
+test('external Agent 模型列表只为 Host 确认的 Magpie 模型显示来源标签', async () => {
+  const groups: readonly CodingNsCliModelGroup[] = [{
+    id: 'codex', name: 'Codex', models: [
+      { id: 'auto/gpt-6.1-sol', name: 'GPT-6.1 Sol-Auto', efforts: ['low', 'high'], source: 'magpie' },
+      { id: 'codex/gpt-6.1-sol', name: 'GPT-6.1 Sol', efforts: ['low', 'high'] },
+      { id: 'tlp/gpt-6.1-sol', name: 'GPT-6.1 Sol', efforts: ['low', 'high'], source: 'magpie', magpieProviderId: 'tlp' },
+      { id: 'hl/gpt-6.1-sol', name: 'GPT-6.1 Sol', efforts: ['low', 'high'], source: 'magpie', magpieProviderId: 'hl' },
+    ],
+  }]
+  const probe = createProbe('codex', { modelGroups: groups, modelId: 'auto/gpt-6.1-sol' })
+  const slot = probe.registered.get('codingns4dsh-model')!
+  const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+  try {
+    const tree = await openModelPane(renderer)
+    const magpieRow = modelOptions(tree).find((element) => element.key === 'codex:auto/gpt-6.1-sol')
+    const ordinaryRow = modelOptions(tree).find((element) => element.key === 'codex:codex/gpt-6.1-sol')
+    assert.ok(magpieRow)
+    assert.ok(ordinaryRow)
+    const magpieMarkup = renderToStaticMarkup(magpieRow)
+    assert.match(magpieMarkup, /data-codingns-magpie-model-tag/u)
+    assert.match(magpieMarkup, /<img[^>]+src="\/api\/codingns\/provider-icons\/magpie\.png/u, 'the external logo comes from the Host icon route, not a remote URL')
+    assert.match(magpieMarkup, /margin-inline-start:auto/u, 'the external logo occupies the trailing column')
+    assert.ok(magpieMarkup.indexOf('aria-hidden="true">✓') < magpieMarkup.indexOf('data-codingns-magpie-model-tag'), 'the external checkmark stays before the logo')
+    assert.doesNotMatch(renderToStaticMarkup(ordinaryRow), /data-codingns-magpie-model-tag/u)
+    const providerRow = modelOptions(tree).find((element) => element.key === 'codex:tlp/gpt-6.1-sol')!
+    assert.match(renderToStaticMarkup(providerRow), />tlp<\/span><img/u)
+    const otherProviderRow = modelOptions(tree).find((element) => element.key === 'codex:hl/gpt-6.1-sol')!
+    assert.match(renderToStaticMarkup(otherProviderRow), />hl<\/span><img/u, 'equal model names retain distinct provider tags')
+    providerRow.props.onClick()
+    await flush()
+    const update = probe.calls.filter((call) => call.endpoint === 'cli/session/set').at(-1)!
+    assert.equal(update.payload.modelId, 'tlp/gpt-6.1-sol', 'provider display does not change model selection')
+    assert.equal(update.payload.magpieProviderId, undefined, 'provider display is not persisted in session state')
+  } finally { renderer.dispose(); probe.dispose() }
+})
+
+function searchBox(node: ReactNode): ReactElement<any> | undefined {
+  return elementWhere(node, (element) => element.props.role === 'searchbox')
+}
+
+test('外部 Agent 模型超过 4 个时提供与内置模型选择器一致的搜索、清空与空结果状态', async () => {
+  const probe = createProbe('codex', { modelGroups: searchModelGroups, modelId: 'alpha-one' })
+  const slot = probe.registered.get('codingns4dsh-model')!
+  const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+  try {
+    let tree = await openModelPane(renderer)
+    assert.equal(elementWhere(tree, (element) => element.key === 'back'), undefined, '搜索组件上方不能有返回按钮')
+    const menu = elementWhere(tree, (element) => element.props.role === 'menu')!
+    // The root-only selection summary contributes a false child in other panes.
+    // Assert the rendered order, including any unexpected text before the input.
+    assert.equal(elementWhere(menu, element => element.key === 'selection-summary'), undefined)
+    assert.match(renderToStaticMarkup(menu), /^<div\b[^>]*><div class="codingns4dsh-model-search-row">/u,
+      '搜索行必须是模型子面板的第一项')
+    const search = searchBox(tree)!
+    assert.ok(search, '超过 4 个模型必须出现搜索框')
+    assert.equal(search.props.placeholder, t('cli.modelSearch'))
+    assert.equal(search.props['aria-label'], t('cli.modelSearch'))
+    assert.equal(search.props.value, '')
+    assert.match(search.props.className, /codingns4dsh-model-search/u)
+    assert.equal(elementWhere(tree, (element) => element.key === 'clear'), undefined, '空查询不显示清除按钮')
+    assert.equal(modelOptions(tree).length, 6)
+    assert.equal(elementWhere(tree, (element) => element.props.role === 'group' && element.props['aria-label'] === 'Alpha provider') !== undefined, true)
+    assert.equal(elementWhere(tree, (element) => element.props.role === 'group' && element.props['aria-label'] === 'Beta provider') !== undefined, true)
+
+    search.props.onChange({ currentTarget: { value: 'beta' } })
+    tree = renderer.render()
+    assert.equal(modelOptions(tree).length, 1, '查询只保留匹配模型')
+    assert.ok(elementWhere(tree, (element) => element.key === 'alpha:beta-one'))
+    assert.equal(elementWhere(tree, (element) => element.props.role === 'group' && element.props['aria-label'] === 'Beta provider'), undefined, '空分组必须隐藏')
+    assert.match(searchBox(tree)!.props.className, /codingns4dsh-model-search-with-query/u)
+
+    elementWhere(tree, (element) => element.key === 'clear')!.props.onClick()
+    tree = renderer.render()
+    assert.equal(searchBox(tree)!.props.value, '')
+    assert.equal(modelOptions(tree).length, 6, '清空查询恢复完整目录')
+    assert.equal(elementWhere(tree, (element) => element.key === 'clear'), undefined)
+
+    searchBox(tree)!.props.onChange({ currentTarget: { value: 'zzz' } })
+    tree = renderer.render()
+    await flush()
+    tree = renderer.render()
+    assert.equal(modelOptions(tree).length, 0)
+    assert.ok(elementWhere(tree, (element) => element.props.role === 'status' && element.props.children === t('cli.modelSearchEmpty')),
+      '无匹配时显示与内置选择器相同的空结果文案')
+  } finally { renderer.dispose(); probe.dispose() }
+})
+
+test('模型搜索按内置选择器的名称排名过滤，Enter 选中当前高亮模型', async () => {
+  const probe = createProbe('codex', { modelGroups: searchModelGroups, modelId: 'alpha-one' })
+  const slot = probe.registered.get('codingns4dsh-model')!
+  const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+  try {
+    let tree = await openModelPane(renderer)
+    const search = searchBox(tree)!
+    // 子序列匹配：'gmo' 命中 Gamma One，前缀命中优先于目录顺序。
+    search.props.onChange({ currentTarget: { value: 'gmo' } })
+    tree = renderer.render()
+    assert.deepEqual(modelOptions(tree).map((element) => element.key), ['beta:gamma-one'])
+    assert.equal(elementWhere(tree, (element) => element.props['data-highlighted'] === 'true')?.key, 'beta:gamma-one')
+
+    searchBox(tree)!.props.onKeyDown({ key: 'Enter', preventDefault() {} })
+    await flush()
+    assert.ok(probe.calls.some((call) => call.endpoint === 'cli/session/set' && call.payload.modelId === 'gamma-one'),
+      'Enter 应提交当前高亮的搜索命中项')
+  } finally { renderer.dispose(); probe.dispose() }
+})
+
+test('模型不超过 4 个时不显示搜索框，达到 5 个才显示', async () => {
+  for (const [count, expected] of [[4, false], [5, true]] as const) {
+    const groups: readonly CodingNsCliModelGroup[] = [{
+      id: 'codex', name: 'codex',
+      models: Array.from({ length: count }, (_, index) => ({ id: `model-${index}`, name: `Model ${index}`, efforts: ['high'] })),
+    }]
+    const probe = createProbe('codex', { modelGroups: groups, modelId: 'model-0' })
+    const slot = probe.registered.get('codingns4dsh-model')!
+    const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+    try {
+      const tree = await openModelPane(renderer)
+      assert.equal(searchBox(tree) !== undefined, expected, `${count} 个模型`)
+    } finally { renderer.dispose(); probe.dispose() }
+  }
+})
+
+test('搜索组件注入的样式复用内置模型选择器的结构与主题令牌', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  let css = ''
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: {
+    querySelector: () => null,
+    createElement: () => ({ dataset: {}, textContent: '' }),
+    head: { appendChild: (style: { textContent: string }) => { css = style.textContent } },
+  } })
+  try {
+    const dispose = registerCliConversationSlots({ inject: () => () => undefined } as never, {} as never, { bind: () => (key: string) => key } as never)
+    dispose()
+  } finally {
+    if (original === undefined) Reflect.deleteProperty(globalThis, 'document')
+    else Object.defineProperty(globalThis, 'document', original)
+  }
+  assert.match(css, /\.codingns4dsh-model-search-row\{[^}]*position:relative/u)
+  assert.match(css, /\.codingns4dsh-model-search-row \.codingns4dsh-model-search\{[^}]*border-radius:var\(--dsw-radius-md/u)
+  assert.match(css, /\.codingns4dsh-model-search-clear\{[^}]*width:24px;height:24px/u)
+  assert.match(css, /\.codingns4dsh-model-groups\{[^}]*width:100%;max-width:100%;min-width:0[^}]*overflow-x:hidden;overflow-y:auto/u)
+  assert.match(css, /\.codingns4dsh-model-option\{[^}]*box-sizing:border-box;min-width:0;max-width:100%;overflow:hidden/u)
+  assert.match(css, /\.codingns4dsh-model-search-row \.codingns4dsh-model-search input\{[^}]*font-size:/u)
+  assert.match(css, /::placeholder\{color:var\(--dsw-alias-label-caption/u)
+})
+
+test('模型与思考档位子面板不提供返回按钮，Escape 先回根菜单再关闭弹层', async () => {
+  const listeners = new Map<string, Set<(event: any) => void>>()
+  const document = {
+    querySelector: () => null,
+    createElement: () => ({ dataset: {}, textContent: '' }),
+    head: { appendChild: () => undefined },
+    addEventListener(type: string, listener: (event: any) => void) {
+      if (!listeners.has(type)) listeners.set(type, new Set())
+      listeners.get(type)!.add(listener)
+    },
+    removeEventListener(type: string, listener: (event: any) => void) {
+      listeners.get(type)?.delete(listener)
+    },
+    dispatch(type: string, event: any) {
+      for (const listener of [...(listeners.get(type) ?? [])]) listener(event)
+    },
+  }
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: document })
+  const probe = createProbe('codex', { modelGroups: searchModelGroups, modelId: 'alpha-one' })
+  const slot = probe.registered.get('codingns4dsh-model')!
+  const renderer = createHookRenderer(slot.component, slot.props, { checkHookOrder: true })
+  try {
+    let tree = await openModelPane(renderer)
+    assert.equal(elementWhere(tree, (element) => element.key === 'back'), undefined)
+    const escape = () => document.dispatch('keydown', { key: 'Escape', preventDefault() {}, stopPropagation() {} })
+
+    escape()
+    tree = renderer.render()
+    assert.ok(elementWhere(tree, (element) => element.key === 'model' && element.props.role === 'menuitem'), 'Escape 应从模型列表回到根菜单')
+    assert.equal(searchBox(tree), undefined)
+
+    // 思考档位子面板同样没有返回按钮。
+    elementWhere(tree, (element) => element.key === 'effort')!.props.onClick()
+    tree = renderer.render()
+    assert.equal(elementWhere(tree, (element) => element.key === 'back'), undefined, '思考档位子面板不能有返回按钮')
+
+    escape()
+    tree = renderer.render()
+    assert.ok(elementWhere(tree, (element) => element.key === 'model' && element.props.role === 'menuitem'))
+    escape()
+    tree = renderer.render()
+    assert.equal(elementWhere(tree, (element) => element.props.role === 'menu'), undefined, '根菜单再按 Escape 关闭弹层')
+  } finally {
+    renderer.dispose(); probe.dispose()
+    if (original === undefined) Reflect.deleteProperty(globalThis, 'document')
+    else Object.defineProperty(globalThis, 'document', original)
+  }
+})
+
+test('外部 Agent 模型菜单在 Team 投影可用且 Agent 支持 Team 时显示启用开关，并写入 Host', async () => {
+  const probe = createProbe('codex', { teamMember: true })
+  const slot = probe.registered.get('codingns4dsh-model')!
+  const renderer = createHookRenderer(slot.component, { ...slot.props, useProjection: (key: string) => key === 'agentTeam' ? { enabled: false, tasks: [] } : undefined }, { checkHookOrder: true })
+  try {
+    renderer.render()
+    await flush()
+    renderer.render()
+    await flush()
+    elementWhere(renderer.render(), (element) => element.type === 'button' && element.props['aria-haspopup'] === 'menu')!.props.onClick()
+    const row = elementWhere(renderer.render(), (element) => element.key === 'team-mode')
+    assert.ok(row, 'team row is shown')
+    const toggle = elementWhere(row, (element) => element.props.label === t('cli.teamModeToggle'))!
+    assert.equal(toggle.props.checked, false)
+    toggle.props.onChange(true)
+    await flush()
+    assert.deepEqual(probe.calls.filter((call) => call.endpoint === 'cli/team/mode').map((call) => call.payload), [{ sessionId: probe.sessionId, enabled: true }])
+  } finally { renderer.dispose(); probe.dispose() }
+})
+
+test('Team 开关只反映 DSH 投影，不做乐观更新；写入失败时给出提示', async () => {
+  const probe = createProbe('claude-code', { teamMember: true, failTeamMode: true })
+  const slot = probe.registered.get('codingns4dsh-model')!
+  const renderer = createHookRenderer(slot.component, { ...slot.props, useProjection: () => ({ enabled: false, tasks: [] }) }, { checkHookOrder: true })
+  try {
+    renderer.render()
+    await flush()
+    renderer.render()
+    await flush()
+    elementWhere(renderer.render(), (element) => element.type === 'button' && element.props['aria-haspopup'] === 'menu')!.props.onClick()
+    elementWhere(renderer.render(), (element) => element.props.label === t('cli.teamModeToggle'))!.props.onChange(true)
+    await flush()
+    const row = elementWhere(renderer.render(), (element) => element.key === 'team-mode')!
+    assert.equal(elementWhere(row, (element) => element.props.label === t('cli.teamModeToggle'))!.props.checked, false)
+    const alert = elementWhere(row, (element) => element.props.role === 'alert')
+    assert.ok(alert)
+    assert.match(String(alert.props.children), /flush failed/u)
+  } finally { renderer.dispose(); probe.dispose() }
+})
+
+test('没有 Team 投影、或 Agent 不支持 Team、或原生 DSH 会话时不显示插件的 Team 开关', async () => {
+  const cases: Array<[string, { teamMember?: boolean }, (key: string) => unknown]> = [
+    ['codex', { teamMember: true }, () => undefined],
+    ['codex', { teamMember: false }, () => ({ enabled: true, tasks: [] })],
+    ['codex', {}, () => ({ enabled: true, tasks: [] })],
+  ]
+  for (const [adapterId, options, useProjection] of cases) {
+    const probe = createProbe(adapterId, options)
+    const slot = probe.registered.get('codingns4dsh-model')!
+    const renderer = createHookRenderer(slot.component, { ...slot.props, useProjection }, { checkHookOrder: true })
+    try {
+      renderer.render()
+      await flush()
+      renderer.render()
+      await flush()
+      elementWhere(renderer.render(), (element) => element.type === 'button' && element.props['aria-haspopup'] === 'menu')!.props.onClick()
+      assert.equal(elementWhere(renderer.render(), (element) => element.key === 'team-mode'), undefined, JSON.stringify(options))
+    } finally { renderer.dispose(); probe.dispose() }
+  }
+  const native = createProbe('dsh', { teamMember: true })
+  const slot = native.registered.get('codingns4dsh-model')!
+  const renderer = createHookRenderer(slot.component, { ...slot.props, useProjection: () => ({ enabled: true, tasks: [] }) }, { checkHookOrder: true })
+  try {
+    renderer.render()
+    await flush()
+    assert.equal(elementWhere(renderer.render(), (element) => element.key === 'team-mode'), undefined)
+  } finally { renderer.dispose(); native.dispose() }
+})
+
+test('已使用过的外部 Agent 会话停用 Team 前先确认，取消不写入，确认后才写入 Host', async () => {
+  const probe = createProbe('codex', { teamMember: true })
+  const slot = probe.registered.get('codingns4dsh-model')!
+  const used = { ...slot.props, useSession: (select: (value: any) => unknown) => select({ sessionId: probe.sessionId, blank: false, promptAttempted: true }), useProjection: () => ({ enabled: true, tasks: [] }) }
+  const renderer = createHookRenderer(slot.component, used, { checkHookOrder: true })
+  try {
+    renderer.render()
+    await flush()
+    renderer.render()
+    await flush()
+    elementWhere(renderer.render(), (element) => element.type === 'button' && element.props['aria-haspopup'] === 'menu')!.props.onClick()
+    const teamCalls = () => probe.calls.filter((call) => call.endpoint === 'cli/team/mode')
+    elementWhere(renderer.render(), (element) => element.props.label === t('cli.teamModeToggle'))!.props.onChange(false)
+    await flush()
+    const dialog = () => elementWhere(renderer.render(), (element) => element.props.title === t('cli.teamModeDisableTitle'))
+    assert.ok(dialog(), 'confirmation is shown')
+    assert.equal(teamCalls().length, 0, 'nothing is written before confirming')
+    dialog()!.props.onClose()
+    await flush()
+    assert.equal(dialog(), undefined, 'cancel closes the dialog')
+    assert.equal(teamCalls().length, 0)
+    elementWhere(renderer.render(), (element) => element.props.label === t('cli.teamModeToggle'))!.props.onChange(false)
+    await flush()
+    const confirm = elementWhere(dialog()!.props.footer, (element) => element.props.variant === 'primary')!
+    confirm.props.onClick()
+    await flush()
+    assert.deepEqual(teamCalls().map((call) => call.payload), [{ sessionId: probe.sessionId, enabled: false }])
+    assert.equal(dialog(), undefined)
+  } finally { renderer.dispose(); probe.dispose() }
+})
+
+test('空白外部 Agent 会话停用 Team 不需要确认，开启也不需要确认', async () => {
+  const probe = createProbe('codex', { teamMember: true })
+  const slot = probe.registered.get('codingns4dsh-model')!
+  const blank = { ...slot.props, useSession: (select: (value: any) => unknown) => select({ sessionId: probe.sessionId, blank: true }), useProjection: () => ({ enabled: true, tasks: [] }) }
+  const renderer = createHookRenderer(slot.component, blank, { checkHookOrder: true })
+  try {
+    renderer.render()
+    await flush()
+    renderer.render()
+    await flush()
+    elementWhere(renderer.render(), (element) => element.type === 'button' && element.props['aria-haspopup'] === 'menu')!.props.onClick()
+    elementWhere(renderer.render(), (element) => element.props.label === t('cli.teamModeToggle'))!.props.onChange(false)
+    await flush()
+    assert.equal(elementWhere(renderer.render(), (element) => element.props.title === t('cli.teamModeDisableTitle')), undefined)
+    assert.deepEqual(probe.calls.filter((call) => call.endpoint === 'cli/team/mode').map((call) => call.payload), [{ sessionId: probe.sessionId, enabled: false }])
+  } finally { renderer.dispose(); probe.dispose() }
+})

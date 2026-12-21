@@ -1,0 +1,45 @@
+# stage0 使用源码链接包时，DSH 不会自动读取 npm 包的 dsh.bundle.patch。
+# 官方终端与 CodingNS 聚合终端注册同一个 Sidebar 类型，必须成对关闭，
+# 否则旧的官方组件会先占用 keyed Slot，用户看不到 CodingNS 内部终端列表。
+- id: terminal-controller
+  name: '@deepseek-ai/dsh-api-terminal-controller'
+  disabled: true
+- id: ui-sidebar-terminal
+  name: '@deepseek-ai/dsh-client-ui-sidebar-terminal'
+  disabled: true
+# Stage0 runs the Web UI on the same macOS host as DSH. `dsh.bundle.patch`
+# already disables `directory-picker` and inserts `directory-picker-browse`
+# (`@jingyi0605/codingns4dsh/directory-picker-pin`); keep only the idempotent
+# `disabled: true` guard here so the merged config never contains duplicate
+# `directory-picker-browse` rows.
+- id: directory-picker
+  name: '@deepseek-ai/dsh-host-directory-picker-auto'
+  disabled: true
+- id: client-hmr
+  name: '@deepseek-ai/dsh-client-hmr'
+  # 官方 Client 会局部替换模块并遗留终端注册。Stage0 Host 单独复用官方
+  # 产物监听和 SSE，浏览器使用整页刷新，不加载官方 Client 半部。
+  disabled: true
+- id: hmr
+  name: '@deepseek-ai/dsh-hmr'
+  config:
+    # Profile 的 baseUrl 不在仓库，必须显式指定监听根目录。
+    base: !!js process.env.CODINGNS4DSH_STAGE0_REPO_URL
+    root:
+      - data/build/dist
+    debounce: 800
+    # 默认忽略 data 会漏掉本仓库的全部产物；只排除无须 Host 重载的文件。
+    ignored:
+      - '**/node_modules/**'
+      - '**/.*'
+      - '**/*.map'
+      - '**/*.d.ts'
+      - 'data/build/dist/client/**'
+# DSH 的 Web 部署默认关闭会话全文搜索（session-query-sqlite 的 openAt: never），
+# 工作区 MCP 的 session_search 因此只会返回“搜索未开启”。这里改为首次搜索时才
+# 打开内存索引：不会在启动时加载 node:sqlite，也不与其他 DSH 进程共用索引文件。
+# 索引随进程重建，重启 Stage0 后第一次搜索会先读一遍会话日志，稍慢一些。
+- id: session-query-sqlite
+  config:
+    path: ':memory:'
+    openAt: first-search

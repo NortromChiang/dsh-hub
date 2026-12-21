@@ -1,0 +1,4 @@
+{
+  "original": "请在示例应用中加入设置按钮。用户可以选择显示哪些翻译结果，初始状态下展示所有结果。",
+  "response": "We need to translate the Chinese text. The request describes a settings button in a sample app and default preferences. A possible response follows.\n{\"translation\":\"Please add a settings button to the sample app.\"}"
+}

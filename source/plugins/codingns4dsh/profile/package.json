@@ -1,0 +1,23 @@
+{
+  "name": "codingns4dsh-profile",
+  "version": "0.2.3-beta.10.ux.29",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "dsh": ">=0.2.2-alpha.2"
+  },
+  "scripts": {
+    "preinstall": "node scripts/check-dsh-install.mjs"
+  },
+  "dependencies": {
+    "@jingyi0605/codingns4dsh": "0.2.3-beta.10.ux.29"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@jingyi0605/codingns4dsh"
+      ]
+    }
+  }
+}
