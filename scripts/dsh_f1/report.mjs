@@ -10,7 +10,7 @@ const hash = x => createHash('sha256').update(JSON.stringify(x)).digest('hex')
 const meters = b => ({units:b.units,...b.metrics.total})
 const sum = a=>a.reduce((n,v)=>n+(v.known??0),0)
 import {execFileSync} from 'node:child_process'
-const names=JSON.parse(execFileSync('python3',['-B',join(import.meta.dirname,'../hub_config.py'),'labels'],{encoding:'utf8'}))
+const localNames=()=>JSON.parse(execFileSync('python3',['-B',join(import.meta.dirname,'../hub_config.py'),'labels'],{encoding:'utf8'}))
 const localId=(host,t)=>t==null?null:host+':'+t
 function addTo(groups,dimensions,unit){
   const key=JSON.stringify(dimensions)
@@ -35,7 +35,7 @@ function displayWindows(rows) {
   }
   return result
 }
-export function aggregate(input, {includeActivity=false}={}) {
+export function aggregate(input, {includeActivity=false}={}, names=localNames()) {
   const bundle={events:[],quotas:[],tasks:[]},tasks=new Map(),hosts=[]
   const hostMap=new Map(),seen=new Map()
   const quotaAccounts=new Map()
@@ -138,8 +138,9 @@ export function snapshot(result){
    .replace('</body>',()=>`<script>window.DSH_USAGE_SNAPSHOT=${json}</script><script>${web('app.js')}</script></body>`)
 }
 export function generate(){
+ const names=localNames()
  const inputs=names.map((_,i)=>JSON.parse(readFileSync(join(base,'sources',i+'.json'),'utf8')))
- const {activity,...result}=aggregate(inputs,{includeActivity:true})
+ const {activity,...result}=aggregate(inputs,{includeActivity:true},names)
  const html=snapshot(result)
  for(const [name,body] of [['report.html',html],['report.json',JSON.stringify(result,null,2)+'\n'],
   ['activity-ledger.json',JSON.stringify(activity)+'\n']]){
