@@ -350,6 +350,78 @@ test('UX native-session-bridge tool declarations are not final answers or altern
   }
 })
 
+const deniedReason='bwrap: No permissions to create a new namespace, likely because user namespaces are disabled'
+function externalTool(f,id,{turn=1,step=1,name='bash',ok=false}={}){
+  const call={turn,step,name,callId:id,arguments:'private arguments'}
+  const message={id:id+'-result',role:'tool',toolCallId:id,content:content('private output '+deniedReason),
+    source:{kind:'tool',callId:id}}
+  const result={turn,step,message}
+  if(!ok){
+    message.isError=true
+    result.error={name:'ExternalToolError',code:'EXTERNAL_TOOL_FAILED',reason:deniedReason}
+  }
+  f.emit('tool/call',call)
+  f.emit('tool/result',result)
+  return result
+}
+
+for(const count of [1,2])test('confirmed Codex completion includes a sanitized namespace denial for '+count+' bash call(s)',async()=>{
+  const f=setup(codex)
+  await f.create();await f.send();f.begin()
+  externalTool(f,'one')
+  externalTool(f,'read',{name:'read',ok:true})
+  if(count===2)externalTool(f,'two',{step:2})
+  f.answer()
+  assert.deepEqual(await f.inspect(),{sessionId,requestId,status:'running'})
+  f.end()
+  const proof={role:'main',adapterId:'codex',rpcId:requestId,dshTurn:1,phase:'completed',openTools:1}
+  f.services.historyImport={crossProvider:{supports:()=>true,receipt:()=>proof}}
+  assert.deepEqual(await f.inspect(),{sessionId,requestId,status:'running'})
+  proof.openTools=0
+  const expected={sessionId,requestId,status:'completed',text:'完成',executionIssue:'BWRAP_NAMESPACE_DENIED'}
+  assert.deepEqual(await f.inspect(),expected)
+  assert.deepEqual(await nativeDriver(f.ctx).inspect(sessionId,requestId,codex,prompt),expected)
+  assert.deepEqual(await nativeDriver(f.ctx).inspect(sessionId,requestId),{sessionId,requestId,status:'completed',text:'完成'})
+  proof.dshTurn++
+  assert.deepEqual(await f.inspect(),{sessionId,requestId,status:'interference',interference:true,code:'NATIVE_RECEIPT_MISMATCH'})
+})
+
+test('mixed, incomplete, ambiguous or text-only shell evidence leaves a Codex answer unchanged',async()=>{
+  for(const change of [
+    f=>externalTool(f,'second',{ok:true}),
+    f=>{externalTool(f,'second').error.reason='command failed: '+deniedReason},
+    f=>{externalTool(f,'second').error.code='OTHER'},
+    f=>{externalTool(f,'second').error.name='OTHER'},
+    f=>{externalTool(f,'second').message.isError=false},
+    f=>{externalTool(f,'second').message.source.callId='other'},
+    f=>{externalTool(f,'second').message.toolCallId='other'},
+    f=>{externalTool(f,'second').step++},
+    f=>{externalTool(f,'second').turn++},
+    f=>externalTool(f,'first'),
+    f=>f.emit('tool/call',{turn:1,step:1,callId:'pending',name:'bash'}),
+    f=>f.emit('tool/result',f.events.at(-1).data),
+  ]){
+    const f=setup(codex)
+    await f.create();await f.send();f.begin()
+    externalTool(f,'first')
+    change(f)
+    f.answer(deniedReason);f.end()
+    assert.deepEqual(await f.inspect(),{sessionId,requestId,status:'completed',text:deniedReason})
+  }
+})
+
+test('namespace denial is scoped to current Codex bash calls and never inferred from reply text',async()=>{
+  for(const binding of [codex,agy,deepseek]){
+    const f=setup(binding)
+    await f.create()
+    f.begin('previous');externalTool(f,'old');f.answer();f.end()
+    await f.send();f.begin(requestId,2)
+    externalTool(f,'old',{turn:2,name:binding===codex?'read':'bash'})
+    f.answer(deniedReason,2);f.end('completed',2)
+    assert.deepEqual(await f.inspect(),{sessionId,requestId,status:'completed',text:deniedReason})
+  }
+})
+
 test('a cold DeepSeek profile must match a fresh official account read', async () => {
   const f=setup(deepseek)
   let userId

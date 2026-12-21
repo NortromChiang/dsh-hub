@@ -33,14 +33,49 @@ function sameBinding(config, route) {
     (route.adapterId !== 'dsh' || config.providerId === route.providerId)
 }
 
+// Keep only pairing metadata and a boolean from the rc.4 bridge. Arguments,
+// output and the raw external error must never be copied into a receipt.
+function toolEvidence({type,seq,data}) {
+  const {turn,step,callId,name,message,error} = data ?? {}
+  if (type === 'tool/call') return {turn,step,seq,id:callId,call:true,bash:name === 'bash'}
+  const id = message?.toolCallId
+  const denied = message?.role === 'tool' && message.isError === true &&
+    message.source?.kind === 'tool' && message.source.callId === id &&
+    error?.name === 'ExternalToolError' && error.code === 'EXTERNAL_TOOL_FAILED' &&
+    own(error.reason) && /^bwrap: No permissions to create a new namespace(?:, likely because |$)/u.test(error.reason)
+  return {turn,step,seq,id,denied}
+}
+
+function shellDenied({tools,user}, turn, endSeq) {
+  if (!Number.isSafeInteger(turn)) return false
+  const calls = new Map()
+  let bash = 0, denied = 0
+  for (const tool of tools) {
+    if (tool.turn !== turn || tool.seq <= user.seq || tool.seq >= endSeq) continue
+    if (!own(tool.id) || !Number.isSafeInteger(tool.step)) return false
+    if (tool.call) {
+      if (calls.has(tool.id)) return false
+      calls.set(tool.id,tool)
+      if (tool.bash) bash++
+    } else {
+      const call = calls.get(tool.id)
+      if (!call || call.step !== tool.step) return false
+      calls.set(tool.id,null)
+      if (call.bash && tool.denied) denied++
+    }
+  }
+  return bash > 0 && denied === bash
+}
+
 // Read a consistent suffix, stopping at the opening of the most recent user
 // turn. Context, reasoning, tool results and older answers are never replies.
-async function suffix(controller, sessionId) {
+async function suffix(controller, sessionId, trackShell = false) {
   const token = signal()
   const state = await controller.state({sessionId}, token)
   must(Number.isSafeInteger(state?.cursor) && state.cursor >= -1, 'STATE_UNAVAILABLE')
-  const events = []
+  const events = [], tools = []
   let before = state.cursor + 1, user
+  const view = () => ({state,user,events:events.reverse(),tools:tools.reverse()})
   while (before > 0) {
     const page = await controller.events({address:{kind:'session', sessionId},
       throughSeq:state.cursor, beforeSeq:before, maxMessages:150}, token)
@@ -50,11 +85,12 @@ async function suffix(controller, sessionId) {
       must(row.type === 'event' && e?.seq === --before, 'INCOMPLETE_HISTORY')
       if (e.type === 'user/message' && person(e.data)) user ??= e
       if (['user/message','assistant/message','turn/start','turn/end','model/selection','request/header','agent/inbox/spliced'].includes(e.type)) events.push(e)
-      if (user && e.type === 'turn/start') return {state, user, events:events.reverse()}
+      if (trackShell && (e.type === 'tool/call' || e.type === 'tool/result')) tools.push(toolEvidence(e))
+      if (user && e.type === 'turn/start') return view()
     }
     must(!!page.hasMore === (before > 0), 'INCOMPLETE_HISTORY')
   }
-  return {state, user, events:events.reverse()}
+  return view()
 }
 
 function lastInput({state,user,events}) {
@@ -110,7 +146,7 @@ function classify(view, requestId, route, prompt) {
   if (start?.type !== 'turn/start' || events.some(e => e.type === 'turn/start' && e !== start))
     return conflict('OTHER_TURN')
   const turn = start.data.turn
-  let answer, ending
+  let answer, ending, endSeq
   for (const e of events) {
     if (e.seq <= user.seq) continue
     if (e.type === 'model/selection') return conflict('MODEL_CHANGED')
@@ -138,6 +174,7 @@ function classify(view, requestId, route, prompt) {
     if (e.type === 'turn/end') {
       if (ending || e.data.turn !== turn) return conflict('OTHER_TURN')
       ending = e.data.reason?.kind || 'invalid'
+      endSeq = e.seq
     }
   }
   if (!ending) {
@@ -148,8 +185,10 @@ function classify(view, requestId, route, prompt) {
   if (ending !== 'completed') return {status:'failed',code:'TURN_' + ending.toUpperCase()}
   if (activity(state)) return {status:'running'}
   const text = answer && parts(answer)
-  return own(text) && !answer.content.some(p => p.type === 'tool-call')
-    ? {status:'completed',text} : {status:'failed',code:'MISSING_FINAL_ANSWER'}
+  if (!own(text) || answer.content.some(p => p.type === 'tool-call')) return {status:'failed',code:'MISSING_FINAL_ANSWER'}
+  const result = {status:'completed',text}
+  if (route?.adapterId === 'codex' && shellDenied(view,turn,endSeq)) result.executionIssue = 'BWRAP_NAMESPACE_DENIED'
+  return result
 }
 
 export function nativeDriver(ctx, {readIdentity} = {}) {
@@ -313,7 +352,7 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     try {
       const {ctl,cli} = services()
       const route = binding ? await verify(sessionId,binding) : routes.get(sessionId)?.route
-      const view = await suffix(ctl,sessionId)
+      const view = await suffix(ctl,sessionId,route?.adapterId === 'codex')
       const result = classify(view,requestId,route,prompt)
       if (result.status === 'completed') {
         // A new prompt or selection can land while a long page is read.
