@@ -1,0 +1,85 @@
+{
+  "host": "0.3.0-rc.4",
+  "runtimeSha256": "5e0ca30a34548a01a9c8cbb0203a957ffd1d36269a93996251d4c2aecaca2a54",
+  "macSha256": "f471d98b2b1568e134fe593510e8d3cbec0d26621ceae6a47c7ccdd09ecdfef2",
+  "status": "candidate",
+  "mac": {
+    "cli": {
+      "codex": {
+        "version": "0.179.0",
+        "resumable": true
+      },
+      "agy": {
+        "version": "1.6.0"
+      }
+    }
+  },
+  "linux": {
+    "r1": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      }
+    },
+    "r2": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      }
+    },
+    "r3": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      }
+    },
+    "r4": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      }
+    },
+    "r5": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      }
+    },
+    "r6": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      }
+    }
+  }
+}
