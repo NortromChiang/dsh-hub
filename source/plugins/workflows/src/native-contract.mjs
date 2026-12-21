@@ -85,10 +85,17 @@ export function nativeProof(root,r,a,result){
   const {role,stageId,taskId}=r.current
   let manifest,snapshotId
   if(role==='develop'){
-    // The latest version retains prior deliveries, including prior stages.
-    const carried=r.evidence.findLast(p=>p.role==='develop')?.manifest??[]
-    manifest=scan(root,[...carried.map(f=>f.name),...result.paths])
+    // Re-hashing a carried file must not bless an edit the new task never declared.
+    const previous=r.evidence.findLast(p=>p.role==='develop')
+    const carried=new Map(previous?.manifest.map(f=>[f.name,f]))
+    const declared=new Set(result.paths)
+    manifest=scan(root,[...carried.keys(),...declared])
     check(manifest.length<=512,'当前运行的累计交付文件数量超限')
+    for(const file of manifest){
+      if(declared.has(file.name))continue
+      const old=carried.get(file.name)
+      check(old.bytes===file.bytes&&old.sha256===file.sha256,'历史交付存在未申报的变更 '+file.name)
+    }
     snapshotId=a.id
   }else{
     verifyHandOff(root,r)
