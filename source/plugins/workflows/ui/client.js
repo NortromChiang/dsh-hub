@@ -1,0 +1,971 @@
+// DSH rc.4 browser client. The same pane can be mounted against an isolated Host.
+// Never post to a model from this UI. Session membership and permissions belong to the Host.
+;(() => {
+  'use strict'
+  const kind = 'dsh-workflows'
+  const command = 'workflow'
+  const defaults = {
+    architect: ['总师', 'agy', 'Gemini Neon', 'xhigh'],
+    dispatcher: ['调度员', 'deepseek', 'DeepSeek V4.1 Flash', 'max'],
+    design: ['设计', 'agy', 'Gemini Neon', 'xhigh'],
+    develop: ['开发', 'agy', 'Gemini Neon', 'xhigh'],
+    review: ['评审', 'codex', 'GPT-6.2 Sol', 'ultra'],
+    accept: ['验收', 'codex', 'GPT-6.3 Astra', 'ultra'],
+  }
+  const providers = { agy: 'AGY 订阅', codex: 'Codex 订阅', deepseek: 'DeepSeek', api: '独立 API' }
+  const modes = { architect: '总师模式', dispatcher: '调度模式' }
+  const status = {
+    running:'进行中', paused:'已暂停', blocked:'已阻塞', completed:'已完成', passed:'已通过',
+    cancelled:'已结束', waiting:'待处理', stopping:'正在停止', pending:'未开始', queued:'排队中',
+    design:'设计中', develop:'开发中', review:'评审中', accept:'验收中', retry:'待重试', failed:'失败',
+    returned:'已退回', invalidated:'需重验', planned:'已设计', submitted:'已提交', rework:'返工中', accepted:'已验收', done:'已完成', skipped:'已跳过', active:'进行中', ready:'就绪',
+  }
+  const label = id => (Object.hasOwn(defaults,id) ? defaults[id][0] : undefined) ?? ({assistant:'回复',user:'本人',system:'系统'}[id] || id || '')
+  const phase = state => status[state] || state || '未开始'
+  const passed = state => ['done','passed','completed','accepted'].includes(state)
+  const closed = run => ['completed','cancelled'].includes(run.phase)
+  const unused = (mode, role) => Object.hasOwn(modes, role) && mode !== role
+  const preset = id => {
+    const [, provider, model, effort] = defaults[id]
+    return { provider, model, effort }
+  }
+  function normalize(draft = {}) {
+    return {
+      text: '', planPath: '', stages: [], budgetCents: 0, stopAfter: '', ...draft,
+      mode: Object.hasOwn(modes, draft.mode) ? draft.mode : 'architect',
+      roles: Object.fromEntries(Object.keys(defaults).map(key =>
+        [key, { ...preset(key), ...draft.roles?.[key] }])),
+    }
+  }
+  const executions = ['isolated','live','native']
+  const manages = (run,id) => run.ownerSessionId===id || (run.execution==='native' && run.originSessionId===id)
+  const assigned = (run,id) => run.execution==='native' && (run.ownerSessionId===id || run.sessions?.some(s=>s.id===id))
+  const belongs = (run,id) => manages(run,id) || assigned(run,id)
+  function smokeRoles(draft) {
+    const roles = {...draft.roles}
+    for (const id of [draft.mode,'design','develop']) roles[id]={provider:'agy',model:'gemini-4-hydrogen',effort:'low'}
+    for (const id of ['review','accept']) roles[id]={provider:'codex',model:'gpt-6.1-terra',effort:'low'}
+    return roles
+  }
+  function fromCommand(text, saved) {
+    const draft = normalize({ text, roles: saved?.roles, mode: saved?.mode })
+    const selected = /总师模式|主控模式|调度模式|经理模式/u.exec(text)?.[0]
+    if (selected) draft.mode = /总师|主控/u.test(selected) ? 'architect' : 'dispatcher'
+    if (/验收(?:改为|为|使用|用)\s*gpt[- ]?6\.2\s+sol\s+ultra/iu.test(text)) draft.roles.accept = preset('review')
+    return draft
+  }
+  function groups(value) {
+    return value.trim().split(/[|\n]+/u).map(part => part.trim()).filter(Boolean).map((part, index) => {
+      const segments = part.split(/[:：]/u)
+      if (segments.length > 2) throw Error('阶段格式有误，请使用 A: A1 A2 | B: B1。')
+      const tasks = segments.at(-1).trim().split(/[\s,，、]+/u).filter(Boolean)
+      const id = segments.length === 2 ? segments[0].trim() :
+        /^[A-Za-z]+(?=[0-9])/u.exec(tasks[0])?.[0] || String.fromCharCode(65 + index)
+      if (!id || !tasks.length) throw Error('每个阶段需要名称和任务编号。')
+      return { id, tasks }
+    })
+  }
+  const layout = stages => stages.map(s => s.id + ': ' + s.tasks.join(' ')).join(' | ')
+  function adjacent(text, end) {
+    const match = /\/([a-z]+)$/iu.exec(text.slice(0, end))
+    if (!match || match[1].length<3 || !command.startsWith(match[1].toLowerCase())) return null
+    // rc.4 owns punctuation and spaces. Do not complete paths, URLs or embedded slash chains.
+    const prefix = text.slice(0, match.index)
+    if (!/[\p{L}\p{N}_]$/u.test(prefix) || /(?:^|\s)\S*[\\/:]\S*$/u.test(prefix)) return null
+    return { start: match.index, end }
+  }
+  async function post(action, params) {
+    const response = await fetch('/api/dsh-workflows', {
+      method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(['workflows/preview','workflows/start'].includes(action)?120000:20000),
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...params, action }),
+    })
+    const data = await response.json().catch(() => null)
+    if (!response.ok || !data || data.error) throw Error(String(data?.error || '工作流 Host 暂不可用。'))
+    return data
+  }
+
+  // The shadow tree keeps both the native composer and other plugins' styles untouched.
+  const css = `
+    :host { display:block; width:100%; height:100%; min-width:0; min-height:0 }
+    * { box-sizing:border-box; min-width:0 }
+    section {
+      --brand:light-dark(#08695f,#6dd4bd); --muted:color-mix(in srgb,currentColor 66%,transparent);
+      --line:color-mix(in srgb,currentColor 14%,transparent); --soft:color-mix(in srgb,currentColor 4%,transparent);
+      --tint:color-mix(in srgb,var(--brand) 9%,transparent); --danger:light-dark(#a13d1d,#ffb494);
+      display:flex; height:100%; flex-direction:column; color:inherit; font:13px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+      overflow-wrap:anywhere; user-select:text; -webkit-user-select:text; container-type:inline-size;
+    }
+    header,footer,.row,.spread,.tools,.stats,.pick { display:flex;align-items:center;gap:8px }
+    .spread,header { justify-content:space-between }
+    .tools,footer,.stats,.row { flex-wrap:wrap }
+    header,footer { padding:12px 16px }
+    header { border-bottom:1px solid var(--line); font-size:15px; font-weight:620; }
+    main { overflow:auto; min-height:0; flex:1; padding:15px 16px 24px; overscroll-behavior:contain }
+    footer { border-top:1px solid var(--line); justify-content:flex-end }
+    h2,h3,p,pre,ol { margin:0 }
+    h2 { font-size:17px; font-weight:620; line-height:1.45 }
+    h3 { margin:18px 0 8px; font-size:13px; font-weight:620 }
+    h3:first-child { margin-top:0 }
+    label { display:block; margin:9px 0 4px }
+    small,.muted { color:var(--muted); font-size:12px; font-weight:400 }
+    button,input,textarea,select { color:inherit; font:inherit; background:transparent; border:1px solid var(--line); border-radius:8px }
+    button { padding:5px 11px; cursor:pointer; font-size:13px; line-height:1.55; overflow-wrap:anywhere }
+    button:enabled:hover,summary:hover { background:var(--soft) }
+    button:disabled,fieldset:disabled { opacity:.48; cursor:default }
+    button:focus-visible,input:focus,textarea:focus,select:focus,summary:focus-visible { outline:2px solid var(--brand);outline-offset:1px }
+    button.primary { background:#09695f; color:white; border-color:transparent; font-weight:550 }
+    button.primary:enabled:hover { background:#07564c }
+    button.plain { font-size:12px; color:var(--brand); border-color:transparent; padding:4px 5px }
+    button.danger { color:var(--danger) }
+    button.link { text-align:left; width:100%; padding:10px; border-radius:0; border:none; border-bottom:1px solid var(--line) }
+    select,textarea,input { display:block; width:100%; padding:7px 9px; margin-top:4px }
+    select option { background:Canvas; color:CanvasText }
+    textarea { resize:vertical; min-height:64px }
+    .pick { background:var(--soft); padding:3px; border-radius:10px; gap:3px; margin:10px 0 6px }
+    .pick button { flex:1; border:none; color:var(--muted); font-weight:550 }
+    .pick [aria-pressed=true] { background:Canvas; color:var(--brand); box-shadow:0 1px 3px #0002 }
+    .badge { font-size:12px; font-weight:540; padding:2px 7px; background:var(--tint); color:var(--brand); border-radius:6px }
+    .badge.off { background:var(--soft); color:var(--muted) }
+    .bubble { padding:10px 12px; border-radius:10px; background:var(--soft); margin:9px 0; white-space:pre-wrap }
+    .bubble.you { background:var(--tint) }
+    .notice { background:var(--tint); color:var(--brand); padding:8px 12px; border-radius:8px; margin:0 0 12px; white-space:pre-wrap }
+    .warn { color:var(--danger); background:color-mix(in srgb,var(--danger) 8%,transparent) }
+    .bar { height:4px; border-radius:5px; background:var(--line); margin:8px 0 12px }
+    .bar div { height:100%;border-radius:5px;background:var(--brand) }
+    .card { border:1px solid var(--line);border-radius:11px;overflow:hidden;margin:9px 0 }
+    details { border-bottom:1px solid var(--line) }
+    details:last-child,button.link:last-child { border:none }
+    summary { cursor:pointer; padding:9px 10px; list-style:none }
+    summary::-webkit-details-marker { display:none }
+    summary:before { content:'›'; float:left; margin-right:7px; color:var(--muted); font-size:16px; line-height:20px }
+    details[open]>summary:before { transform:rotate(90deg) }
+    .inset { padding:0 12px 12px }
+    .split { display:grid; grid-template-columns:1fr 1fr; gap:8px }
+    .stage { padding:9px 11px; background:var(--soft); font-weight:600 }
+    .task { border-top:1px solid var(--line); padding:9px 11px }
+    .task.current { box-shadow:inset 3px 0 var(--brand); background:var(--tint) }
+    .task button { padding:3px 5px; margin-top:5px; color:var(--brand); font-size:12px }
+    .grow { flex:1 }
+    .stats { font-variant-numeric:tabular-nums; color:var(--muted); margin-top:10px }
+    .stats b { color:var(--brand); font-size:15px }
+    .message { white-space:pre-wrap; margin-top:4px }
+    .log { padding:8px 0; border-bottom:1px solid var(--line) }
+    .readonly { color:var(--brand); font-weight:600 }
+    @container (max-width:330px) { .split {grid-template-columns:1fr} header,main,footer {padding-inline:10px} }
+  `
+  function node(tag, cls, ...items) {
+    const el = document.createElement(tag)
+    if (cls) el.className = cls
+    for (const item of items) if (item != null && item !== false) el.append(item)
+    return el
+  }
+  const box = (className,...items) => node('div',className,...items)
+  const small = text => node('small','',text)
+  const bold = text => node('strong','',text)
+  const pill = (text, off=false) => node('span',off?'badge off':'badge',text)
+  const notice = (text, warn=false) => {
+    const el = box(warn ? 'notice warn' : 'notice',text)
+    el.setAttribute('role',warn?'alert':'status')
+    return el
+  }
+  const button = (label, action, cls='') => {
+    const el = node('button',cls,label)
+    el.type = 'button'
+    el.onclick = action
+    return el
+  }
+  function field(title, key, options, value, set) {
+    const el = typeof options === 'string' ? node(options,'') : node('select','')
+    if (el.tagName === 'SELECT') {
+      for (const [k,v] of Object.entries(options)) el.append(new Option(v,k))
+    } else {
+      el.autocomplete = 'off'
+      el.spellcheck = false
+    }
+    el.name = key
+    el.value = value ?? ''
+    el.oninput = () => set(el.value)
+    return node('label','',title,el)
+  }
+  function fold(title, body, key, open) {
+    const el = node('details','',node('summary','',title),body)
+    el.dataset.key = key
+    el.open = open
+    return el
+  }
+
+  function mount(container, opts) {
+    const { workspaceId, sessionId, rpc = post } = opts
+    const host = node('div','')
+    container.replaceChildren(host)
+    const root = host.attachShadow({ mode: 'open' })
+    const header = node('header',''), main = node('main',''), footer = node('footer','')
+    const surface = node('section','',header,main,footer)
+    surface.onkeydown = e => e.stopPropagation()
+    root.append(node('style','',css),surface)
+    const cache = opts.cache || {}
+    let draft = normalize(cache.draft), tasks = cache.tasks ?? layout(draft.stages)
+    let page = 'draft', run = null, preview = null, selected = '', note = '', error = ''
+    let disposed = false, busy = false, request = 0, runs = []
+    let trial = false, verification = ''
+    let input = '', target = null, confirm = false, touchedMode = false, touchedAccept = false
+    function checkScope() {
+      if (!workspaceId || !sessionId || opts.valid?.() === false) throw Error('工作区已变化，请重新打开工作流。')
+    }
+    function call(action, params) {
+      checkScope()
+      return rpc('workflows/' + action, { ...params, workspaceId, sessionId })
+    }
+    function remember() {
+      cache.draft = draft
+      cache.tasks = tasks
+    }
+    function lock(value) {
+      busy = value
+      surface.inert = value
+      surface.setAttribute('aria-busy', String(value))
+    }
+    // Ignore delayed reads superseded by a navigation or control action. Never auto-retry writes.
+    async function act(job, commit, fallback='') {
+      if (busy || disposed) return
+      const token = ++request
+      lock(true)
+      note = error = ''
+      try {
+        const result = await job()
+        if (disposed || token !== request) return
+        checkScope()
+        commit(result)
+      } catch (e) {
+        if (disposed || token !== request) return
+        error = fallback + (e.message || '工作流请求未确认。')
+      } finally {
+        if (!disposed && token === request) { lock(false); render() }
+      }
+    }
+    function go(dest, data) {
+      request++
+      lock(false)
+      note = error = input = selected = ''
+      confirm = false
+      verification = ''
+      target = preview = null
+      page = dest
+      if (data) useRun(data)
+      render(true)
+    }
+    function useRun(value) {
+      if (!value || value.workspaceId !== workspaceId || !value.id) throw Error('工作流与项目不匹配。')
+      if (run?.id === value.id && value.version < run.version) return
+      if (run?.version !== value.version) verification=''
+      run = value
+      opts.onRun?.(run)
+    }
+    function update(data, expected) {
+      if (!data?.run || data.run.id !== expected) throw Error('返回的工作流不匹配，请刷新。')
+      useRun(data.run)
+    }
+    function getRun(id) {
+      return act(() => call('get', { runId:id }), data => {
+        update(data,id)
+        go('run')
+      })
+    }
+    function list() {
+      return act(() => call('list'), data => {
+        runs = data.runs.filter(one => one.workspaceId === workspaceId)
+        go('list')
+      })
+    }
+    function open(text='', runId='') {
+      if (runId) return getRun(runId)
+      trial = false
+      go('draft')
+      function load(value) {
+        if (text) {
+          draft = fromCommand(text,value)
+          touchedMode = touchedAccept = false
+          tasks = ''
+        } else {
+          draft = normalize(value)
+          tasks = cache.tasks ?? layout(draft.stages)
+        }
+        remember()
+      }
+      if (text) { draft = fromCommand(text,cache.draft); tasks = '' }
+      return act(async()=>{
+        // A newly created role may appear before this renderer has seen its run ID.
+        // Discover that binding only when the user explicitly opens the pane.
+        if (!text && opts.discover) {
+          const {runs} = await call('list')
+          const bound = runs.find(r=>r.workspaceId===workspaceId && assigned(r,sessionId))
+          if (bound) return {bound}
+        }
+        return cache.draft ? {draft:cache.draft} : call('draft')
+      }, data=>{
+        if (data.bound) go('run',data.bound)
+        else load(data.draft)
+      })
+    }
+    function edit() {
+      remember()
+      note = error = ''
+      main.querySelector('.result')?.remove()
+    }
+    function data() {
+      if (!Number.isSafeInteger(draft.budgetCents) || draft.budgetCents < 0) throw Error('请填写非负整数预算，单位为分。')
+      return normalize({ ...draft, roles:trial ? smokeRoles(draft) : draft.roles, stages:groups(tasks) })
+    }
+    function save() {
+      if (trial) return
+      return act(() => call('saveDraft',{draft:data()}), () => {
+        remember()
+        note = '已将草案与角色配置保存在当前工作区。'
+      })
+    }
+    function preflight() {
+      return act(() => call('preview',{draft:data()}), result => {
+        if (!result?.draft || !Array.isArray(result.issues)) throw Error('预检未返回完整结果。')
+        page='preview'
+        preview = result
+        render(true)
+      })
+    }
+    function start() {
+      if (!preview?.ready || !preview.previewId || !executions.includes(preview.execution)) return
+      const { draft: approved, previewId } = preview
+      return act(() => call('start',{draft:approved,previewId}), result => {
+        if (result.run?.execution!==preview.execution) throw Error('执行环境已变更。')
+        useRun(result.run)
+        trial = false
+        go('run')
+        // Only an explicit start may navigate automatically. Later role creation never steals focus.
+        if (run.execution==='native' && opts.openSession) void navigate(run.ownerSessionId)
+      }, '启动尚未确认，请先查看运行记录。')
+    }
+    function control(command, args={}) {
+      if (!run || selected || !owner(run)) return
+      const { id:runId,version,revision } = run
+      return act(async () => {
+        // Each dispatch/receipt advances the journal version independently of user intent.
+        // Never rebase approvals or a human-confirmed retry. Other controls read once, never retry.
+        let base = version
+        if (!['approve','reject','recheck'].includes(command)) {
+          const current = await call('get',{runId})
+          if (disposed || run?.id !== runId || selected || page!=='run' ||
+              current.run?.id !== runId || current.run.workspaceId!==workspaceId || !owner(current.run))
+            throw Error('工作流已切换，指令未提交。')
+          if (command!=='pause' && revision!==current.run.revision)
+            throw Error('控制指令已更新，请刷新并核对。')
+          base = current.run.version
+        }
+        return call('control',{runId,version:base,command,...args})
+      }, result => {
+        update(result,runId)
+        if (command === 'instruct') input = ''
+        target = null
+        confirm = false
+      }, command==='pause' ? '停机指令尚未确认。' : '请先核实当前进度。')
+    }
+    function owner(value) {
+      return manages(value,sessionId)
+    }
+    async function navigate(id) {
+      if (run.execution!=='native' || !assigned(run,id) || !id || id===sessionId || disposed) return
+      const runId=run.id
+      try {
+        checkScope()
+        if (!opts.openSession) throw Error('请在 DSH 项目列表中打开对应任务。')
+        await opts.openSession(id,runId,()=>!disposed && page==='run' && run?.id===runId)
+      } catch (e) {
+        if (!disposed && run?.id===runId && page==='run') {error='未能切换会话。'+e.message;render()}
+      }
+    }
+    const endpoint = () => run?.mode === 'dispatcher' ? '调度员' : '总师'
+    function title(text, ...actions) {
+      header.replaceChildren(node('span','',text),box('tools',...actions))
+    }
+    function drawDraft() {
+      title('工作流草案',button('运行记录',list,'plain'))
+      const change = (key,value) => { draft[key]=value; edit() }
+      const toggle = box('pick')
+      for (const [key,name] of Object.entries(modes)) {
+        const item = button(name,() => { touchedMode = true; change('mode',key); render() })
+        item.setAttribute('aria-pressed', String(draft.mode===key))
+        toggle.append(item)
+      }
+      const text = field('任务与范围','text','textarea',draft.text, value => {
+        change('text',value)
+        const parsed = fromCommand(value,draft)
+        if (!touchedMode && draft.mode !== parsed.mode) { draft.mode = parsed.mode; render() }
+        if (!trial && !touchedAccept && /验收(?:改为|为|使用|用)\s*gpt[- ]?6\.2\s+sol\s+ultra/iu.test(value)) {
+          draft.roles.accept = parsed.roles.accept
+          touchedAccept = true
+          render()
+        }
+      })
+      text.lastChild.rows = 3
+      text.lastChild.placeholder = '例如，完成求和工具 A1 及测试 A2，再验收阶段 A。'
+      const path = field('计划文件（可选）','planPath','input',draft.planPath,x=>change('planPath',x))
+      path.lastChild.placeholder = '项目内 .md 相对路径'
+      const stages = field('阶段和任务（可从指令识别）','tasks','input',tasks,value => { tasks=value; edit() })
+      stages.lastChild.placeholder = 'A1 A2 A3 | B1 B2 | C1 C2 C3'
+      const stop = field('下一停点','stopAfter','input',draft.stopAfter,v=>change('stopAfter',v.trim()))
+      stop.lastChild.placeholder = '如 A 或 A3'
+      const budget = field('API 限额（分）','budgetCents','input',draft.budgetCents,v=>change('budgetCents',v==='' ? 0 : Number(v)))
+      Object.assign(budget.lastChild,{type:'number',min:'0',step:'1'})
+      const approval = field('计划确认','requirePlan',{'auto':'按已授权的计划推进','ask':'每个任务先由我确认计划'},
+        draft.requirePlan ? 'ask':'auto',x=>change('requirePlan',x==='ask'))
+      main.append(toggle,small(draft.mode === 'architect' ? '总师统筹架构，负责技术决策。' : '调度员负责派工，执行角色在授权范围内自行决策。'),
+        text,path,stages,approval,box('split',stop,budget),small('0 表示禁止付费 API。任务编号后停在评审通过时，阶段编号后停在验收出结果时。'),
+        box('spread',bold('角色与模型'),button(trial ? '恢复日常配置':'本次验收预设',()=>{
+          trial = !trial; edit(); render()
+        },'plain')),
+        trial ? notice('本轮使用 Hydrogen 和 Terra 最低档，仅用于隔离验收。日常角色配置不变。')
+          : small('展开角色可修改预设。独立 API 必须有可验证的费用硬上限。'))
+      const panel = box('card')
+      const visibleRoles = trial ? smokeRoles(draft) : draft.roles
+      for (const id of Object.keys(defaults)) {
+        const role = visibleRoles[id]
+        const inactive = unused(draft.mode,id)
+        const model = node('span','muted',role.model+' · '+role.effort)
+        const summary = box('spread',box('row',bold(label(id)),inactive && pill('本轮停用',true)),model)
+        const update = key => value => {
+          if (id === 'accept') touchedAccept = true
+          role[key] = value
+          model.textContent = role.model+' · '+role.effort
+          edit()
+        }
+        const fields = box('inset',
+          box('split',field('接入方式',id+'-provider',providers,role.provider,update('provider')),
+            field('思考档位',id+'-effort','input',role.effort,update('effort'))),
+          field('模型',id+'-model','input',role.model,update('model')),
+          field('账号引用（勿填密钥）',id+'-account','input',role.account,update('account')),
+          button('恢复'+label(id)+'默认值',() => { draft.roles[id]=preset(id); if (id==='accept') touchedAccept=true; edit(); render() },'plain'))
+        panel.append(fold(summary,trial ? box('inset',small(providers[role.provider])) : fields,id,false))
+      }
+      main.append(panel)
+      if (!trial) footer.append(button('保存草案',save))
+      footer.append(button('预检并确认',preflight,'primary'))
+    }
+    function drawPreview() {
+      const {draft:d,issues,execution,ready,previewId} = preview
+      title('核对工作流',button('修改草案',()=>go('draft'),'plain'))
+      main.append(notice(execution === 'isolated' ? '隔离演练 · 只使用测试数据，不调用所选模型。'
+        : execution === 'native' ? '原生任务 · 启动后打开'+label(d.mode)+'会话，其他角色按需建任务。各会话都可输入和停止，建议日常指令交给'+label(d.mode)+'。'
+        : execution === 'live' ? '真实执行 · 将按下列范围派发。只读订阅调用按各自账号计算用量。' : '当前环境未开放执行。',execution==='blocked'),
+        node('h2','',modes[d.mode]),box('message',d.text),d.planPath ? box('bubble',d.planPath) : box('muted','按任务说明执行'),
+        node('h3','','阶段与验收'),small(d.requirePlan || execution==='live' ? '每个任务先确认计划，再开始开发。' : '按预授权的计划自动推进。'))
+      for (const s of d.stages) main.append(box('log',bold('阶段 '+s.id),box('',s.tasks.join(' → ')+' → 阶段验收')))
+      main.append(node('h3','','本轮角色'))
+      for (const [id,r] of Object.entries(d.roles)) {
+        if (unused(d.mode,id)) continue
+        main.append(box('log',box('spread',bold(label(id)),r.model+' · '+r.effort),
+          small([providers[r.provider],r.account].filter(Boolean).join(' · '))))
+      }
+      main.append(box('bubble','停点　'+(d.stopAfter||'无')+'\nAPI 限额　'+(d.budgetCents ? d.budgetCents+' 分' : '禁止实费调用')))
+      if (execution==='native' || d.roles && Object.values(d.roles).some(r=>r.provider==='api'))
+        main.append(small('可用已绑定的订阅和 DeepSeek 原生账号。独立 API 缺少费用硬上限时，预检会阻止启动。'))
+      for (const message of issues) main.append(notice(message,true))
+      const launch = button(execution==='isolated' ? '启动隔离演练' : '启动工作流',start,'primary')
+      launch.disabled = !ready || !previewId || !executions.includes(execution)
+      footer.append(button('返回修改',()=>go('draft')),launch)
+    }
+    function drawList() {
+      title('运行记录',button('打开草案',()=>go('draft'),'plain'))
+      if (!runs.length) main.append(small('当前项目尚无工作流。'))
+      for (const item of runs) {
+        main.append(button(box('',box('spread',bold(item.title || item.id),pill(phase(item.phase))),
+          small([modes[item.mode],item.id].join(' · '))),()=>getRun(item.id),'link'))
+      }
+      footer.append(button('刷新',list))
+    }
+
+    function transcript(id, rows) {
+      const log = box('')
+      if (!rows?.length) log.append(small('还没有可显示的消息。'))
+      for (const message of rows ?? []) {
+        log.append(box('bubble'+(message.role==='user'?' you':''),small(label(message.role || id)),box('message',String(message.text??''))))
+      }
+      return log
+    }
+    function sessionLinks(sessions) {
+      const links = box('tools')
+      for (const s of sessions) {
+        const role = s.title?.endsWith('设计开发') ? '设计开发' : label(s.role)
+        links.append(button(role+' · '+phase(s.status),() => { selected=s.id;render(true) }))
+        if (run.execution==='native' && s.id && s.id!==sessionId) {
+          const jump = button('打开'+role+'任务',()=>navigate(s.id))
+          jump.title=s.title || s.id
+          links.append(jump)
+        }
+      }
+      return links
+    }
+    function drawSession() {
+      const session = run.sessions.find(s => s.id === selected)
+      const back = () => { selected=''; render(true) }
+      const native = run.execution==='native'
+      const backText = native ? '返回工作台' : '回到'+endpoint()+'会话'
+      title('执行记录',button(backText,back,'plain'))
+      main.append(notice(native ? '在任务窗口可直接输入或停止。建议日常指令交给'+endpoint()+'，直接干预可能暂停工作流。'
+        : '执行会话只读。如需修改要求，请在'+endpoint()+'会话下达指令。'))
+      if (session) {
+        const role = run.roles[session.role]
+        main.append(node('h2','',session.title || label(session.role)),box('row',pill(phase(session.status)),
+          small([role?.model,role?.effort].filter(Boolean).join(' · '))),
+          transcript(session.role,session.transcript))
+        if (native && selected!==sessionId)
+          main.append(button('打开'+label(session.role)+'任务',()=>navigate(session.id),'primary'))
+      } else main.append(notice('此执行记录暂不可用。',true))
+      if (native && run.ownerSessionId!==sessionId) footer.append(button('打开'+endpoint()+'会话',()=>navigate(run.ownerSessionId)))
+      footer.append(button(backText,back,'primary'))
+    }
+    function drawProgress() {
+      const tasks = run.stages.flatMap(s=>s.tasks)
+      const done = tasks.filter(t=>passed(t.status)).length
+      const accepted = run.stages.filter(s=>passed(s.status)).length
+      const meter = box('bar',box(''))
+      meter.firstChild.style.width = (100 * (done + accepted) / Math.max(1,tasks.length+run.stages.length))+'%'
+      main.append(box('stats','任务',node('b','',done+' / '+tasks.length),'阶段验收',node('b','',accepted+' / '+run.stages.length)),
+        meter,box('spread',small('下一停点　'+(run.stopAfter || '无')),small('版本 '+run.version)))
+      if (run.reason) main.append(notice(run.reason,run.phase==='blocked'))
+      for (const stage of run.stages) {
+        const card = box('card',box('stage spread','阶段 '+stage.id,pill(phase(stage.status),!passed(stage.status))))
+        for (const task of stage.tasks) {
+          const active = run.current?.taskId===task.id
+          const sessions = run.sessions.filter(s=>s.taskId===task.id)
+          card.append(box('task'+(active?' current':''),box('spread',box('row',bold(task.id),
+            task.revision ? small('第 '+task.revision+' 版') : null),
+            small([active && label(run.current.role),phase(task.status)].filter(Boolean).join(' · '))),
+            sessions.length ? sessionLinks(sessions) : null))
+        }
+        const checks = run.sessions.filter(s=>s.stageId===stage.id && !s.taskId && s.role==='accept')
+        card.append(box('task',box('spread',bold('阶段验收'),small(run.roles.accept?.model)),
+          checks.length ? sessionLinks(checks) : small('等待阶段内任务通过')))
+        main.append(card)
+      }
+    }
+    function drawControls() {
+      if (run.phase==='cancelled' || run.phase==='stopping') return
+      if (run.execution==='native' && run.phase==='blocked') {
+        const send=button('确认重试当前步骤',()=>{
+          const text=verification.trim()
+          if (!text || !ack.checked) return
+          void control('recheck',{confirm:true,text})
+        },'danger')
+        const ack=node('input','')
+        ack.type='checkbox'
+        ack.name='confirmRecheck'
+        ack.style.cssText='width:auto;display:inline-block;margin:0 6px 0 0;vertical-align:middle'
+        const ready=()=>{send.disabled=!verification.trim() || !ack.checked}
+        ack.onchange=ready
+        const note=field('核对说明','verification','textarea',verification,v=>{verification=v;ready()})
+        ready()
+        const current = run.current
+        main.append(node('h3','','核对'+[current?.taskId||current?.stageId,label(current?.role)].filter(Boolean).join(' · ')),
+          notice('请先检查任务窗口、文件和回执。重试可能重复执行、写入文件并消耗额度。确认前不会重新派发。',true),
+          note,node('label','',ack,'我已核对，接受本次重试可能重复执行。'),send)
+        if (!confirm) footer.append(button('结束工作流',()=>{confirm=true;render()},'danger'))
+        else footer.append(button('返回',()=>{confirm=false;render()}),
+          button('确认结束',()=>control('cancel'),'danger'))
+        return
+      }
+      if (run.phase==='completed') {
+        main.append(field('向'+endpoint()+'追问结果','instruction','textarea',input,v=>{input=v}),
+          button('提交复盘问题',()=>{ if (input.trim()) void control('instruct',{text:input.trim()}) },'primary'))
+        return
+      }
+      if (run.phase==='waiting' && run.pending?.kind === 'approval') {
+        const {id, text, prompt, description} = run.pending
+        const summary = text || prompt || description
+        const current = {requestId:id}
+        let revision = ''
+        const feedback = field('修订要求','revision','textarea','',v=>{revision=v})
+        const confirmPlan = button('同意计划',()=>control('approve',current),'primary')
+        feedback.lastChild.addEventListener('input',()=>{confirmPlan.disabled=!!revision.trim()})
+        main.append(box('bubble',bold('确认 '+run.pending.taskId+' 的计划'),box('message',summary || '缺少审批内容，未开放提交。'),
+          fold('查看请求编号',box('inset',id),'request',false),
+          summary && id ? box('',feedback,box('tools',
+            button('退回修改',()=>control('reject',{...current,text:revision.trim()})),confirmPlan)) : null))
+      }
+      const choices = {'':'不设停点'}
+      for (const s of run.stages) {
+        for (const t of s.tasks) choices[t.id] = t.id+' 评审通过后'
+        choices[s.id] = s.id+' 阶段验收后'
+      }
+      const stop = field('设置停点','target',choices,target ?? run.stopAfter,v=>{target=v})
+      const save = button('应用',()=>control('stopAfter',{target:stop.lastChild.value}))
+      const line = box('row',stop,save)
+      stop.className = 'grow'
+      line.style.alignItems = 'end'
+      save.style.marginBottom='4px'
+      main.append(line)
+      const instruction = field('向'+endpoint()+'下达指令','instruction','textarea',input,v=>{input=v})
+      instruction.lastChild.placeholder = '例如，A 验收后停'
+      main.append(instruction,box('spread',button('结束工作流',()=>{confirm=true;render()},'danger'),
+        button('发送指令',()=>{ if (input.trim()) void control('instruct',{text:input.trim()}) },'primary')))
+      if (confirm) main.append(box('bubble','确认结束本次运行？执行停止后会保留记录。',
+        box('tools',button('返回',()=>{confirm=false;render()}),
+          button('确认结束',()=>control('cancel'),'danger'))))
+      if (run.phase !== 'stopping') {
+        footer.append(button('设停点',()=>stop.lastChild.focus()))
+        if (run.phase==='paused' && !run.exhausted) footer.append(button('继续',()=>control('resume'),'primary'))
+        
+        if (run.phase!=='paused' && !run.exhausted) footer.append(button('立即暂停',()=>control('pause'),'danger'))
+      }
+    }
+    function drawRun() {
+      if (selected) return drawSession()
+      title(modes[run.mode],button('运行记录',list,'plain'))
+      main.append(box('spread',node('h2','',run.title || run.id),pill(phase(run.phase))),
+        small([endpoint(),run.roles[run.mode]?.model, run.roles[run.mode]?.effort].filter(Boolean).join(' · ')))
+      if (run.execution==='isolated') main.append(box('muted','隔离演练 · 角色记录只读，模型配置仅作展示。'))
+      if (run.execution==='native') {
+        const here = run.sessions.find(s=>s.id===sessionId)
+        main.append(box('bubble',
+          (here && !owner(run) ? '当前为'+label(here.role)+'任务。' : '')+
+          '各任务窗口均可输入或停止。建议直接与'+endpoint()+'对话，干预执行任务可能暂停工作流。'))
+        if (sessionId!==run.ownerSessionId) main.append(button('打开'+endpoint()+'会话',()=>navigate(run.ownerSessionId),'primary'))
+        if (run.interference && run.interference!==run.reason) main.append(notice(run.interference,true))
+        if (here && !owner(run)) main.append(button('查看当前任务记录',()=>{selected=here.id;render(true)},'plain'))
+      }
+      drawProgress()
+      const controller = run.sessions.find(s=>s.role===run.mode)
+      main.append(node('h3','',endpoint()+'会话'))
+      if (opts.valid && run.execution!=='native') main.append(notice('请在右栏管理工作流。左侧的原对话仍是普通会话。'))
+      if (controller) main.append(transcript(controller.role,controller.transcript))
+      if (owner(run)) drawControls()
+      else if (run.execution==='native') main.append(small('暂停派工、改令和重试请在'+endpoint()+'或发起会话的工作台操作。'))
+      else main.append(notice('当前会话只读。要管理此工作流，请在发起会话打开工作台。'))
+      const checks = run.evidence ?? []
+      const results = box('inset')
+      for (const item of [...checks].reverse()) {
+        const result = box('log',box('spread',bold([item.taskId||item.stageId,label(item.role)].filter(Boolean).join(' · ')),
+          pill(item.source==='native'?'回执与清单已核对':'退出码 '+(item.exitCode ?? '待核对'),!item.ok)),
+          box('message',item.summary),small('SHA-256　'+item.hash),box('muted',item.path||item.manifest?.map(x=>x.name).join('、')||''))
+        results.append(result)
+      }
+      const decisions = run.decisions ?? []
+      const evidence = box('inset')
+      for (const choice of [...decisions].reverse()) {
+        evidence.append(box('log',bold([choice.id,choice.taskId||choice.stageId,choice.role==='owner'?'本人':label(choice.role)].filter(Boolean).join(' · ')),
+          box('message',choice.text),choice.reason ? small(choice.reason) : null))
+      }
+      const events = run.events ?? []
+      const history = box('inset')
+      for (const event of [...events].reverse()) {
+        const at = new Date(event.at)
+        history.append(box('log',small(Number.isFinite(at.getTime()) ? at.toLocaleString('zh-CN') : ''),
+          box('message',event.text || event.type)))
+      }
+      main.append(node('h3','','执行依据'),small('角色回合 '+(run.calls??0)+' 次 · API 用量 '+(run.usedCents??0)+' 分'),
+        box('card',fold('检查证据 · '+checks.length,results,'proofs',false),fold('决策记录 · '+decisions.length,evidence,'decisions',false),
+        fold('运行记录 · '+events.length,history,'events',false)))
+      footer.prepend(button('刷新',()=>refresh(true),'plain'))
+    }
+    function render(reset=false) {
+      if (disposed) return
+      const field = root.activeElement
+      const focus = field?.name ? [field.name,field.selectionStart,field.selectionEnd] : null
+      const scroll = main.scrollTop
+      const opened = reset ? [] : [...main.querySelectorAll('details[open]')].map(x=>x.dataset.key)
+      main.replaceChildren()
+      footer.replaceChildren()
+      if (page==='draft') drawDraft()
+      if (page==='preview' && preview) drawPreview()
+      if (page==='list') drawList()
+      if (page==='run') drawRun()
+      footer.style.display = footer.children.length ? '' : 'none'
+      if (note || error) {
+        const feedback = notice(error || note,!!error)
+        feedback.classList.add('result')
+        main.prepend(feedback)
+      }
+      for (const item of main.querySelectorAll('details')) if (opened.includes(item.dataset.key)) item.open = true
+      if (!reset && focus) {
+        const input = [...root.querySelectorAll('[name]')].find(x=>x.name===focus[0])
+        input?.focus({preventScroll:true})
+        if (input && focus[1]!=null) input.setSelectionRange(focus[1],focus[2])
+      }
+      main.scrollTop = reset || error || note ? 0 : scroll
+    }
+    async function refresh(manual=false) {
+      if (disposed || busy || page!=='run' || !run) return
+      if (!manual && (document.hidden || closed(run) || root.activeElement?.name || confirm)) return
+      const token = ++request
+      const { id,version } = run
+      try {
+        const data = await call('get',{runId:id})
+        if (disposed || request!==token || page!=='run') return
+        checkScope()
+        if (!manual && (data.run?.version===version || root.activeElement?.name || confirm)) return
+        update(data,id)
+        if (manual) error = ''
+        render()
+      } catch (e) {
+        if (!disposed && request===token) { error = '进度尚未确认。'+e.message; render() }
+      }
+    }
+    void open(opts.text,opts.runId)
+    const timer = setInterval(()=>refresh(),3500)
+    return {open, refresh, destroy() {
+      disposed = true
+      clearInterval(timer)
+      host.remove()
+    }}
+  }
+
+  function workspace(ctx,id) {
+    const items = ctx.get('workspaces')?.list?.getSnapshot()?.items || []
+    const matches = items.filter(w=>w.sessionIds?.includes(id))
+    return matches.length===1 && matches[0].workspaceId || ''
+  }
+  // Guest, standalone Linux and the local desktop each resolve through their own
+  // authenticated renderer. Never carry a session ID or body across a webview boundary.
+  async function openTask(ctx,from,to,valid,wait=ms=>new Promise(done=>setTimeout(done,ms))) {
+    const workspaceId=workspace(ctx,from)
+    const sessions=ctx.get('sessions'), spaces=ctx.get('workspaces'), navigation=ctx.get('uiWorkspace')
+    const check=()=>{
+      if (!workspaceId || !valid() || workspace(ctx,from)!==workspaceId || !navigation?.openSession)
+        throw Error('来源会话已切换。')
+    }
+    check()
+    await sessions.refresh()
+    // A new task may be published to the session store before workspace membership arrives.
+    for (let n=0;n<80;n++) {
+      check()
+      const owned=workspace(ctx,to)
+      if (owned && owned!==workspaceId || spaces.list.getSnapshot().archivedSessionIds?.includes(to))
+        throw Error('目标任务已归档或所属项目已变化。')
+      if (owned===workspaceId && sessions.list.getSnapshot().byId?.[to]) {
+        navigation.openSession(to)
+        return
+      }
+      await wait(100)
+    }
+    throw Error('项目列表尚未同步目标任务，请稍后重试。')
+  }
+  function inputOf(ctx,id) {
+    const scope = ctx.get('sessions')?.scope(id)
+    const shell = scope?.get('conversation')?.input?.for(scope)
+    if (!shell) throw Error('请先打开原会话。')
+    return {scope,shell,state:shell.state.getSnapshot()}
+  }
+  function source(ctx, show) {
+    function pick(sessionId, guard, text) {
+      const {scope,shell,state} = inputOf(ctx,sessionId)
+      if (!workspace(ctx,sessionId)) throw Error('未确认会话所属项目，请稍后重试。')
+      if (guard.kind==='bare-token' && (state.attachmentIds?.length || state.occurrences?.length))
+        throw Error('请先移除附件与引用，工作流使用项目内的计划文件。')
+      if ((guard.kind==='bare-token' && state.draft.trim()!==guard.token) ||
+          (guard.kind==='span' && guard.span.draftRev!==state.draftRev))
+        throw Error('草稿已变化，未打开工作流。')
+      if (!scope.bail(scope,'slash/input-consume-token',{guard})) throw Error('未确认命令位置，请重新选择。')
+      show(sessionId,text)
+      shell.actions.persistDraft()
+      return 'handled'
+    }
+    return {
+      trigger:'/', name:kind, order:-20, showGroupTitle:false,
+      async candidates(_session,{query}) {
+        return command.startsWith(query.toLowerCase()) ? [{name:command,description:'打开工作流草案'}] : []
+      },
+      onPick({session,span}) { return pick(session.sessionId,{kind:'span',span},'') },
+      async matchEnter(session,line,signal,envelope) {
+        const token = line.trim()
+        if (token.split(/\s/u,1)[0].toLowerCase() !== '/' + command) return
+        signal.throwIfAborted()
+        if (envelope?.attachments) throw Error('请先移除附件，再创建工作流。')
+        return pick(session.sessionId,{kind:'bare-token',token},token.length===command.length+1?'':token)
+      },
+    }
+  }
+  function factory(require) {
+    const {createElement:h,useState,useEffect,useRef} = require('react')
+    function apply(ctx) {
+      ctx.inject(['sidebarRight','sidebarRightTabs','workspaces','sessions','inputTriggers'],scope=>{
+        const inputs = new Map(), opened = new Map(), caches = new Map(), monitors = new Map()
+        function show(id,text='',runId='') {
+          const pending = {text,runId}
+          inputs.set(id,pending)
+          scope.sidebarRight.openTabIn(id,kind)
+          opened.get(id)?.()
+        }
+        function update(id,run) {
+          if (!belongs(run,id)) return
+          const targets = new Set([id])
+          if (run.execution==='native') {
+            targets.add(run.ownerSessionId)
+            for (const session of run.sessions) targets.add(session.id)
+          }
+          // Only opaque hints are cached. Looking up or controlling any task still
+          // requires the original workspace, Host membership and a fresh version.
+          for (const target of targets) {
+            if (!target) continue
+            try {
+              const key=JSON.stringify([kind,run.workspaceId,target])
+              if (!closed(run) || assigned(run,target)) localStorage.setItem(key,run.id)
+              else if (localStorage.getItem(key)===run.id) localStorage.removeItem(key)
+            } catch {}
+            monitors.get(target)?.(run)
+          }
+        }
+        const active = id=>[...document.querySelectorAll('[data-conversation-session]')].some(
+          node=>node.dataset.conversationSession===id && node.getClientRects().length)
+        let navigation=0
+        async function jump(from,to,runId,valid) {
+          const sequence=++navigation
+          const current=()=>sequence===navigation && valid() && active(from)
+          await openTask(scope,from,to,current)
+          // rc.4 adopts a per-session right panel after navigation. Wait until the
+          // requested conversation is visible. Never force a switch on polling.
+          for (let n=0;n<80 && sequence===navigation;n++) {
+            if (active(to)) {
+              show(to,'',runId)
+              return
+            }
+            await new Promise(resolve=>setTimeout(resolve,100))
+          }
+        }
+        function Pane({sessionId}) {
+          const ref = useRef(null)
+          useEffect(()=>{
+            const workspaceId = workspace(scope,sessionId)
+            if (!workspaceId) {
+              ref.current.textContent='工作区未就绪，请重新打开工作流。'
+              return
+            }
+            const key = JSON.stringify([workspaceId,sessionId])
+            if (!caches.has(key)) caches.set(key,{})
+            const valid = () => workspace(scope,sessionId)===workspaceId
+            const pending = inputs.get(sessionId)
+            inputs.delete(sessionId)
+            const pane = mount(ref.current,{
+              workspaceId,sessionId,valid,cache:caches.get(key),discover:true,...pending,
+              onRun:run=>update(sessionId,run),
+              openSession:(id,runId,stillHere)=>jump(sessionId,id,runId,()=>valid() && stillHere())
+            })
+            opened.set(sessionId,()=>{
+              const next = inputs.get(sessionId)
+              if (!next) {
+                void pane.refresh(true)
+                return
+              }
+              inputs.delete(sessionId)
+              void pane.open(next.text,next.runId)
+            })
+            return ()=>{opened.delete(sessionId);pane.destroy()}
+          },[sessionId])
+          return h('div',{ref,style:{height:'100%',width:'100%',minHeight:0,minWidth:0}})
+        }
+        function Monitor({sessionId}) {
+          const [run,setRun] = useState(null)
+          const [message,setMessage] = useState('')
+          const [busy,setBusy] = useState(false)
+          useEffect(()=>{
+            const workspaceId = workspace(scope,sessionId)
+            if (!workspaceId) return
+            let active = true, touched = false
+            monitors.set(sessionId,value=>{touched=true; setRun(value)})
+            // Ordinary conversations never query the workflow backend.
+            let runId
+            try {runId=localStorage.getItem(JSON.stringify([kind,workspaceId,sessionId]))} catch {}
+            if (runId) void post('workflows/get',{sessionId,workspaceId,runId}).then(({run})=>{
+              if (active && !touched && workspace(scope,sessionId)===workspaceId &&
+                  run.workspaceId===workspaceId && run.id===runId && belongs(run,sessionId)) update(sessionId,run)
+            }).catch(()=>{})
+            return ()=>{active=false;monitors.delete(sessionId)}
+          },[sessionId])
+          if (!run || !belongs(run,sessionId) || (closed(run) && !assigned(run,sessionId))) return null
+          const pause = async () => {
+            if (busy || run.workspaceId!==workspace(scope,sessionId)) return
+            setBusy(true);setMessage('')
+            try {
+              const query={workspaceId:run.workspaceId,sessionId,runId:run.id}
+              const {run:latest}=await post('workflows/get',query)
+              if (workspace(scope,sessionId)!==run.workspaceId || latest.id!==run.id ||
+                  !manages(latest,sessionId) || latest.workspaceId!==run.workspaceId) throw Error('会话已切换')
+              const {run:next}=await post('workflows/control',{
+                ...query,command:'pause',version:latest.version,
+              })
+              if (run.workspaceId!==workspace(scope,sessionId) || next.id!==run.id) return
+              setRun(next)
+            } catch { setMessage('停机尚未确认，请核对。') }
+            finally { setBusy(false);opened.get(sessionId)?.() }
+          }
+          const style={color:'inherit',background:'none',border:0,padding:'2px 5px',font:'inherit',cursor:'pointer'}
+          return h('div',{style:{display:'flex',alignItems:'center',fontSize:12}},
+            h('button',{type:'button',style,onClick:()=>show(sessionId,'',run.id)},'工作流'),
+            manages(run,sessionId) && !['paused','stopping','completed','cancelled','blocked'].includes(run.phase) && h('button',{type:'button',style,disabled:busy,onClick:pause},'立即暂停'),
+            message && h('span',{role:'alert'},message))
+        }
+        const trigger = source(scope,show)
+        function Adjacent({sessionId}) {
+          const [span,set] = useState(null)
+          const latest = useRef(null)
+          useEffect(()=>{
+            let disposed=false, composing=false, change=0
+            const owns = target=>target?.closest?.('[contenteditable=true]') &&
+              target.closest('[data-conversation-session]')?.dataset.conversationSession === sessionId
+            const clear = ()=>{change++; latest.current=null; set(null)}
+            const update = () => {
+              clear()
+              if (composing || !owns(document.activeElement)) return
+              const seq=change
+              requestAnimationFrame(()=>{
+                if (disposed || seq!==change || !owns(document.activeElement)) return
+                try {
+                  const {shell,state}=inputOf(scope,sessionId)
+                  const caret=shell.actions.captureInsertion()
+                  if (state.phase!=='plain' || caret.start!==caret.end) return
+                  const hit=adjacent(state.detectText??state.draft,caret.end)
+                  if (!hit) return
+                  latest.current={...hit,draftRev:state.draftRev}
+                  set(latest.current)
+                } catch {}
+              })
+            }
+            const start = ()=>{composing=true;clear()}, end = ()=>{composing=false;update()}
+            const pick = e=>{
+              if (!owns(e.target) || !latest.current || e.isComposing || e.keyCode===229 || !['Enter','Tab','Escape'].includes(e.key)) return
+              e.preventDefault();e.stopImmediatePropagation()
+              if (e.key!=='Escape') select(latest.current)
+              clear()
+            }
+            let off
+            try { off=inputOf(scope,sessionId).shell.state.subscribe(update) } catch {}
+            const listeners = [['keydown',pick],['compositionstart',start],['compositionend',end],
+              ['input',update],['selectionchange',update],['blur',clear]]
+            for (const [name,handler] of listeners) document.addEventListener(name,handler,true)
+            return ()=>{disposed=true;off?.();for (const [name,handler] of listeners) document.removeEventListener(name,handler,true)}
+          },[sessionId])
+          function select(value) {
+            try {trigger.onPick({session:{sessionId},span:value})}
+            catch(e) {try {inputOf(scope,sessionId).shell.notify('error',e.message)}catch{}}
+            latest.current=null;set(null)
+          }
+          return span && h('div',{role:'listbox','aria-label':'工作流命令',style:{
+            position:'absolute',bottom:'100%',zIndex:102,pointerEvents:'auto',left:0,
+          }},h('button',{type:'button',role:'option','aria-selected':true,
+            onPointerDown:e=>{e.preventDefault();e.stopPropagation();select(span)},
+            style:{background:'Canvas',color:'CanvasText',fontSize:13,padding:'10px 15px',borderRadius:10,border:'1px solid #8884',cursor:'pointer'}},
+          '/' + command + '　打开工作流草案'))
+        }
+        scope.sidebarRightTabs.register({id:kind,kind,title:()=>'工作流'})
+        scope.slots.inject('sidebar.right.pane.tab',()=>scope.slots.register({
+          name:'sidebar.right.pane.tab',key:kind,inject:sessionId=>({sessionId})},Pane))
+        for (const [name,id,component] of [
+          ['conversation.input.overlay','workflows-adjacent',Adjacent],
+          ['conversation.input.left','workflows-monitor',Monitor]
+        ]) scope.slots.inject(name,()=>scope.slots.register({name,id,order:21,inject:sessionId=>({sessionId})},component))
+        scope.effect(()=>scope.inputTriggers.registerSource(trigger),'workflows: /' + command)
+        scope.effect(()=>()=>{navigation++;inputs.clear();opened.clear();caches.clear();monitors.clear()},'workflows: session views')
+      })
+    }
+    return {apply,inject:['slots'],[Symbol.toStringTag]:'Module'}
+  }
+  if (window.__ModuleLoader__) window.__ModuleLoader__.load({id:'@local/dsh-workflows',factory})
+  else window.DSHWorkflows = {mount}
+})()
+

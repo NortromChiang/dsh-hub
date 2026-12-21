@@ -1,0 +1,176 @@
+// Exercise the actual client entry with the same service shape and revision guard as rc.4.
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {runInNewContext} from 'node:vm'
+import {defaultDraft} from '../src/plan.mjs'
+
+const src=readFileSync(new URL('../ui/client.js',import.meta.url),'utf8')
+const plain=value=>JSON.parse(JSON.stringify(value))
+
+function rig() {
+  const api={}, state={draft:'/workflow',draftRev:3}
+  const workspace={workspaceId:'local',sessionIds:['here']}
+  const workspaces=[workspace]
+  const shell={state:{getSnapshot:()=>state},actions:{persistDraft(){api.persisted=true}}}
+  const input={get:()=>({input:{for:()=>shell}}), bail:(_ctx,name,{guard})=>{
+    assert.equal(name,'slash/input-consume-token')
+    if (guard.kind==='bare-token' ? guard.token!==state.draft.trim() : guard.span.draftRev!==state.draftRev) return
+    api.guard=plain(guard)
+    if (guard.kind==='span') state.draft=state.draft.slice(0,guard.span.start)+state.draft.slice(guard.span.end)
+    else state.draft=''
+    return true
+  }}
+  const ctx={
+    slots:{inject:(name,register)=>register(),register:opts=>{api[opts.name]=opts}},
+    sidebarRightTabs:{register:opts=>{api.tab=opts}},
+    inputTriggers:{registerSource:source=>{api.trigger=source}},
+    sidebarRight:{openTabIn:(sessionId,kind)=>{api.open={sessionId,kind}}},
+    inject:(_required,register)=>register(ctx),effect:f=>f(),
+    get:name=>({sessions:{scope:id=>id==='here'?input:null},workspaces:{list:{getSnapshot:()=>({items:workspaces})}}})[name],
+  }
+  const fetch=async(...args)=>{api.fetch=args;return {ok:true,json:async()=>({})}}
+  const win={__ModuleLoader__:{load:m=>{assert.equal(m.id,'@local/dsh-workflows');m.factory(()=>({})).apply(ctx)}}}
+  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch})
+  return {api,state,workspace,workspaces,entry:api.trigger,tools:win.helpers}
+}
+
+const session={sessionId:'here'}
+test('rc4 browser module installs one slash source and a single tab, never modifying native controls',async()=>{
+  const {api,entry}=rig()
+  assert.equal(api.tab.kind,api['sidebar.right.pane.tab'].key)
+  assert.equal(api['conversation.input.left'].id,'workflows-monitor')
+  assert.equal(api['conversation.input.overlay'].id,'workflows-adjacent')
+  assert.equal(entry.trigger,'/')
+  assert.deepEqual(plain(await entry.candidates(session,{query:''})),[{name:'workflow',description:'打开工作流草案'}])
+  for (const position of ['leading','inline']) {
+    for (const query of ['w','wor','workflow','WORKFLOW']) assert.equal((await entry.candidates(session,{position,query})).length,1)
+    for (const query of ['btw','plan','goa','p','pip','pipeline','workflow_extra']) assert.equal((await entry.candidates(session,{position,query})).length,0)
+  }
+  assert.equal(api.open,undefined)
+})
+test('inline token consumption leaves text and unrelated attachments in the native composer',()=>{
+  for (const prefix of ['正文','正文。','正文 ']) {
+    const {entry,api,state,tools}=rig()
+    state.draft=prefix+'/wor 未发送'
+    state.attachmentIds=['still-here']
+    const pos=prefix.length
+    const span={start:pos,end:pos+4,draftRev:3}
+    const custom=tools.adjacent(state.draft,span.end)
+    assert.equal(!!custom,prefix==='正文')
+    assert.equal(entry.onPick({session,span}),'handled')
+    assert.equal(state.draft,prefix+' 未发送')
+    assert.deepEqual(state.attachmentIds,['still-here'])
+    assert.deepEqual(api.open,{sessionId:'here',kind:'dsh-workflows'})
+    assert.ok(api.persisted)
+  }
+})
+test('URLs, file paths, unrelated slash commands and changed drafts are preserved',async()=>{
+  const {tools,state,api,entry}=rig()
+  for (const text of ['https://docs/wor','docs/dir/workflow','正文/plan','正文。/wor','正文 /wor','/work','正文/pip','正文/pipeline','正文/wo']) {
+    assert.equal(tools.adjacent(text,text.length),null)
+  }
+  for (const value of ['/pipeline','/pipeline A1','/workflowX','/workflow/path','/plan','/btw ask','/goal']) {
+    assert.equal(await entry.matchEnter(session,value),undefined)
+  }
+  assert.throws(()=>entry.onPick({session,span:{draftRev:2}}),/草稿/)
+  await assert.rejects(entry.matchEnter(session,'/workflow A1',new AbortController().signal),/草稿/)
+  assert.equal(state.draft,'/workflow')
+  assert.equal(api.open,undefined)
+})
+test('full command is consumed once only after identity, cancellation and attachment checks',async()=>{
+  const {workspaces,state,api,entry}=rig()
+  const typed=state.draft='/workflow 经理模式\nA1 A2 | B1'
+  const send=()=>entry.matchEnter(session,typed,new AbortController().signal)
+  await assert.rejects(entry.matchEnter(session,typed,AbortSignal.abort()),/abort/i)
+  state.attachmentIds=['file']
+  await assert.rejects(send(),/附件/)
+  state.attachmentIds=[]
+  state.occurrences=['ref']
+  await assert.rejects(send(),/引用/)
+  state.occurrences=[]
+  workspaces.push({workspaceId:'other',sessionIds:['here']})
+  await assert.rejects(send(),/项目/)
+  workspaces.pop()
+  assert.equal(api.open,undefined)
+  assert.equal(await send(),'handled')
+  assert.equal(api.guard.token,typed)
+  await assert.rejects(send(),/草稿/)
+})
+test('all six role defaults match the Host and preset edits never alias another role',()=>{
+  const {normalize,fromCommand,groups}=rig().tools
+  const draft=normalize()
+  assert.deepEqual(plain(draft.roles),defaultDraft().roles)
+  draft.roles.design.model='only design'
+  assert.equal(draft.roles.develop.model,'Gemini Neon')
+  assert.equal(normalize().roles.design.model,'Gemini Neon')
+  const other=fromCommand('/workflow 经理模式，验收改为 GPT-6.2 Sol ultra',draft)
+  assert.equal(other.mode,'dispatcher')
+  assert.equal(other.roles.accept.model,'GPT-6.2 Sol')
+  assert.equal(draft.roles.accept.model,'GPT-6.3 Astra')
+  assert.equal(fromCommand('/workflow 主控模式',other).mode,'architect')
+  assert.deepEqual(plain(groups('A1 A2 | B：B1、B2')), [{id:'A',tasks:['A1','A2']},{id:'B',tasks:['B1','B2']}])
+  assert.throws(()=>groups('A:'),/任务编号/)
+})
+
+
+test('Mac and web guests always post to their owning renderer, with same-origin credentials',async()=>{
+  const {tools,api}=rig()
+  const args={sessionId:'s',workspaceId:'w',runId:'r'}
+  await tools.post('workflows/get',args)
+  const [url,request]=api.fetch
+  assert.equal(url,'/api/dsh-workflows')
+  assert.equal(request.credentials,'same-origin')
+  assert.equal(request.cache,'no-store')
+  assert.deepEqual(JSON.parse(request.body),{action:'workflows/get',...args})
+})
+test('opening a real session waits for workspace publication and never sends a prompt',async()=>{
+  const {openTask}=rig().tools
+  const origin={workspaceId:'w',sessionIds:['from']}
+  const state={items:[origin],archivedSessionIds:[]}
+  const opened=[]
+  let fresh=false
+  const services={
+    sessions:{refresh:async()=>{fresh=true},list:{getSnapshot:()=>({byId:{to:{},from:{}}})}},
+    workspaces:{list:{getSnapshot:()=>state}},
+    uiWorkspace:{openSession:id=>opened.push(id)},
+  }
+  const ctx={get:key=>services[key]}
+  await openTask(ctx,'from','to',()=>true,async()=>{assert.ok(fresh);origin.sessionIds.push('to')})
+  assert.deepEqual(opened,['to'])
+  state.archivedSessionIds=['to']
+  await assert.rejects(openTask(ctx,'from','to',()=>true),/归档/)
+  state.archivedSessionIds=[]
+  origin.sessionIds.pop()
+  state.items.push({workspaceId:'z',sessionIds:['to']})
+  await assert.rejects(openTask(ctx,'from','to',()=>true),/所属项目/)
+  let current=true
+  services.sessions.refresh=async()=>{current=false}
+  await assert.rejects(openTask(ctx,'from','to',()=>current),/来源会话/)
+  assert.deepEqual(opened,['to'])
+})
+test('one-run smoke selection keeps the unselected role and all daily settings intact',()=>{
+  const {smokeRoles}=rig().tools
+  for (const mode of ['architect','dispatcher']) {
+    const draft=defaultDraft()
+    draft.mode=mode
+    const selected=smokeRoles(draft)
+    for (const role of [mode,'design','develop']) assert.deepEqual(plain(selected[role]),{provider:'agy',model:'gemini-4-hydrogen',effort:'low'})
+    for (const role of ['review','accept']) assert.deepEqual(plain(selected[role]),{provider:'codex',model:'gpt-6.1-terra',effort:'low'})
+    const inactive=mode==='architect'?'dispatcher':'architect'
+    assert.deepEqual(selected[inactive],draft.roles[inactive])
+    assert.deepEqual(draft.roles,defaultDraft().roles)
+  }
+})
+
+test('the bare workflow command and its uppercase spelling open a draft without sending',async()=>{
+  for (const token of ['/workflow','/WORKFLOW']) {
+    const {entry,state,api,tools}=rig()
+    state.draft=token
+    assert.equal(await entry.matchEnter(session,token,new AbortController().signal),'handled')
+    assert.equal(state.draft,'')
+    assert.equal(api.open.kind,'dsh-workflows')
+    assert.equal(api.fetch,undefined)
+    assert.deepEqual(plain(tools.adjacent('正文'+token,2+token.length)),{start:2,end:2+token.length})
+  }
+})

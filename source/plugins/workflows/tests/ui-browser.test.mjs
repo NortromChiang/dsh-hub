@@ -1,0 +1,253 @@
+// Offline browser check. No DSH profile, SSH, CLI or model is required.
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {existsSync,mkdirSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
+import {join,resolve} from 'node:path'
+import {defaultDraft,normalize} from '../src/plan.mjs'
+
+const project=process.cwd()
+const playwright=process.env.WORKFLOW_PLAYWRIGHT || resolve(project,'_tmp/dsh-runtime/f1/node_modules/playwright-core/index.mjs')
+const executablePath=process.env.WORKFLOW_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+const enabled=existsSync(playwright)&&existsSync(executablePath)
+const scratch=resolve(process.env.TMPDIR || resolve(project,'_tmp'),'wf-native/ui')
+test('offline Chromium pane • preview, gated launch, read-only role records, control and evidence',{
+  skip:enabled ? false : 'requires WORKFLOW_PLAYWRIGHT and WORKFLOW_CHROME for desktop checks',timeout:45000,
+},async t=>{
+  const {chromium}=await import(playwright)
+  mkdirSync(scratch,{recursive:true})
+  const browser=await chromium.launch({executablePath,headless:true,env:{...process.env,TMPDIR:scratch},args:['--disable-background-networking']})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:440,height:852}})
+  page.setDefaultTimeout(2800)
+  const errors=[],requests=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.route(/^https?:/,r=>r.abort())
+  let draft=defaultDraft(),blocked=true,run=null,race=false
+  const origin={workspaceId:'isolated',sessionId:'owner'}
+  const rpc=(method,args)=>{
+    assert.equal(args.workspaceId,origin.workspaceId)
+    assert.equal(args.sessionId,origin.sessionId)
+    requests.push({method,args})
+    if (method==='workflows/draft') return {draft}
+    if (method==='workflows/saveDraft') return {draft:draft=normalize(args.draft)}
+    if (method==='workflows/list') return {runs:[run].filter(Boolean)}
+    if (method==='workflows/preview') return {draft:normalize(args.draft),ready:!blocked,previewId:'preview',execution:blocked?'blocked':'isolated',issues:blocked?['受管会话尚未就绪']:[]}
+    if (method==='workflows/start') {
+      assert.equal(args.previewId,'preview')
+      run={...args.draft,id:'W8',workspaceId:args.workspaceId,ownerSessionId:'owner',version:1,execution:'isolated',
+        phase:'running',title:'CSV 汇总',stages:[{id:'A',status:'running',tasks:[{id:'A1',revision:1,status:'submitted'}]}],
+        sessions:[{id:'R1',taskId:'A1',role:'review',title:'A1 评审',status:'running',transcript:[{role:'review',text:'<img src=x onerror=alert()> 脱敏样本'}]}],
+        evidence:[{role:'review',ok:true,exitCode:0,summary:'检查通过',path:'sample.csv',hash:'123'}],
+        current:{role:'review',taskId:'A1',stageId:'A'},decisions:[],events:[]}
+      return {run}
+    }
+    if (method==='workflows/control') {
+      assert.equal(args.runId,run.id)
+      if (race) {race=false;run.version++}
+      if (args.version!==run.version) throw Error('指令版本已过期')
+      if (args.command==='pause') run.phase='paused'
+      if (args.command==='resume') run.phase='running'
+      if (args.command==='stopAfter') run.stopAfter=args.target
+      if (args.command==='reject') {
+        assert.equal(args.requestId,'approval')
+        assert.equal(args.text,'重写边界用例')
+        run.pending=null
+        run.phase='running'
+      }
+      run.version++
+      return {run}
+    }
+    if (method==='workflows/get') return {run}
+    throw Error('Unexpected request')
+  }
+  await page.exposeFunction('workflowRpc',rpc)
+  await page.setContent('<body style="margin:0;color:#182836"><div id="pane" style="height:100vh"></div></body>')
+  await page.addScriptTag({path:fileURLToPath(new URL('../ui/client.js',import.meta.url))})
+  await page.evaluate(opts=>{
+    window.ui=window.DSHWorkflows.mount(document.getElementById('pane'),{...opts,rpc:window.workflowRpc})
+  },origin)
+  const button=name=>page.getByRole('button',{name,exact:true}).first()
+  const click=name=>button(name).click()
+  const shot=async name=>{if (process.env.WORKFLOW_SCREENSHOTS) await page.screenshot({path:join(scratch,name+'.png')})}
+  const fit=async()=>assert.ok(await page.locator('main').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  await click('调度模式')
+  await page.locator('summary').filter({hasText:'验收'}).click()
+  await page.locator('[name=accept-model]').fill('GPT-6.2 Sol')
+  await click('保存草案')
+  await page.getByText(/已将草案/).waitFor()
+  assert.equal(draft.roles.accept.model,'GPT-6.2 Sol')
+  await click('恢复验收默认值')
+  await page.locator('summary').filter({hasText:'验收'}).click()
+  await page.locator('[name=text]').fill('编写 CSV 汇总')
+  await page.locator('[name=tasks]').fill('A1 A2 | B1')
+  await fit()
+  await shot('draft')
+  await click('预检并确认')
+  await page.getByText('受管会话尚未就绪').waitFor()
+  assert.equal(await button('启动工作流').isDisabled(),true)
+  await click('返回修改')
+  blocked=false
+  await click('预检并确认')
+  await button('启动隔离演练').waitFor()
+  await fit()
+  await shot('preview')
+  await click('启动隔离演练')
+  await button('立即暂停').waitFor()
+  assert.equal(run.roles.accept.model,'GPT-6.3 Astra')
+  assert.equal(run.mode,'dispatcher')
+  await fit()
+  await shot('run')
+  await click('评审 · 进行中')
+  await page.getByText(/脱敏样本/).waitFor()
+  assert.equal(await page.locator('img, textarea,input,select').count(),0)
+  assert.equal(await button('立即暂停').count(),0)
+  await click('回到调度员会话')
+  await page.locator('[name=target]').selectOption('A')
+  await click('应用')
+  await page.getByText('下一停点　A',{exact:true}).waitFor()
+  assert.equal(run.stopAfter,'A')
+  run.version++ // a new receipt must not prevent a pause
+  await click('立即暂停')
+  await click('继续')
+  await button('立即暂停').waitFor()
+  race=true // a newer operation between get and control must still be rejected
+  await click('立即暂停')
+  await page.getByText(/停机指令尚未确认/).waitFor()
+  assert.equal(run.phase,'running')
+  assert.equal(requests.filter(x=>x.args.command==='pause').length,2)
+  run.phase='waiting'
+  run.pending={kind:'approval',id:'approval',taskId:'A1',text:'请核实'}
+  await click('刷新')
+  await page.locator('[name=revision]').fill('重写边界用例')
+  assert.equal(await button('同意计划').isDisabled(),true)
+  await click('退回修改')
+  await page.getByText(/确认 A1 的计划/).waitFor({state:'hidden'})
+  await page.locator('summary').filter({hasText:'检查证据'}).click()
+  await page.getByText('退出码 0').waitFor()
+  await page.setViewportSize({width:300,height:680})
+  await fit()
+  await shot('compact')
+  await page.evaluate(()=>window.ui.destroy())
+  assert.deepEqual(errors,[])
+})
+
+
+test('offline native-session contract • origin, controller, child, interference and explicit retry',{
+  skip:enabled ? false : 'requires WORKFLOW_PLAYWRIGHT and WORKFLOW_CHROME for desktop checks',timeout:45000,
+},async t=>{
+  const {chromium}=await import(playwright)
+  mkdirSync(scratch,{recursive:true})
+  const browser=await chromium.launch({executablePath,headless:true,env:{...process.env,TMPDIR:scratch},args:['--disable-background-networking']})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:395,height:815}})
+  page.setDefaultTimeout(3200)
+  const errors=[],controls=[],opens=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.route(/^https?:/,r=>r.abort())
+  await page.setContent('<body style="margin:0;color:#182836"><div id="pane" style="height:100vh"></div></body>')
+  await page.addScriptTag({path:fileURLToPath(new URL('../ui/client.js',import.meta.url))})
+  let run,armRace=false
+  await page.exposeFunction('visit',(id,runId)=>{opens.push([id,runId])})
+  await page.exposeFunction('workflowRpc',(method,p)=>{
+    assert.equal(p.workspaceId,'work')
+    if (method==='workflows/list') return {runs:run?[run]:[]}
+    if (method==='workflows/get') return {run}
+    if (method==='workflows/draft') return {draft:defaultDraft()}
+    if (method==='workflows/preview') return {draft:normalize(p.draft),issues:[],execution:'native',ready:true,previewId:'P'}
+    if (method==='workflows/start') {
+      assert.equal(p.previewId,'P')
+      assert.equal(p.draft.roles.dispatcher.model,'gemini-4-hydrogen')
+      assert.equal(p.draft.roles.accept.model,'gpt-6.1-terra')
+      run={...p.draft,workspaceId:'work',id:'run',execution:'native',phase:'running',version:4,revision:1,
+        originSessionId:p.sessionId,ownerSessionId:'lead',title:'求和任务',current:{taskId:'A1',role:'design'},
+        sessions:[{id:'lead',role:'dispatcher',title:'调度员',status:'done',transcript:[]},
+          {id:'dev',role:'design',title:'A1 设计开发',taskId:'A1',stageId:'A',status:'running',transcript:[{role:'design',text:'计划明细'}]}],
+        stages:[{id:'A',tasks:[{id:'A1',status:'planned'}],status:'running'}]}
+      return {run}
+    }
+    if (method==='workflows/control') {
+      assert.ok(['lead','origin'].includes(p.sessionId))
+      controls.push(p)
+      if (armRace) {run.version++;armRace=false}
+      if (p.version!==run.version) throw Error('控制版本过期')
+      if (p.command==='recheck') {
+        assert.equal(p.confirm,true)
+        assert.ok(p.text.trim())
+        run.phase='running'
+        run.interference=''
+      }
+      if (p.command==='stopAfter') run.stopAfter=p.target
+      run.version++
+      return {run}
+    }
+    throw Error('Unexpected request')
+  })
+  const mount=id=>page.evaluate(sessionId=>{
+    window.ui?.destroy()
+    window.ui=window.DSHWorkflows.mount(document.querySelector('#pane'),{
+      workspaceId:'work',sessionId,rpc:window.workflowRpc,discover:true,
+      openSession:(id,runId)=>window.visit(id,runId),
+    })
+  },id)
+  const button=name=>page.getByRole('button',{name,exact:true}).first()
+  const click=name=>button(name).click()
+  const snapshot=async name=>{if (process.env.WORKFLOW_SCREENSHOTS) await page.screenshot({path:join(scratch,name+'.png')})}
+  await mount('origin')
+  await page.locator('[name=text]').fill('求和任务 A1')
+  await click('本次验收预设')
+  await click('调度模式')
+  assert.equal(await button('保存草案').count(),0)
+  await click('预检并确认')
+  await page.getByText(/原生任务/).waitFor()
+  await snapshot('native-preview')
+  await click('启动工作流')
+  await button('立即暂停').waitFor()
+  assert.deepEqual(opens,[['lead','run']])
+  await page.locator('[name=target]').selectOption('A1')
+  await click('应用')
+  await page.getByText('下一停点　A1',{exact:true}).waitFor()
+  assert.equal(controls.length,1)
+  await snapshot('native-origin')
+  await click('打开设计开发任务')
+  await page.waitForFunction(()=>!!window.ui)
+  assert.deepEqual(opens.at(-1),['dev','run'])
+  await mount('dev')
+  await button('查看当前任务记录').waitFor()
+  assert.equal(await button('立即暂停').count(),0)
+  assert.equal(await page.getByText(/只读/).count(),0)
+  await click('查看当前任务记录')
+  await page.getByText('计划明细').waitFor()
+  await snapshot('native-role')
+  await click('打开调度员会话')
+  await page.waitForFunction(()=>!!window.ui)
+  assert.deepEqual(opens.at(-1),['lead','run'])
+  run.phase='blocked'
+  run.interference='检测到 A1 在其他窗口修改'
+  run.version++
+  await mount('lead')
+  await page.getByText(run.interference).waitFor()
+  const retry='确认重试当前步骤'
+  assert.equal(await button(retry).isDisabled(),true)
+  await page.locator('[name=verification]').fill('无重复写入')
+  assert.equal(await button(retry).isDisabled(),true)
+  await page.locator('[name=confirmRecheck]').check()
+  await snapshot('native-blocked')
+  armRace=true
+  await click(retry)
+  await page.getByText(/控制版本过期/).waitFor()
+  assert.equal(controls.length,2)
+  assert.equal(await button(retry).isDisabled(),true)
+  await click('刷新')
+  await page.locator('[name=verification]').fill('已核实新版本')
+  await page.locator('[name=confirmRecheck]').check()
+  await click(retry)
+  await button('立即暂停').waitFor()
+  assert.equal(controls.length,3)
+  assert.equal(controls.at(-1).text,'已核实新版本')
+  await click('运行记录')
+  await click('打开草案')
+  assert.equal(await page.locator('[name=accept-model]').inputValue(),'GPT-6.3 Astra')
+  await page.evaluate(()=>window.ui.destroy())
+  assert.deepEqual(errors,[])
+})

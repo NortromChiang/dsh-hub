@@ -1,0 +1,92 @@
+import {openSync, closeSync, fstatSync, constants, readFileSync, realpathSync} from 'node:fs'
+import {join, sep, isAbsolute} from 'node:path'
+import {createHash} from 'node:crypto'
+
+export const digest = data => createHash('sha256').update(typeof data === 'string' ? data : JSON.stringify(data)).digest('hex')
+export const check = (condition, message) => { if (!condition) throw new Error(message) }
+export const names = Object.freeze({architect:'总师',dispatcher:'调度员',design:'设计',develop:'开发',review:'评审',accept:'验收'})
+const agy={provider:'agy',model:'Gemini Neon',effort:'xhigh'}
+const defaults={
+  architect:agy, dispatcher:{provider:'deepseek',model:'DeepSeek V4.1 Flash',effort:'max'},
+  design:agy, develop:agy, review:{provider:'codex',model:'GPT-6.2 Sol',effort:'ultra'},
+  accept:{provider:'codex',model:'GPT-6.3 Astra',effort:'ultra'}
+}
+export function defaultDraft(){
+  return {mode:'architect',text:'',planPath:'',stages:[],roles:structuredClone(defaults),stopAfter:'',budgetCents:0}
+}
+const uniq = arr => new Set(arr).size === arr.length
+const compact = s => String(s??'').trim()
+function parseStages(text){
+  const tasks = [...new Set(text.match(/(?<![A-Za-z0-9_.])[A-Z]\d{1,3}(?:\.\d+)*(?![A-Za-z0-9_.])/g)??[])]
+  const rows=[]
+  for (const task of tasks) {
+    if(rows.at(-1)?.id!==task[0]) rows.push({id:task[0],tasks:[]})
+    rows.at(-1).tasks.push(task)
+  }
+  return rows
+}
+function role(input, fallback) {
+  const r={...fallback,...input}
+  check(['agy','codex','deepseek','api'].includes(r.provider),'未知提供方')
+  for(const field of ['model','effort','account']){
+    if(field==='account' && !r[field]) continue
+    check(typeof r[field]==='string' && /^[\p{L}\p{N} ._:/@+-]{1,128}$/u.test(r[field]) && r[field].trim(),'模型、思考档位或账号引用不合法')
+  }
+  return {provider:r.provider,model:r.model.trim(),effort:r.effort.trim(),...(r.account?{account:r.account}:{})}
+}
+export function normalize(input={}){
+  const d=defaultDraft()
+  d.text=compact(input.text)
+  check(d.text.length<=24000,'指令过长')
+  d.planPath=compact(input.planPath)||d.text.match(/(?:^|[\s，、用])([A-Za-z0-9_\-./]+\.md)\b/iu)?.[1]||''
+  d.mode=input.mode??(/(?:经理|调度)(?:员)?模式|dispatcher-led/i.test(d.text)?'dispatcher':'architect')
+  check(['architect','dispatcher'].includes(d.mode),'只能选一个总角色')
+  for(const key of Object.keys(names))d.roles[key]=role(input.roles?.[key],defaults[key])
+  if (!input.roles?.accept && /验收.{0,10}gpt[ -]?6\.2\s+sol\s+ultra/i.test(d.text)) d.roles.accept={...defaults.review}
+  d.stages=input.stages?.length?input.stages.map(s=>({id:compact(s.id),tasks:s.tasks.map(t=>compact(t.id??t))})):parseStages(d.text)
+  d.stopAfter=compact(input.stopAfter)
+  d.requirePlan=input.requirePlan===true
+  d.budgetCents=input.budgetCents??0
+  check(Number.isSafeInteger(d.budgetCents)&&d.budgetCents>=0,'预算必须为非负整数分')
+  const ids=[]
+  for (const s of d.stages){
+    check(/^[A-Za-z][A-Za-z0-9_-]{0,30}$/.test(s.id)&&s.tasks.length,'阶段缺少有效编号或任务')
+    ids.push(s.id,...s.tasks)
+  }
+  check(ids.length<=256 && ids.every(t=>/^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/.test(t)) && uniq(ids),'任务或阶段编号重复、格式错误或数量超限')
+  check(!d.stopAfter || ids.includes(d.stopAfter),'停点不在任务范围内')
+  return d
+}
+export const taskDescription = text => text.replace(/^\/workflow(?:\s+|$)/iu,'')
+export function readPlan(root, draft) {
+  check(draft.stages.length,'请填写阶段和任务编号，例如 A1 A2 | B1')
+  if (!draft.planPath) {
+    check(taskDescription(draft.text).trim(),'缺少任务说明')
+    return draft.text
+  }
+  const file=draft.planPath
+  check(!isAbsolute(file)&&!file.split(/[\\/]/).some(x=>['','..','.','.git'].includes(x))&&/\.md$/i.test(file),'仅允许项目内 Markdown 计划')
+  const path=join(root,file)
+  check(realpathSync(root)===root&&path.startsWith(root+sep)&&realpathSync(path)===path,'计划路径越界或包含链接')
+  const fd=openSync(path,constants.O_NOFOLLOW|constants.O_RDONLY|constants.O_NONBLOCK)
+  try {
+    const st=fstatSync(fd)
+    check(st.isFile()&&st.size<=2_000_000,'请选择不超过 2 MB 的计划文件')
+    const plan=readFileSync(fd,'utf8')
+    const tokens=new Set(plan.match(/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/g))
+    const missing=draft.stages.flatMap(s=>s.tasks).map(t=>t.id??t).filter(t=>!tokens.has(t))
+    check(!missing.length,'计划未找到任务编号 '+missing.join('、'))
+    return plan
+  } finally { closeSync(fd) }
+}
+export const activeRoles = d=>[d.mode,'design','develop','review','accept']
+export function compatible(a,b) {return a.provider===b.provider && a.model===b.model && a.effort===b.effort && a.account===b.account}
+export function controlFromText(text) {
+  const s=text.trim().replace(/[。！!]+$/u,'')
+  if (/^(?:立即|现在|全部)?(?:停|暂停|停止|停下来)$/.test(s))return {command:'pause'}
+  if (/^(?:结束工作流|取消工作流)$/.test(s))return {command:'cancel'}
+  if (/^(?:继续|恢复运行)$/.test(s))return {command:'resume'}
+  const m=s.match(/^(继续[，, ]*)?(?:做到|做完)?\s*([A-Za-z][A-Za-z0-9._-]*)\s*(?:阶段)?(?:验收)?(?:完|通过)?(?:后|就|再)?(?:停|停下来|暂停|为止)$/)
+  if(m)return {command:'stopAfter',target:m[2],resume:!!m[1]}
+  return {command:'instruct',text:s}
+}

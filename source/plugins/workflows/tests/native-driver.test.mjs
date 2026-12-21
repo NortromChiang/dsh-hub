@@ -1,0 +1,347 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {nativeDriver} from '../src/native-driver.mjs'
+
+const agy = {provider:'agy',model:'Gemini Neon',effort:'xhigh'}
+const codex = {provider:'codex',model:'GPT-6.2 Sol',effort:'ultra'}
+const deepseek = {provider:'deepseek',model:'DeepSeek V4.1 Flash',effort:'max'}
+const sessionId = 'session-b1c761be-4389-45df-87db-a501cdff0af5'
+const requestId = 'workflow-request'
+const workspace = {id:'w',path:'/fixture',sessionIds:[]}
+const prompt = '工作流校验'
+const content = text => [{type:'text',text}]
+const user = (rpcId=requestId,text=prompt) => ({role:'user',id:'m-' + rpcId,source:{kind:'user',rpcId},content:content(text)})
+
+// Reproduce rc.4 event envelopes, including mixed context and multiple
+// backwards pages. This fixture has no network, model or filesystem access.
+function setup(binding = agy) {
+  const events = [], calls = []
+  const state = {active:true,running:false,queue:[],pendingInput:[]}
+  const project = structuredClone(workspace)
+  const catalog = {
+    codex:{officialSubscription:true,groups:[{models:[{id:'gpt-6.2-sol',efforts:['ultra']}]}]},
+    antigravity:{groups:[{models:[{id:'gemini-4-neon',name:'Gemini 4 Neon',efforts:['high','xhigh']}]}]},
+  }
+  const selection = {}, saved = {}
+  const agent = {id:sessionId,session:{seq:0,header:{cwd:project.path}},
+    status:'idle',model:{current:()=>selection}}
+  const emit = (type,data) => events.push({type,data,seq:agent.session.seq++})
+  const ctl = {
+    agents:{resolveAgent:async id => id === sessionId ? {agent} : {error:new Error('not found')}},
+    async create({workspaceId}) {
+      calls.push('create')
+      assert.equal(workspaceId,project.id)
+      project.sessionIds.push(sessionId)
+      return {sessionId}
+    },
+    async rename(input) { calls.push('rename'); emit('session/title', input) },
+    selectModel() { assert.fail('global selection') },
+    async prompt(input, signal) {
+      signal.throwIfAborted()
+      calls.push('prompt')
+      assert.equal(input.mode,'queue')
+      assert.equal(input.sessionId,sessionId)
+      assert.deepEqual(input.content,content(prompt))
+      const m = user(input.requestId)
+      state.queue.push({id:m.id,placement:'queued',rpcId:input.requestId,content:m.content})
+      emit('agent/inbox/spliced',{target:'next-turn',start:0,inserted:[m]})
+      return {accepted:true}
+    },
+    async state({sessionId:id},signal) {
+      assert.equal(id,sessionId)
+      signal.throwIfAborted()
+      return {...structuredClone(state),cursor:events.length-1}
+    },
+    async events({beforeSeq,throughSeq,address},signal) {
+      signal.throwIfAborted()
+      assert.deepEqual(address,{kind:'session',sessionId})
+      const first = Math.max(0,beforeSeq-3)
+      return {cursor:throughSeq,hasMore:first>0,records:events.slice(first,beforeSeq).map(event=>({type:'event',event}))}
+    },
+    cancel(input) { calls.push('cancel'); assert.deepEqual(input,{sessionId}); return {accepted:true} },
+  }
+  const services = {
+    sessionController:ctl,agents:{get:id=>id===sessionId ? agent : undefined},
+    workspaceRegistry:{archivedSessionIds:[],get:id=>id===project.id ? project : undefined,list:()=>[project]},
+    codingNsSidechat:{models:async id=>catalog[id],inspect:()=>saved,busy:()=>false},
+    codingNsSessionModels:{
+      version:1,
+      track(id) { assert.equal(id,sessionId); calls.push('track') },
+      async select(input, authorize) {
+        calls.push('select')
+        assert.equal(input.workspaceId,project.id)
+        assert.equal(input.workspacePath,project.path)
+        assert.equal(input.sessionId,sessionId)
+        authorize()
+        const {adapterId,modelId,effortId} = input
+        const dsh = adapterId === 'dsh'
+        const provider = dsh ? 'deepseek-account' : 'codingns-cli-' + adapterId
+        Object.assign(selection,{provider,model:modelId,...(dsh?{reasoningEffort:effortId}:{})})
+        Object.assign(saved,{adapterId,modelId,effortId,...(dsh?{providerId:provider}:{})})
+        emit('model/selection',{...selection})
+        return {...saved}
+      }
+    },
+    deepseekAccount:{getState:async()=>({status:'credential-stored'}),getDeviceIdentity:async()=>({userId:'fixture'})},
+    llm:{listModels:async()=>[{id:'deepseek-v4.1-flash'}],resolveCallConfig:async options=>options},
+  }
+  const ctx = {get:key=>services[key]}
+  const d = nativeDriver(ctx)
+  const create = () => d.create({workspaceId:project.id,title:'测试 · 设计',binding})
+  const send = () => d.send({sessionId,requestId,prompt,binding})
+  const inspect = () => d.inspect(sessionId,requestId,binding)
+  function begin(rpcId=requestId, turn=1) {
+    state.queue = []
+    state.running = true
+    agent.status = 'running'
+    emit('turn/start',{turn})
+    emit('agent/inbox/spliced',{target:'next-turn',start:0,removedCount:1,inserted:[]})
+    emit('step/start',{turn,step:1})
+    emit('user/message',user(rpcId))
+    emit('user/message',{source:{kind:'runtime-context'},content:content('ignored')})
+    emit('request/header',{header:{config:{...selection}}})
+  }
+  function answer(text='完成',turn=1) {
+    emit('assistant/message',{turn,step:1,message:{source:{kind:'model',...selection},
+      content:[{type:'reasoning',text:'private'},...content(text)]}})
+  }
+  function end(kind='completed',turn=1) {
+    emit('turn/end',{turn,reason:{kind}})
+    state.running = false
+    agent.status = 'idle'
+  }
+  return {d,ctx,project,services,ctl,calls,selection,saved,state,agent,catalog,events,create,send,inspect,emit,begin,answer,end}
+}
+
+test('rc.4 task windows validate the selected catalog, effort and live session before prompting',async () => {
+  for (const [binding,model] of [[agy,'gemini-4-neon'],[codex,'gpt-6.2-sol'],[deepseek,'deepseek-v4.1-flash']]) {
+    const f = setup(binding)
+    assert.deepEqual(await f.d.preflight(binding),{ok:true,provider:binding.provider,model,effort:binding.effort})
+    assert.deepEqual(await f.create(),{sessionId})
+    assert.deepEqual(f.calls,['create','rename','select','track'])
+    assert.deepEqual(await f.d.latest(sessionId),{})
+    assert.equal(await f.d.idle(sessionId),true)
+    assert.deepEqual(await f.send(),{accepted:true})
+    assert.deepEqual(await f.send(),{accepted:true})
+    assert.equal(f.calls.filter(x=>x==='prompt').length,1)
+    assert.equal((await f.inspect()).status,'queued')
+    assert.equal(await f.d.idle(sessionId),false)
+    assert.deepEqual(await f.d.latest(sessionId),{requestId,text:prompt})
+    f.begin()
+    assert.equal((await f.inspect()).status,'running')
+    f.state.pendingInput = ['approval']
+    assert.equal((await f.inspect()).status,'waiting')
+    f.state.pendingInput = []
+    f.answer('中间消息')
+    f.answer('最终答复')
+    f.end()
+    assert.deepEqual(await f.inspect(),{sessionId,requestId,status:'completed',text:'最终答复'})
+    assert.equal(await f.d.idle(sessionId),true)
+    const resumed = nativeDriver(f.ctx)
+    assert.equal((await resumed.inspect(sessionId,requestId,binding)).status,'completed')
+    assert.equal(f.calls.at(-1),'track')
+  }
+})
+
+test('no provider fallback, default writes or unverified account substitutions',async () => {
+  const f = setup(codex)
+  const deny = async (binding,code) => assert.deepEqual(await f.d.preflight(binding),{ok:false,code})
+  await deny({...codex,provider:'api'},'PROVIDER_UNAVAILABLE')
+  await deny({...codex,effort:'wrong'},'EFFORT_UNAVAILABLE')
+  await deny({...codex,model:'GPT-6.2'},'MODEL_UNAVAILABLE')
+  await deny({...codex,account:'personal'},'IDENTITY_REQUIRED')
+  const pinned = nativeDriver(f.ctx,{readIdentity:async()=>({account:'one'})})
+  assert.equal((await pinned.preflight({...codex,account:'two'})).code,'ACCOUNT_MISMATCH')
+  assert.equal((await pinned.preflight({...codex,account:'one'})).ok,true)
+  await deny({...deepseek,account:'other'},'ACCOUNT_MISMATCH')
+  const account = createHash('sha256').update('dsh-account:fixture').digest('hex')
+  assert.equal((await f.d.preflight({...deepseek,account})).ok,true)
+  f.services.llm.resolveCallConfig = async config=>({...config,reasoningEffort:'low'})
+  await deny(deepseek,'EFFORT_UNAVAILABLE')
+  f.catalog.codex.fallback = true
+  await deny(codex,'LIVE_CATALOG_REQUIRED')
+  f.catalog.codex.fallback = false
+  f.catalog.codex.officialSubscription = false
+  await deny(codex,'LIVE_CATALOG_REQUIRED')
+  f.catalog.codex.officialSubscription = true
+  f.catalog.codex.groups[0].models.push({name:codex.model,id:'another',efforts:['ultra']})
+  await deny(codex,'MODEL_UNAVAILABLE')
+  delete f.services.codingNsSessionModels
+  await deny(agy,'SESSION_MODELS_REQUIRED')
+  await assert.rejects(f.create(),{code:'SESSION_MODELS_REQUIRED'})
+  assert.deepEqual(f.calls,[])
+})
+
+test('selection drift, stale project membership and archived tasks stop before dispatch',async () => {
+  for (const mutate of [
+    f=>{ f.saved.effortId='low' }, f=>{ f.selection.model='other' },
+    f=>{ f.project.path='/elsewhere' }, f=>{ f.project.sessionIds=[] },
+    f=>{ f.services.workspaceRegistry.archivedSessionIds.push(sessionId) },
+  ]) {
+    const f=setup()
+    await f.create()
+    mutate(f)
+    await assert.rejects(f.send())
+    assert.equal((await f.inspect()).interference,true)
+    assert.equal(f.calls.includes('prompt'),false)
+  }
+})
+
+test('foreign input, steering, queue edits and model changes never become workflow replies',async () => {
+  for (const mutate of [
+    f=>f.emit('user/message',user('manual','停')),
+    f=>f.emit('user/message',{source:{kind:'retry',rpcId:'retry'},content:[]}),
+    f=>f.state.queue.push({id:'a',rpcId:'manual',placement:'steering',content:content('停')}),
+    f=>f.emit('agent/inbox/spliced',{inserted:[user('manual')]}),
+    f=>f.emit('model/selection',{model:'another'}),
+    f=>{ f.events.at(-1).data.message.source.model='another' },
+    f=>{ f.end(); f.begin('manual',2) },
+  ]) {
+    const f=setup()
+    await f.create(); await f.send(); f.begin(); f.answer()
+    mutate(f)
+    assert.equal((await f.inspect()).interference,true)
+    assert.deepEqual(await f.d.cancel(sessionId,requestId),{accepted:false})
+    assert.equal(f.calls.includes('cancel'),false)
+  }
+})
+
+test('cancel is fenced to the active request and the exact live cursor',async () => {
+  const f=setup()
+  await f.create(); await f.send()
+  assert.equal((await f.d.cancel(sessionId,requestId)).accepted,false)
+  f.begin()
+  assert.equal((await f.d.cancel(sessionId,'manual')).accepted,false)
+  assert.equal((await f.d.cancel(sessionId,requestId)).accepted,true)
+  f.agent.session.seq++
+  assert.equal((await f.d.cancel(sessionId,requestId)).accepted,false)
+  assert.equal(f.calls.filter(x=>x==='cancel').length,1)
+})
+
+test('completion requires an actual successful terminal event and final answer',async () => {
+  for (const [ending,expected] of [['aborted','cancelled'],['interrupted','cancelled'],['error','failed'],
+    ['blocked','failed'],['max-tokens','failed'],['completed','failed']]) {
+    const f=setup(deepseek)
+    await f.create(); await f.send(); f.begin()
+    if (ending !== 'completed') f.answer('部分回复')
+    f.end(ending)
+    const result = await f.inspect()
+    assert.equal(result.status,expected)
+    assert.equal(result.text,undefined)
+  }
+})
+
+test('dispatch rechecks the caller fence and previous request immediately before admission',async () => {
+  const f = setup()
+  await f.create()
+  const input = {sessionId,requestId,prompt,binding:agy,previousRequestId:null}
+  await assert.rejects(f.d.send({...input,authorize:()=>{throw new Error('revoked')}}), /revoked/)
+  assert.equal(f.calls.includes('prompt'),false)
+  f.begin('manual'); f.answer(); f.end()
+  await assert.rejects(f.d.send(input),{code:'OTHER_INPUT'})
+  assert.equal(f.calls.includes('prompt'),false)
+  await f.d.send({...input,previousRequestId:'manual',authorize:()=>f.calls.push('checked')})
+  assert.deepEqual(f.calls.slice(-2),['checked','prompt'])
+})
+
+test('after restart an edited same-id prompt or mismatched request header cannot pass',async () => {
+  const f = setup()
+  await f.create(); await f.send()
+  f.state.queue[0].content = content('改写')
+  const resumed = nativeDriver(f.ctx)
+  const inspect = () => resumed.inspect(sessionId,requestId,agy,prompt)
+  assert.equal((await inspect()).code,'PROMPT_CHANGED')
+  f.begin()
+  f.events.at(-1).data.header.config.model='other'
+  f.answer(); f.end()
+  assert.equal((await inspect()).code,'MODEL_MISMATCH')
+  f.events.find(e=>e.type==='user/message').data.content=content('改写')
+  assert.equal((await inspect()).code,'PROMPT_CHANGED')
+})
+
+test('UX native-session-bridge tool declarations are not final answers or alternate models', async () => {
+  for (const [binding,adapter] of [[agy,'antigravity'],[codex,'codex']]) {
+    const f=setup(binding)
+    await f.create(); await f.send(); f.begin()
+    const message={role:'assistant',id:'external-tool-call-1-1',
+      source:{kind:'model',plugin:'codingns4dsh',provider:adapter,model:adapter},
+      content:[{type:'tool-call',id:'call',name:'read',arguments:{}}]}
+    f.emit('assistant/message',{turn:1,step:1,message})
+    assert.equal((await f.inspect()).status,'running')
+    f.answer('真实最终文本'); f.end()
+    assert.equal((await f.inspect()).text,'真实最终文本')
+    message.content.push({type:'text',text:'混入输出'})
+    assert.equal((await f.inspect()).code,'MODEL_MISMATCH')
+    message.content.pop()
+    f.events.at(-2).data.message.source.model=adapter
+    assert.equal((await f.inspect()).code,'MODEL_MISMATCH')
+    f.events.splice(-2,1)
+    f.events.at(-1).seq--
+    assert.equal((await f.inspect()).code,'MISSING_FINAL_ANSWER')
+  }
+})
+
+test('a cold DeepSeek profile must match a fresh official account read', async () => {
+  const f=setup(deepseek)
+  let userId
+  f.services.deepseekAccount.getDeviceIdentity=async()=>({userId})
+  f.services.deepseekAccount.getProfile=async()=>{
+    userId='a'
+    return {status:'ready',value:{id:'b'}}
+  }
+  assert.equal((await f.d.preflight(deepseek)).code,'ACCOUNT_MISMATCH')
+  userId=undefined
+  f.services.deepseekAccount.getProfile=async()=>{
+    userId='a'
+    return {status:'ready',value:{id:'a'}}
+  }
+  assert.equal((await f.d.preflight(deepseek)).ok,true)
+})
+
+test('native terminal evidence may settle late but conflicting or unproved cancellation is never success', async t => {
+  t.mock.timers.enable({apis:['Date'],now:100})
+  const f=setup()
+  await f.create(); await f.send(); f.begin(); f.answer(); f.end()
+  const proof={role:'main',adapterId:'antigravity',rpcId:requestId,dshTurn:1,phase:'stopping'}
+  f.services.historyImport = {crossProvider:{supports:id=>id===sessionId,receipt:(id,q)=>{
+    assert.equal(id,sessionId); assert.equal(q.rpcId,requestId); return proof
+  }}}
+  assert.equal((await f.inspect()).status,'running')
+  proof.phase='completed'
+  assert.equal((await f.inspect()).status,'completed')
+  proof.dshTurn++
+  assert.equal((await f.inspect()).code,'NATIVE_RECEIPT_MISMATCH')
+  proof.dshTurn--
+  proof.openTools=1
+  assert.equal((await f.inspect()).status,'running')
+  t.mock.timers.tick(10001)
+  assert.equal((await f.inspect()).status,'unknown')
+  proof.openTools=0
+  proof.phase='cancelled'
+  f.events.at(-1).data.reason.kind='aborted'
+  assert.equal((await f.inspect()).status,'cancelled')
+  delete f.services.historyImport
+  assert.equal((await f.inspect()).status,'running')
+  t.mock.timers.tick(10001)
+  assert.equal((await f.inspect()).status,'unknown')
+})
+
+test('a newly arriving turn blocks stale completion and cannot be cancelled by the previous id',async () => {
+  const f=setup()
+  await f.create(); await f.send(); f.begin(); f.answer(); f.end()
+  f.state.running=true
+  f.agent.status='running'
+  assert.equal((await f.d.cancel(sessionId,requestId)).accepted,false)
+  f.state.running=false
+  const original=f.ctl.events
+  let raced=false
+  f.ctl.events=async (...args)=>{
+    const page=await original(...args)
+    if(!raced){raced=true;f.begin('manual',2)}
+    return page
+  }
+  assert.equal((await f.inspect()).status,'running')
+  assert.equal((await f.inspect()).interference,true)
+  assert.equal((await f.d.cancel(sessionId,requestId)).accepted,false)
+})

@@ -1,0 +1,352 @@
+import {randomUUID} from 'node:crypto'
+import {realpathSync} from 'node:fs'
+import {openJournal} from './journal.mjs'
+import {nativeContract,nativePrompt,nativeReply,nativeProof,verifyHandOff} from './native-contract.mjs'
+import {control,advance,makeRun,roleHash,sessionFor,step,view} from './flow.mjs'
+import {normalize,defaultDraft,activeRoles,check,digest,names,readPlan,controlFromText} from './plan.mjs'
+
+const event=(type,text)=>({type,text})
+const terminal=r=>['cancelled','completed'].includes(r.phase)
+const running=r=>['running','stopping'].includes(r.phase)
+const errorText=e=>String(e?.code||e?.message||'会话操作失败').slice(0,320)
+const visible=(r,id)=>r.originSessionId===id||r.ownerSessionId===id||r.sessions.some(s=>s.id===id)
+function block(r,text) {
+  r.phase='blocked';r.reason=r.interference=text
+  return event('blocked',text)
+}
+export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace,delay=1450,auto=true}) {
+  const profileHash=digest([hostId,workspaceId,root,roleHash,nativeContract])
+  const db=openJournal(directory)
+  const pending=new Map(),starts=new Map(),timers=new Map(),tokens=new Map()
+  let closed=false
+  const list=()=>db.list(workspaceId)
+  function scope(id) {
+    const w=workspace()
+    check(w?.id===workspaceId&&w.path===root&&realpathSync(root)===root,'工作区发生变化')
+    if(id)check(w.sessionIds.includes(id),'任务已移除，需核对')
+  }
+  function stable(r){
+    scope()
+    check(r.profileHash===profileHash&&r.execution==='native','运行环境或协议变化，先核对已有工作')
+    check(digest(readPlan(root,r))===r.planHash,'原计划内容已变，已暂停交接')
+  }
+  function schedule(r,ms=delay) {
+    if(!r||closed||!auto||terminal(r)||r.phase==='blocked'||r.phase==='creating')return
+    clearTimeout(timers.get(r.id))
+    const timer=setTimeout(()=>{timers.delete(r.id);void tick(r.id)},ms)
+    timer.unref?.();timers.set(r.id,timer)
+  }
+  const peek=id=>db.read(id)
+  const safeEdit=(r,fn)=>db.edit(r.id,r.version,fn)
+  const finish=(r,tx,phase,receipt)=>{
+    if(r.actionId){
+      tx.mark(tx.load(r.actionId).phase,phase,receipt)
+      r.actionId=null
+    }
+  }
+  async function preflight(input,caller){
+    const draft=normalize(input)
+    const issues=[],cache=new Map(),actual={}
+    let plan=''
+    try{scope(caller);plan=readPlan(root,draft)}catch(e){issues.push(errorText(e))}
+    for(const role of activeRoles(draft)){
+      const b=draft.roles[role],key=digest(b)
+      if(b.provider==='api'){issues.push(names[role]+' · 该 API 未证明硬性费用上限，不会改用订阅');continue}
+      if(!cache.has(key))cache.set(key,driver.preflight(b))
+      const result=await cache.get(key)
+      if(!result.ok)issues.push(names[role]+' · '+result.code+' · '+b.model+' '+b.effort)
+      else actual[role]=result
+    }
+    const key=digest([draft,caller,digest(plan),actual,profileHash])
+    return {plan,key,draft,actual,ready:!issues.length,issues,execution:'native'}
+  }
+  const pinned=(r,role)=>({...r.roles[role],model:r.actual[role].model})
+  const createRole=async(r,role)=>{
+    const s=sessionFor(r)
+    if(s.native)return s
+    const title='工作流 '+r.id.slice(0,6)+' · '+[s.taskId||s.stageId,s.title.split(' · ').at(-1)].filter(Boolean).join(' · ')
+    const {sessionId}=await driver.create({workspaceId,title,binding:pinned(r,role)})
+    scope(sessionId)
+    check(!r.sessions.some(v=>v.id===sessionId)&&sessionId!==r.originSessionId,'重复的任务身份')
+    Object.assign(s,{id:sessionId,native:true,title})
+    return s
+  }
+  async function start(caller,p,key) {
+    const previous=db.find(key)
+    if(previous){
+      const old=peek(previous)
+      check(old.originSessionId===caller&&old.draftHash===digest(normalize(p.draft)),'启动请求冲突')
+      return {run:view(old)}
+    }
+    const preview=tokens.get(p.previewId)
+    check(preview&&Date.now()-preview.at<600000,'预检已过期')
+    const {plan,key:fresh,draft,ready,actual}=await preflight(p.draft,caller)
+    check(ready&&fresh===preview.key&&!closed,'预检或项目身份已变化，请重新核对')
+    tokens.delete(p.previewId)
+    check(!list().some(r=>!terminal(r)),'本项目已有工作流，请先结束或核对原任务')
+    const initial=makeRun({draft,owner:caller,workspaceId,plan,execution:'native',hostId,profileHash})
+    Object.assign(initial,{phase:'creating',originSessionId:caller,actual})
+    const r=db.create(initial,key)
+    try{
+      const s=await createRole(r,r.mode)
+      const saved=safeEdit(r,next=>{
+        next.ownerSessionId=s.id;next.sessions=[s];next.phase='running'
+        return event('owner',s.title+' 已创建')
+      })
+      schedule(saved,0)
+      return {run:view(saved)}
+    }catch(e){
+      const saved=safeEdit(r,next=>block(next,'总角色创建未确认，请检查左栏任务并结束本次启动。'+errorText(e)))
+      return {run:view(saved)}
+    }
+  }
+  async function unexpected(r,all){
+    const a=r.actionId&&db.load(r.actionId)?.data
+    for(const s of r.sessions){
+      if(!s.native||s.id===a?.sessionId||(!all&&s.id!==r.ownerSessionId))continue
+      scope(s.id)
+      const last=await driver.latest(s.id)
+      if(!last?.requestId||last.requestId===s.lastRequestId)continue
+      const isOwner=s.id===r.ownerSessionId
+      const command=controlFromText(last.text||'')
+      return safeEdit(r,(next,tx)=>{
+        const v=next.sessions.find(x=>x.id===s.id)
+        v.lastRequestId=last.requestId
+        if(isOwner&&['stopAfter','pause','cancel','resume'].includes(command.command)){
+          try{return control(next,command,tx)}catch{}
+        }
+        if(isOwner&&last.text)next.instructions.push(last.text.slice(0,4000))
+        const warning=s.title+' 收到工作流外的输入，已停派。核对该窗口、在途动作和文件后再决定是否重试。'
+        if(next.actionId){
+          const a=tx.load(next.actionId)
+          if(a.phase==='sent'){next.phase='stopping';next.revision++;next.afterStop='blocked';next.interference=warning;next.reason=warning;return event('stopping',warning)}
+          finish(next,tx,'cancelled')
+        }
+        return block(next,warning)
+      })
+    }
+    return null
+  }
+  async function dispatch(r){
+    stable(r)
+    check(r.calls<Math.min(3000,24+r.stages.flatMap(s=>s.tasks).length*18),'达到派发上限')
+    const change=await unexpected(r,true)
+    if(change)return change
+    const role=r.current.role
+    verifyHandOff(root,r)
+    const s=await createRole(r,role)
+    if(closed)return
+    const latest=peek(r.id)
+    if(latest.version!==r.version){
+      // A pause while creating a window must not leave an orphan that can issue a turn.
+      if(!latest.sessions.some(x=>x.key===s.key))return safeEdit(latest,next=>{next.sessions.push(s);return event('created',s.title+' 未派工')})
+      return latest
+    }
+    const prompt=nativePrompt(r)
+    check(prompt.length<=100000,'交接资料过长，请缩小任务范围')
+    const out=safeEdit(r,(next,tx)=>{
+      const actual=next.sessions.find(x=>x.key===s.key)
+      if(!actual)next.sessions.push(s)
+      const [,task]=step(next)
+      if(task)task.status=role
+      ;(actual||s).status='active'
+      tx.enqueue({sessionId:s.id,role,binding:pinned(r,role),prompt,controlVersion:r.revision})
+      return event('queued',s.title+' 待派发')
+    })
+    return send(out)
+  }
+  async function send(r){
+    const {data:a}=db.load(r.actionId)
+    if(closed||r.phase!=='running')return
+    stable(r);scope(a.sessionId)
+    verifyHandOff(root,r)
+    const sent=safeEdit(r,(next,tx)=>{
+      check(next.revision===a.controlVersion,'派工指令过期')
+      tx.mark('queued','sent');next.calls++
+      const s=next.sessions.find(x=>x.id===a.sessionId)
+      s.lastRequestId=a.id
+      return event('sent',s.title+' · '+names[a.role])
+    })
+    const stillCurrent=()=>{
+      const m=peek(r.id)
+      check(!closed&&m.phase==='running'&&m.actionId===a.id&&m.revision===a.controlVersion,'本轮授权已撤回')
+      scope(a.sessionId)
+    }
+    await driver.send({...a,requestId:a.id,authorize:stillCurrent,previousRequestId:r.sessions.find(s=>s.id===a.sessionId)?.lastRequestId??null})
+    return sent
+  }
+  async function reconcile(r) {
+    const record=db.load(r.actionId),a=record.data
+    if(record.phase==='queued')return send(r)
+    const receipt=await driver.inspect(a.sessionId,a.id,a.binding,a.prompt)
+    if(closed||r.version!==peek(r.id).version)return
+    if(['running','waiting','queued'].includes(receipt.status)){
+      if(r.phase==='stopping')await driver.cancel(a.sessionId,a.id)
+      else {
+        const change=await unexpected(r,false)
+        if(change)return change
+        if(receipt.status==='waiting'&&!r.reason)return safeEdit(r,next=>{
+          next.reason=names[a.role]+' 窗口需要处理原生审批或输入'
+          return event('input',next.reason)
+        })
+      }
+      return r
+    }
+    if(receipt.status==='unknown'&&Date.now()-r.updatedAt<10000)return r
+    if(['unknown','interference'].includes(receipt.status)||receipt.interference){
+      return safeEdit(r,(next,tx)=>{
+        tx.mark('sent','unknown',{status:receipt.status})
+        return block(next,names[a.role]+' 回执不明或收到意外操作，禁止自动重发。'+(receipt.code||''))
+      })
+    }
+    const stopping=r.phase==='stopping'||r.revision!==a.controlVersion
+    let answer,proof,problem
+    if(!stopping&&receipt.status==='completed'){
+      try{
+        stable(r)
+        answer=nativeReply(a.role,receipt.text)
+        proof=nativeProof(root,r,a,answer)
+      }catch(e){problem=errorText(e)}
+    }
+    return safeEdit(r,(next,tx)=>{
+      finish(next,tx,'settled',{status:receipt.status,code:receipt.code})
+      next.usage.push({actionId:a.id,role:a.role,...a.binding,status:receipt.status})
+      const s=next.sessions.find(x=>x.id===a.sessionId)
+      s.status='done';next.reason=''
+      if(stopping){
+        if(next.afterStop==='blocked'||receipt.status!=='cancelled')return block(next,next.interference||'停令后回合已结束，请核对现有结果')
+        next.phase=next.afterStop||'paused';next.reason='已核实在途回合停止，继续前请核对工作区'
+        return event(next.phase,next.reason)
+      }
+      if(problem||receipt.status!=='completed')return block(next,problem||names[a.role]+' 回合已中止或失败。'+(receipt.code||receipt.status))
+      const copy=structuredClone(next)
+      try{
+        const result=advance(copy,answer,proof)
+        if(answer.kind==='return'&&a.role==='accept'){
+          const stage=copy.stages.find(x=>x.id===s.stageId)
+          stage.feedback=answer.text
+        }
+        Object.assign(next,copy)
+        if(!next.current&&['completed','paused'].includes(next.phase)&&a.role==='accept'&&!next.finalSummary){
+          next.finalSummary=true
+          next.report='汇报整个项目结果和各阶段决定，标注验证范围、遗留问题。'+(next.mode==='architect'?'逐项解释关键决定的依据。':'不补充原因。')
+          next.current={role:next.mode,stageId:'',taskId:''}
+          if(next.phase==='paused')return result
+          next.phase='running';next.reason=''
+          return event('report','阶段已验收，等待最终总结')
+        }
+        return result
+      }catch(e){return block(next,errorText(e))}
+    })
+  }
+  async function transact(id){
+    const r=peek(id)
+    if(!r||closed||terminal(r)||['creating','blocked'].includes(r.phase))return
+    try{
+      if(!running(r))return await unexpected(r,false)
+      return r.actionId?await reconcile(r):await dispatch(r)
+    }catch(err){
+      const last=peek(id)
+      if(last.version!==r.version&&(!last.actionId||last.phase==='stopping'))return
+      return safeEdit(last,(next,tx)=>{
+        if(next.actionId){
+          const rec=tx.load(next.actionId)
+          if(rec.phase==='queued')finish(next,tx,'cancelled')
+          else if(rec.phase==='sent')tx.mark('sent','unknown')
+        }
+        return block(next,'已停止派工，请核对任务。'+errorText(err))
+      })
+    }
+  }
+  function tick(id) {
+    if(pending.has(id))return pending.get(id)
+    const job=transact(id).catch(()=>{}).finally(()=>{
+      pending.delete(id)
+      if(!closed)schedule(peek(id))
+    })
+    pending.set(id,job);return job
+  }
+  async function rpc(method,p) {
+    const caller=p.sessionId
+    scope(caller)
+    check(p.workspaceId===workspaceId,'工作区不符')
+    if(method==='workflows/list')return {runs:list().filter(r=>visible(r,caller)).map(view)}
+    if(method==='workflows/draft')return {draft:db.draft(workspaceId,caller)||defaultDraft(),execution:'native'}
+    if(method==='workflows/saveDraft'){
+      const draft=normalize(p.draft);db.save(workspaceId,caller,draft);return {draft}
+    }
+    if(method==='workflows/preview'){
+      const {plan,key,...out}=await preflight(p.draft,caller),previewId=randomUUID()
+      if(tokens.size>60)tokens.delete(tokens.keys().next().value)
+      if(out.ready)tokens.set(previewId,{at:Date.now(),key})
+      return {...out,previewId}
+    }
+    if(method==='workflows/start'){
+      check(typeof p.previewId==='string','需要预检')
+      const key=digest([workspaceId,caller,p.previewId])
+      if(!starts.has(key))starts.set(key,start(caller,p,key).finally(()=>starts.delete(key)))
+      return starts.get(key)
+    }
+    const r=peek(p.runId)
+    check(r&&visible(r,caller),'任务不属于本会话')
+    if(method==='workflows/get')return {run:view(r)}
+    check(method==='workflows/control'&&[r.ownerSessionId,r.originSessionId].includes(caller),'请回到总角色窗口')
+    check(Number.isSafeInteger(p.version)&&p.version===r.version,'状态已更新，请刷新后再试')
+    let updated
+    if(p.command==='recheck'||(p.command==='cancel'&&r.phase==='blocked')){
+      check(r.phase==='blocked','仅限待核对运行')
+      if(p.command==='recheck'){
+        check(r.sessions.length&&r.current&&!r.exhausted&&p.confirm===true&&typeof p.text==='string'&&p.text.trim()&&p.text.length<=4000,'核对后请填写重试说明')
+        stable(r)
+      }
+      for(const s of r.sessions){
+        check(await driver.idle(s.id),'执行尚未空闲，禁止重试')
+        s.lastRequestId=(await driver.latest(s.id))?.requestId
+      }
+      if(p.command==='recheck'&&r.actionId){
+        const {phase,data:a}=db.load(r.actionId)
+        if(phase==='unknown'&&r.revision===a.controlVersion){
+          const observed=await driver.inspect(a.sessionId,a.id,a.binding,a.prompt)
+          if(observed.status==='completed'&&!observed.interference){
+            updated=safeEdit(r,(next,tx)=>{
+              tx.mark('unknown','sent')
+              next.phase='running';next.reason='';next.interference=''
+              return event('reconcile','已匹配原任务终态，沿用原回执。'+p.text)
+            })
+            schedule(updated,0)
+            return {run:view(updated)}
+          }
+        }
+      }
+      updated=safeEdit(r,(next,tx)=>{
+        finish(next,tx,'closedByOwner')
+        next.sessions=r.sessions;next.reason='';next.interference=''
+        if(p.command==='cancel'){next.phase='cancelled';return event('cancelled','已核对结束')}
+        next.revision++;next.instructions.push(p.text)
+        next.phase=next.pending?'waiting':'running'
+        if(next.pending)next.pending.revision=next.revision
+        return event('recheck',p.text)
+      })
+    }else{
+      if(terminal(r)&&r.phase==='completed'&&p.command==='instruct')check(!list().some(x=>!terminal(x)),'本项目已有运行中的工作流')
+      updated=safeEdit(r,(m,tx)=>control(m,p,tx))
+    }
+    schedule(updated,0)
+    return {run:view(updated)}
+  }
+  return {rpc,tick,health(){
+    const all=list()
+    return {workspaceId,active:all.filter(x=>!terminal(x)).length,
+      unsettled:all.filter(x=>!!x.actionId).length}
+  },recover(){
+    for(const r of list()){
+      if(r.phase==='creating')safeEdit(r,next=>block(next,'上次创建被打断，请检查任务列表并结束本次启动'))
+      else schedule(r,1000)
+    }
+  },async close(){
+    closed=true
+    for(const t of timers.values())clearTimeout(t)
+    await Promise.allSettled([...pending.values(),...starts.values()])
+    db.close()
+  }}
+}
