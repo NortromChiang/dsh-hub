@@ -1,0 +1,137 @@
+# DSH Hub 升级验收
+
+支持范围以[仓库说明](../../README.md)和[验收记录](../../release/acceptance.json)为准。已登记的 Linux Web Host 是 Mac 桌面的远端执行端。升级 DSH、插件、Codex CLI 或 AGY CLI 前后各跑一遍完整检查，保存两份结果。单独记录未部署、不可达、跳过和失败的环境。
+
+以下命令从包含 `dsh-hub/` 的工程根目录执行。使用 Python 3、Node 24、Git 和本机已核验的依赖。真实路径、主机和账号映射只放在权限为 `0600` 的 `dsh-hub/dsh.local.toml` 与私有存储中，结构见[示例](../../config/dsh.example.toml)。运行日志、候选目录、包缓存和数据备份不提交 Git。
+
+```sh
+umask 077
+export TMPDIR="$PWD/_tmp" PYTHONDONTWRITEBYTECODE=1
+mkdir -p "$TMPDIR"
+export PATH="$TMPDIR/dsh-runtime/node/bin:$PATH"
+hub="$PWD/dsh-hub"
+guard="$hub/scripts/dsh_guard"
+release="$hub/release"
+python3 -B "$hub/scripts/hub_config.py"
+python3 -B "$hub/scripts/check_hub.py" --mac --tests --mobile
+python3 -B "$guard/check.py" --fleet
+python3 -B "$guard/replay.py" --fleet
+```
+
+每条命令都要检查退出码。带 `--fleet` 的命令会访问六个登记的远端，回放会在那里创建和清理临时测试。以上命令不向模型发送任务。
+
+| 入口 | 覆盖范围 |
+| --- | --- |
+| [check_hub.py](../check_hub.py) | 分角色清单、九个包、签名桌面、实装字节、外层四个入口、工作区绑定与远端登记。加 `--tests` 跑脚本、客户端、工作流及回执测试。加 `--candidate` 会跳过日常安装核对，不能用于交付签收。 |
+| [check.py](check.py) | 读取实际 Host 和 CLI，复查本机两工作区、远端配置、历史归属和模型选择器。 |
+| [replay.py](replay.py) | 在临时目录重建 Codingns4DSH，核对安装包与 Linux 锁文件。在真实运行库上回放压缩、历史接手、Plan、附件、权限及选模，附带 [Hub 扩展回放](hub/README.md)。 |
+| [verify.py](verify.py) | 单独核对候选 Mac、Linux 运行库与分角色安装包。 |
+| [deploy.py](deploy.py) | 对已有 Mac 安装执行同卷冷切与回退。不会退出、启动或热加载日常应用。 |
+
+## 工作流与会话选模
+
+输入 `/workflow` 打开工作流草案，检查右栏和默认角色。打开、编辑或取消均不应派发任务。检查两个本地工作区和每个远端项目的授权 `workflows/health`，确认登记的工作区一致，执行模式为 `native` 且 `sessionModels=true`。预检总师、调度、设计、开发、评审、验收各自的订阅、模型和强度。正式预设缺失时应明确提示，不能自动改用默认值。
+
+模型或思考强度只剩默认项时，先核对两类代理隧道及对应 Mac 的登记，再复查 `cli/models` 的预览与实时结果。只有缓存、占位或超时结果均需要继续排查。空白验收会话分别选择两种订阅的具名模型和最低可用档，关闭菜单后重开检查回显，保留日常任务选择。
+
+```sh
+python3 -B "$guard/picker.py" 1 2 3 4 5 6
+python3 -B "$guard/workflows_mac.py" inspect
+python3 -B "$guard/workflows_mac.py" verify
+python3 -B "$guard/workflows_mac.py" audit
+```
+
+`inspect`、`audit` 读取现有桌面数据。只在 `verify` 中启动带合成配置的专用签名 Host，核验连续两次启动、服务注入、CLI RPC 和会话字节。该脚本已禁用旧的切换命令。签名 Host 需要仓库上一级 `scripts/` 中的入口与 [entrypoints](../entrypoints) 一致。入口缺失可能导致历史服务未注册，即使打包已成功。
+
+### 离线样本
+
+```sh
+"$guard/工作流演练.command" --check
+"$guard/工作流演练.command" --exercise
+```
+
+使用专用本地实例，无需订阅登录。`--exercise` 覆盖八任务、暂停与重启恢复。依次用单任务、含返工的多任务、跨阶段场景核对进度、阶段停点和决策记录。工作流启动后在左侧核对协调者与各角色真实会话，设计和开发可共用同一任务窗口。默认只给协调者发指令。用合成任务模拟对子任务的意外输入或停止，状态不明时应提示核对。离线结果与真实模型实测分开记录。
+
+## 新版验收顺序
+
+1. 记录 Mac、两个本地工作区、六个远端的实际版本、运行路径、架构和 CLI 构建号。核验官方来源、更新通道、签名、团队标识、安装包摘要、Linux npm 完整性和锁文件。核对已登记的长连接开关，仅传递白名单字段，禁止复制进程的完整环境。
+2. 在独立候选目录重建。冻结 Codingns4DSH 源码与配套依赖，补齐故障复现测试。只重建当前基线时可以使用以下命令。先把 `modules` 指向已校验的 Codingns 依赖目录，`sandbox` 指向配套沙箱依赖目录。
+
+   ```sh
+   out="$(mktemp -d "$TMPDIR/dsh-rebuild-XXXXXXXX")"
+   python3 -B "$hub/scripts/build.py" "$out/packages" \
+     --node-modules "$modules" --sandbox-dir "$sandbox" --verify
+   ```
+
+3. 候选升级在独立工作树中更新对应版本与清单，变更内容须升版。将 `C` 指向带依赖的冻结源码，`MAC` 指向签名候选 App，`X` 指向 Linux 包内的 `app/node_modules/@deepseek-ai`。`verify.py --manifest` 从脚本所在仓库的 `release/latest/` 读取实包，仅改变清单路径不会改变取包位置。
+
+   ```sh
+   python3 -B "$guard/verify.py" --target 0.3.0-rc.4 --source "$C" \
+     --mac "$MAC" --linux-modules "$X" --manifest "$release/manifest.json"
+   python3 -B "$hub/scripts/check_hub.py" --candidate --mac --tests --mobile
+   ```
+
+4. 用 Computer Use 在隔离桌面完成[桌面实测](#桌面实测)。先测本地，再验收独立远端工作区，逐台核对真实 Linux 上的平台专属项。检查主会话、侧聊、订阅适配、工作区历史、权限和日程。记录每个环境的结果和证据。CLI 或接口变化导致失败时，保留当前工作版本，修复后复测。
+5. 任何切换均须先核对运行中回合、待输入、审批、工具、侧聊、自动任务、日程以及完整队列。已持久化的上下文通知仍算队列内容。存在未结束任务、未决状态、未知记录或近期到期的任务时，保持该 Host 运行并暂缓切换。保留同卷回退点、独立备份及原配置，逐台复查。
+6. 完成逐处回读后重跑开头的完整检查，复核[版本指针](active_releases.py)、[清单](../../release/manifest.json)、[摘要](../../release/SHA256SUMS)和验收记录。所有适用环境通过、确认没有运行引用且回退窗口结束后，按项目约定清理被替换的旧包与旧源码。保留版本、校验摘要、验收证据、工作区和用户资料。不要将私有备份当作构建缓存清理。
+
+### Mac 冷切与回退
+
+仅用于**已有且插件成员相同**的桌面安装。私有设置 `desktop.store` 必须和日常 profile 同卷。检查 `desktop.pnpm_cache` 和 `desktop.pnpm_store` 所指的离线缓存，未配置时默认使用工程的 `_tmp/dsh-runtime/f2/cache` 和用户 pnpm v11 存储。先保留受信任的上一版清单，设置 `previous` 为其绝对路径，`attempt` 为本次独有的简短标识。保留旧 profile 引用的归档和两个版本的清单直到回退窗口结束。
+
+1. `python3 -B "$guard/deploy.py" --previous "$previous" --attempt "$attempt" stage`。核对实际 `file:` 依赖、版本和摘要，将新包复制到私有按摘要分目录的缓存，离线安装并在签名隔离 Host 复验。日常应用保持运行。
+2. 使用相同前缀，分别执行 `backup` 和 `ready`。备份会话、工作区、配置及 SQLite，校验原始队列、回执和工作流。任何一项不一致都要重新核查，严禁强制跳过。
+3. 只有经授权且状态仍满足要求时，人工正常退出应用。再执行同一前缀的 `activate`。就绪凭证有效期十分钟。工具确认进程、数据库句柄和会话锁已释放后进行原子交换，核对原始会话前缀及允许追加的空关闭记录。验证失败时仅在应用仍关闭的条件下交换回原 profile。
+4. 人工重新打开桌面，运行同一前缀的 `audit`，再运行 `check_hub.py --mac`。核对新 Host、配置、日程、会话、数据库、工作流和插件内容。检查异常时保存现场，不反复重启。
+5. 要撤回已切换的插件，用同一组 `--previous` 和 `--attempt` 加 `--rollback`，从 `backup` 开始，依次重做 `ready`、经授权的正常退出、`activate`、人工重开及 `audit`。反向交换沿用最新偏好，不回写旧会话、日程或数据库。回退后按原版清单核验实装，单列其与新发布指针的差异。
+
+### 远端核对
+
+编号按私有配置的 `profile` 映射，不能按侧栏的展示顺序猜测。先核对远端身份、授权、队列和会话状态，再通过该 Host 已验收的部署流程切换。下列命令只负责检查。对暂存实例使用 `--staged` 时，清单父目录名必须匹配远端暂存标识；只暂存插件且沿用原 Host 时另加 `--plugin-only`。
+
+```sh
+python3 -B "$guard/fleet.py" "$release/manifest.json" 1 2 3 4 5 6 --source "$C"
+```
+
+## 分角色验收和历史检索
+
+Mac 与 Web 各用对应的历史和用量包。项目树、手机正文流仅属于 Mac，guest 仅属于远端。每个环境核对包名、版本、SHA-256、实际加载状态与授权工作区。同 Host 下的多个工作区分别核对。回执回放分别选择两个角色，真实 CLI 检查由 `check.py --fleet` 调用 [cli-probe.mjs](cli-probe.mjs)，验证订阅归属、当前与归档历史、正文、续聊预检、错误账号拒绝以及 AGY ACP。无样本、未确认和其他来源单列。
+
+```sh
+for role in mac linux; do
+  DSH_GUARD_ROLE="$role" node --test "$guard/receipt-replay.mjs"
+done
+python3 -B "$guard/search_fleet.py" --offline
+python3 -B "$guard/search_fleet.py" --require-branch 1 2 3 4 5 6
+```
+
+搜索耗时只代表抽样范围。扩展回放的八工作区传输使用夹具，真实桌面搜索与系统通知须另外验证。
+
+## 桌面实测
+
+使用 Computer Use 操作实际签名应用或独立验收界面。记录每步的工作区、时间、动作、预期与可见结果，证据保存在私有目录。仅验证界面时不调用模型。
+
+1. 在隔离项目新建空白会话，选定允许实测的订阅、模型和强度。依次输入 `正文/pla`、`正文。/pla`、`正文 /goa`，检查每种边界只出现一个菜单，选中后保留正文与附件。路径和 URL 不应误触发。取消草稿，不启动长期 Goal。另测 `/workflow` 草案和取消。
+2. 在 Plan 要求生成有随机标记的测试文件。打开计划卡片右上角预览，用「否，输入要求」替换标记。核对旧稿仍在、右栏显示新稿、文件尚未创建。点「是，执行」后读回修订标记，确认已退出 Plan 且只执行一次。过期卡片不可执行。
+3. 打开 `/btw`，检查继承的订阅、模型、强度与同步范围。用合成双色图检查拖入、粘贴、预览和移除。在允许的隔离任务中切换另一订阅，选「仅本次提问」，核对答案、模型标记、主会话和附件状态。失败时保留草稿和图片。
+4. 检查主输入框「状态」、原生「轨迹」、侧聊回执、日程通知和实际投递。让测试会话提出一次选择题，提交非默认项，核对应用内横幅与项目、任务标记。点击已知安全的 HTTPS 链接，验证浏览器地址和页面标题，不重发原任务。
+5. 用测试会话 ID 和本地时间核对系统通知。下例仅适用于实际产生该组事件时。时间格式为 `YYYY-MM-DD HH:MM:SS`，窗口最长两小时。
+
+```sh
+python3 -B "$guard/notification_receipt.py" --session "$test_session" \
+  --start "$start_local" --end "$end_local" --expected 5 --events plan,plan,done,question,done
+```
+
+可加 `--diagnose` 区分系统提交、已展示、被抑制或未确认。支持 `plan`、`done`、`question`、`approval`。只看到内部事件时将系统展示记为未验证。另核对横幅外观和点击跳转。启动期间遇到 HTTP 503，等待同一实例就绪后只读重试。
+
+## 字号与访问验收
+
+在隔离工作区准备一个无业务数据的随机文件，核对默认权限、主框、订阅权限和侧聊设置。保留用户明确指定的模式。先获得一次主会话回复，再让侧聊只读该文件并返回 Markdown，问题中不提供答案。检查标题、列表、加粗、代码节点和主会话游标。已挂载的远端页面修改主窗口字号后，比对正文和侧聊的实测字号、项目树尺寸并还原。
+
+## 手机工作台
+
+`check_hub.py --mobile` 检查手机流插件语法及项目绑定。它不启动日常网关，不验证手机配对、WebRTC、TURN、附件传输或远端实际续聊。Mac 的 `/api/dsh-mobile-stream` 只为明确启用的签名实例提供已授权本地工作区的可见助手正文和用户终端只读快照。私有项目映射缺失、文件权限不符、路径或工作区身份不一致时，不应开放接口。普通桌面启动时接口未启用属于预期行为。
+
+## 真实模型测试的边界
+
+默认用离线夹具、内存回放及只读 RPC。只有获得相应授权后才在独立测试工作区实发。遵守 [smoke_choice](verify.py)，Codex 只用 Terra，AGY 只用 Hydrogen，优先选择明确存在的 `minimal`，其次是 `low`。发送前后都核对真实模型和档位。目录缺失时停止对应测试并记录，禁止自动换用默认模型、其他模型或 API。实发范围不含任何日常任务，不把这些测试限制写入用户的生产预设。
