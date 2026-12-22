@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto'
 import {realpathSync} from 'node:fs'
 import {openJournal} from './journal.mjs'
 import {nativeContract,nativePrompt,nativeReply,nativeProof,verifyHandOff} from './native-contract.mjs'
+import {mediated,profileFor} from './adjudication.mjs'
 import {control,advance,makeRun,roleHash,sessionFor,activateStep,step,view as publicRun} from './flow.mjs'
 import {normalize,defaultDraft,activeRoles,check,digest,names,readPlan,controlFromText} from './plan.mjs'
 
@@ -15,7 +16,7 @@ const withinLimit=r=>r.calls<Math.min(3000,24+r.stages.flatMap(s=>s.tasks).lengt
 // Only a settled return at the automatic limit can be extended. Keep the counters:
 // the next return for this target must stop again, even after a restart.
 function reworkOffer(r){
-  if(r.phase!=='blocked'||r.exhausted!==true||r.actionId||r.pending||!withinLimit(r))return
+  if(mediated(r)||r.phase!=='blocked'||r.exhausted!==true||r.actionId||r.pending||!withinLimit(r))return
   const [stage,task]=step(r)
   if(!task)return
   const whole=r.current.role==='design'
@@ -57,13 +58,13 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
   }
   function stable(r){
     scope()
-    check(r.profileHash===profileHash&&r.execution==='native','运行环境或协议变化，先核对已有工作')
+    check(r.profileHash===profileFor(r,profileHash)&&r.roleHash===roleHash&&r.execution==='native','运行环境或协议变化，先核对已有工作')
     check(digest(readPlan(root,r))===r.planHash,'原计划内容已变，已暂停交接')
   }
   const verifyInput=r=>{
     // Before the first repair turn, even a declared path must still match the
     // rejected snapshot. A resumed developer may already have edited it.
-    const source=r.repair&&!r.repair.started?r.repair:r.reworkSource
+    const source=r.adjudication||(r.repair&&!r.repair.started?r.repair:r.reworkSource)
     verifyHandOff(root,source?{...r,current:source}:r)
   }
   async function authorizeRework(r,p){
@@ -246,7 +247,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
       const m=peek(r.id)
       check(!closed&&m.phase==='running'&&m.actionId===a.id&&m.revision===a.controlVersion,'本轮授权已撤回')
       scope(a.sessionId)
-      if(m.reworkSource){stable(m);verifyInput(m)}
+      if(m.reworkSource||m.adjudication){stable(m);verifyInput(m)}
       if(r.repair&&!r.repair.started){stable(m);verifyInput(r)}
     }
     await driver.send({...a,requestId:a.id,authorize:stillCurrent,previousRequestId:r.sessions.find(s=>s.id===a.sessionId)?.lastRequestId??null})
@@ -309,20 +310,27 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
       const copy=structuredClone(next)
       try{
         const result=advance(copy,answer,proof)
-        if(answer.kind==='return'&&a.role==='accept'){
+        // A too-large handoff must leave the sender in place to shorten its
+        // receipt. Never truncate a finding or start a partial repair.
+        if(copy.adjudication||(answer.kind==='adjudicate'&&copy.repair))
+          check(nativePrompt(copy).length<=100000,'交接资料过长，请原角色精简回执，保留全部意见和依据')
+        if(!mediated(copy)&&answer.kind==='return'&&a.role==='accept'){
           const stage=copy.stages.find(x=>x.id===s.stageId)
           stage.feedback=answer.text
         }
         Object.assign(next,copy)
-        if(!next.current&&['completed','paused'].includes(next.phase)&&(a.role==='accept'||proof?.repairRole==='accept')&&!next.finalSummary){
+        if(!next.current&&['completed','paused'].includes(next.phase)&&
+          (a.role==='accept'||proof?.repairRole==='accept'||r.adjudication?.role==='accept')&&!next.finalSummary){
           next.finalSummary=true
           const repairs=next.stages.some(s=>s.repair||s.tasks.some(t=>t.repair))
           next.report='汇报整个项目结果和各阶段决定，标注验证范围、遗留问题。'+(next.mode==='architect'?'逐项解释关键决定的依据。':'不补充原因。')+
+            (mediated(next)?'依据 independentPasses 仅列独立通过的项目。overruled 单列为总师裁定放行，说明采纳和驳回的理由。':'')+
             (repairs?'依据 independentPasses 列明实际通过的评审和验收。逐项注明 repairedWithoutRecheck 中的任务已修复、未复审，阶段已修复、未复验。阶段修复结果以 stageRepairs 为准。':'')
           next.current={role:next.mode,stageId:'',taskId:''}
           if(next.phase==='paused')return result
           next.phase='running';next.reason=''
-          return event('report',proof?.repairRole==='accept'?'阶段已修复、未复验，等待最终总结':'阶段已验收，等待最终总结')
+          return event('report',r.adjudication?.role==='accept'?'总师裁定放行，等待最终总结':
+            proof?.repairRole==='accept'?'阶段已修复、未复验，等待最终总结':'阶段已验收，等待最终总结')
         }
         return result
       }catch(e){return block(next,errorText(e))}

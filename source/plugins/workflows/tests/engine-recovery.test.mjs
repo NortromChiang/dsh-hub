@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs'
+import {chmodSync,mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {openEngine} from '../src/engine.mjs'
@@ -242,4 +242,29 @@ test('the isolated driver sees its stage active while design is still in flight'
   await engine.tick(id)
   await engine.tick(id)
   assert.deepEqual(observed,[['pending','pending'],['running','pending']])
+})
+
+test('an altered isolated stage cannot be released by a pending architect decision',async t=>{
+  const {open}=fixture(t)
+  const e=open({providerFactory:options=>{
+    const normal=offline({...options,delay:0})
+    return {...normal,dispatch(a,r){
+      const row={text:'可选项',reason:'可读性建议'}
+      if(a.binding.role==='accept')return packet(a,{...row,kind:'return',items:[{...row,id:'R1',required:false}]})
+      if(r.adjudication){
+        const file=join(r.evidence.at(-1).path,'sum.mjs')
+        chmodSync(r.evidence.at(-1).path,0o700)
+        chmodSync(file,0o600)
+        writeFileSync(file,'changed during adjudication')
+        return packet(a,{kind:'adjudicate',text:'不采用',reason:'超出本次范围',returnId:r.adjudication.returnId,
+          rulings:[{id:'R1',decision:'dismiss',reason:'超出范围'}]})
+      }
+      return normal.dispatch(a,r)
+    }}
+  }})
+  let r=await create(e,{text:'求和 A1'})
+  for(let n=0;n<10&&r.phase==='running';n++)r=await e.tick(r.id)
+  assert.equal(r.phase,'blocked')
+  assert.match(r.reason,/候选文件已变化/)
+  assert.equal(r.stages[0].ruling,undefined)
 })

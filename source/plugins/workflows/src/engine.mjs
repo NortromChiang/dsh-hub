@@ -6,6 +6,7 @@ import {openGuard} from '../guard/index.mjs'
 import {openJobs} from '../guard/jobs.mjs'
 import {createHostAdapter} from '../adapter/index.mjs'
 import {normalize,defaultDraft,activeRoles,readPlan,check,digest,names} from './plan.mjs'
+import {profileFor,mediated} from './adjudication.mjs'
 import {advance,makeRun,roleHash,sessionFor,control,validateReply,view,message,activateStep} from './flow.mjs'
 import {openJournal} from './journal.mjs'
 import {synthetic,verifySynthetic,syntheticTask} from './smoke.mjs'
@@ -33,7 +34,7 @@ export function openEngine({directory,profile,ctx,delay,providerFactory,auto=tru
   function current(action){
     const r=db.read(action.runId)
     return !closing && r?.phase==='running'&&r.actionId===action.id&&db.load(action.id)?.phase==='sent'
-      && r.profileHash===profileHash && r.workspaceId===workspaceId && r.revision===action.controlVersion
+      && r.profileHash===profileFor(r,profileHash) && r.workspaceId===workspaceId && r.revision===action.controlVersion
   }
   const options={directory:join(directory,'adapter'),guard,profile,verify:current}
   const provider=providerFactory?providerFactory(options):execution==='isolated'?offline({guard,delay}):createHostAdapter(ctx,options)
@@ -46,7 +47,7 @@ export function openEngine({directory,profile,ctx,delay,providerFactory,auto=tru
   function integrity(r){
     scope(r)
     verifySynthetic(profile,r)
-    check(r.profileHash===profileHash&&r.roleHash===roleHash&&r.execution===execution,'运行配置已变化，停止并核对')
+    check(r.profileHash===profileFor(r,profileHash)&&r.roleHash===roleHash&&r.execution===execution,'运行配置已变化，停止并核对')
     check(realpathSync(root)===root && digest(readPlan(root,r))===r.planHash,'计划或工作区已变化，请重新确认')
   }
   async function preview(input,owner){
@@ -127,6 +128,7 @@ export function openEngine({directory,profile,ctx,delay,providerFactory,auto=tru
         check(receipt.provider===a.binding.provider&&receipt.model===a.binding.model&&receipt.effort===a.binding.effort,'实际提供方、模型或思考档不符')
         if(receipt.nativeSessionId)guard.bindAlias(a.binding.sessionId,receipt.nativeSessionId)
         result=validateReply(a.binding.role,receipt.text)
+        if(mediated(r)&&(result.kind==='return'||r.adjudication))material(r,directory)
         if(synthetic(profile))check(!['return','question'].includes(result.kind),'当前合成验收已停止，不自动追加回合')
         if(record.phase==='sent'&&['submit','pass'].includes(result.kind)){
           // File creation and checking are a second side effect. Never repeat
@@ -254,7 +256,7 @@ export function openEngine({directory,profile,ctx,delay,providerFactory,auto=tru
   function recover(){
     for(const r of db.list(workspaceId)){
       if(!['running','stopping'].includes(r.phase))continue
-      if(r.profileHash!==profileHash){db.edit(r.id,r.version,r=>blocked(r,'配置变化，等待核对'));continue}
+      if(r.profileHash!==profileFor(r,profileHash)){db.edit(r.id,r.version,r=>blocked(r,'配置变化，等待核对'));continue}
       if(auto&&r.actionId)void tick(r.id)
       else schedule(r)
     }

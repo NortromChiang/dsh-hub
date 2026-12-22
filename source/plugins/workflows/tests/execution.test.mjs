@@ -42,7 +42,14 @@ for(const mode of ['architect','dispatcher'])test(mode+' CSV rejection, zero-col
   assert.equal(r.stages[0].tasks[0].revision,2)
   assert.equal(r.decisions[1].role,mode==='architect'?'architect':'design')
   assert.equal(!!r.decisions[1].reason,mode==='architect')
-  assert.deepEqual(r.evidence.map(p=>p.exitCode),mode==='dispatcher'?[1,0,0,0,0]:[1,0,0,0,0,0])
+  assert.deepEqual(r.evidence.map(p=>p.exitCode),[1,0,0,0,0])
+  if(mode==='architect'){
+    const task=r.stages[0].tasks[0]
+    assert.equal(task.status,'repaired')
+    assert.deepEqual(task.ruling.rulings.map(x=>x.decision),['adopt','dismiss'])
+    assert.match(task.feedback,/跳过空字段/)
+    assert.doesNotMatch(task.feedback,/制表符/)
+  }
   assert.match(readFileSync(join(r.evidence.at(-1).path,'csv.mjs'),'utf8'),/filter/)
   assert.equal(r.evidence.every(p=>!p.path.startsWith(project+'/')),true)
 })

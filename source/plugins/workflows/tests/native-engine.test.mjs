@@ -103,6 +103,24 @@ async function fixture(t,options={}) {
     tick,stage,dispatch,settle,last,restart,db,control,start,health:()=>engine.health()}
 }
 
+// Reopen an actual 0.2.3-shaped journal. A new draft cannot opt into old routing.
+async function legacyArchitect(t,options={}) {
+  const f=await fixture(t,{...options,mode:'architect'})
+  const db=new DatabaseSync(join(f.root,'../journal/runs.sqlite'))
+  try {
+    const run=JSON.parse(db.prepare('SELECT data FROM runs WHERE id=?').get(f.runId).data)
+    delete run.reworkPolicy
+    run.roleHash='85fd657a3637d91ff0cf5834a815694be1bf1cc94c031b6efb37379199d5d434'
+    const contract='63bdc5c53c3cb68c9b965929960282511cbb320962b3cf6a5896d295fa3a3e54'
+    run.profileHash=digest([run.hostId,run.workspaceId,f.root,run.roleHash,contract])
+    db.prepare('UPDATE runs SET data=? WHERE id=?').run(JSON.stringify(run),run.id)
+  } finally {db.close()}
+  await f.restart()
+  f.run=await f.get()
+  assert.equal(f.run.reworkPolicy,undefined)
+  return f
+}
+
 test('architect dispatch, escalation and two milestones share only the intended task windows',async t=>{
   const f=await fixture(t,{text:'实现 A1 B1',stopAfter:'A'})
   const owner=f.run.ownerSessionId
@@ -487,8 +505,8 @@ test('a denied command environment blocks the same role without accepting or ret
   assert.equal(f.sent.filter(x=>x.role==='develop').length,1)
 })
 
-test('returned evidence survives a restart, a revised candidate and a second task without leaking across scopes',async t=>{
-  const f=await fixture(t,{text:'A1 A2 B1'})
+test('legacy returned evidence survives a restart, a revised candidate and a second task without leaking across scopes',async t=>{
+  const f=await legacyArchitect(t,{text:'A1 A2 B1'})
   await f.stage('architect','dispatch')
   await f.stage('design','plan')
   f.write('out','v1')
@@ -584,7 +602,7 @@ test('the first in-flight design activates only its stage, even before its first
 })
 
 async function exhaustReview(t,repeat=false){
-  const f=await fixture(t)
+  const f=await legacyArchitect(t)
   await f.stage('architect','dispatch')
   await f.stage('design','plan')
   const rounds=repeat?2:3
@@ -644,8 +662,8 @@ test('an owner can authorize one more task revision, never a pass or a fresh aut
   assert.equal(done.evidence.at(-1).role,'accept')
 })
 
-test('one more stage revision must redesign and review every task and pass independent acceptance',async t=>{
-  const f=await fixture(t,{mode:'architect',text:'A1 A2'})
+test('one more legacy stage revision must redesign and review every task and pass independent acceptance',async t=>{
+  const f=await legacyArchitect(t,{text:'A1 A2'})
   await f.stage('architect','dispatch')
   for(let round=1;round<=5;round++){
     for(const id of ['A1','A2']){
@@ -825,6 +843,257 @@ test('a long reply error explains how to resubmit only the receipt and cannot ad
   assert.equal(next.current.role,'review')
 })
 
+const requiredItem={id:'R1',text:'原始意见：补齐边界',reason:'原始依据：空输入触发错误',required:true}
+const optionalItem={id:'R2',text:'改成全局缓存',reason:'建议跨请求共享',required:false}
+const findings=(items=[requiredItem,optionalItem])=>({
+  text:'未经筛选的结论',reason:'原始依据：'+'复现'.repeat(250)+'末尾信息',items
+})
+const adopt={id:'R1',decision:'adopt',reason:'符合验收条件',instruction:'处理空输入并验证'}
+const dismiss={id:'R2',decision:'dismiss',reason:'缓存与隔离要求冲突'}
+const ruling=(returnId,rulings=[adopt,dismiss])=>({
+  text:'总师内部结论',reason:'总师裁决依据',returnId,rulings
+})
+
+async function submitTask(f,id='A1'){
+  await f.stage('design','plan')
+  f.write(id,'original')
+  await f.stage('develop','submit',{paths:[id]})
+  return f.last().sessionId
+}
+
+async function requestRuling(f,gate,items,stop=false){
+  const state=await f.stage(gate,'return',findings(items))
+  const source=f.last()
+  const {stage,task}=source.context
+  const group=state.stages.find(s=>s.id===stage)
+  const target=task?group.tasks.find(t=>t.id===task):group
+  assert.equal(state.phase,stop?'paused':'running',state.reason)
+  assert.equal(target.status,'adjudicating')
+  assert.equal(target.attempts??0,0)
+  assert.equal(target.feedback,undefined)
+  assert.deepEqual(state.current,{role:'architect',stageId:'',taskId:''})
+  assert.equal(state.adjudication.returnId,source.id)
+  assert.equal(state.adjudication.role,gate)
+  assert.equal(state.adjudication.stageId,stage)
+  assert.equal(state.adjudication.taskId,task)
+  assert.deepEqual(state.adjudication.items,items)
+  await f.restart()
+  if(stop){
+    assert.equal((await f.tick()).phase,'paused')
+    assert.equal(f.last(),source)
+    await f.control('resume')
+  }
+  const turn=await f.dispatch('architect')
+  assert.equal(turn.sessionId,f.run.ownerSessionId)
+  assert.equal(turn.context.operation,'adjudicate')
+  assert.equal(turn.context.adjudication.returnId,source.id)
+  assert.deepEqual(turn.context.adjudication.items,items)
+  return source.id
+}
+
+test('architect filters each return, pauses at the correct boundary and keeps repair questions in their original sessions',async t=>{
+  const f=await fixture(t,{text:'A1 A2',stopAfter:'A1'})
+  assert.equal(f.run.reworkPolicy,'architect-once')
+  await f.stage('architect','dispatch')
+  const first=await submitTask(f)
+  for(const gate of ['review','accept']){
+    const stage=gate==='accept'
+    let developer=first
+    if(stage){
+      developer=await submitTask(f,'A2')
+      await f.stage('review','pass')
+      await f.control('stopAfter',{target:'A'})
+    }
+    const source=await requestRuling(f,gate,[requiredItem,optionalItem],stage)
+    const judge=f.last()
+    const decision=ruling(source)
+    await f.restart()
+    const ready=await f.settle(receipt('adjudicate',decision))
+    assert.equal(ready.phase,'running',ready.reason)
+    assert.equal(ready.current.role,'develop')
+    assert.equal(ready.repair.rulingId,judge.id)
+    assert.equal(ready.repair.returnId,source)
+    const target=stage?ready.stages[0]:ready.stages[0].tasks[0]
+    assert.equal(target.attempts,1)
+    assert.equal(target.ruling.actionId,judge.id)
+    assert.equal(target.ruling.returnId,source)
+    assert.deepEqual(target.ruling.rulings,decision.rulings)
+    await f.restart()
+    await f.stage('develop','question',{text:'是否保留零值？',recommendation:'保留零值'})
+    assert.equal(f.last().sessionId,developer)
+    await f.stage('architect','answer',{text:'保留零值'})
+    assert.equal(f.last().sessionId,f.run.ownerSessionId)
+    assert.equal(f.last().context.operation,'answer')
+    const repair=await f.dispatch('develop')
+    assert.equal(repair.sessionId,developer)
+    assert.equal(repair.context.answer.decision.text,'保留零值')
+    assert.equal(repair.context.repair.rulingId,judge.id)
+    if(stage)assert.deepEqual(repair.context.stageResults.map(t=>t.id),['A1','A2'])
+    for(const turn of f.sent.filter(a=>a.role==='develop'&&a.context.repair?.role===gate)){
+      assert.match(stage?turn.context.stageFeedback:turn.context.feedback,/处理空输入并验证/)
+      assert.equal(turn.context.returnHistory,undefined)
+      assert.equal(turn.context.latestReturnBasis,undefined)
+    }
+    f.write('A1',stage?'integrated':'fixed')
+    const result=await f.settle(receipt('submit',{paths:['A1']}))
+    const item=stage?result.stages[0]:result.stages[0].tasks[0]
+    assert.equal(item.status,'repaired',result.reason)
+    assert.equal(item.attempts,1)
+    assert.equal(item.repair.rulingId,judge.id)
+    assert.equal(item.repair.submissionId,repair.id)
+    assert.equal(item[gate],undefined)
+    if(!stage){
+      assert.equal(result.phase,'paused')
+      assert.equal(result.current.taskId,'A2')
+      await f.control('resume')
+    }
+  }
+  for(const turn of f.sent.filter(a=>['design','develop'].includes(a.role)))
+    assert.doesNotMatch(turn.prompt,/未经筛选|原始意见|原始依据|末尾信息|缓存|跨请求共享|总师内部结论|总师裁决依据/)
+  const done=await f.stage('architect','report')
+  assert.equal(done.phase,'completed')
+  assert.deepEqual(done.stages[0].tasks.map(t=>t.status),['repaired','passed'])
+  assert.deepEqual(f.last().context.independentPasses,{review:['A2'],accept:[]})
+  assert.deepEqual(f.last().context.repairedWithoutRecheck,['A1','A'])
+  assert.equal(f.last().context.stageRepairs[0][0],'A')
+  assert.equal(f.sent.filter(a=>a.role==='review').length,2)
+  assert.equal(f.sent.filter(a=>a.role==='accept').length,1)
+  assert.equal(f.sent.filter(a=>a.context.operation==='adjudicate').length,2)
+  assert.ok(f.db().outbox.every(a=>a.phase==='settled'))
+})
+
+test('overruled task and stage advance without spending repairs or claiming independent passes',async t=>{
+  const f=await fixture(t,{stopAfter:'A1'})
+  await f.stage('architect','dispatch')
+  await submitTask(f)
+  for(const gate of ['review','accept']){
+    const source=await requestRuling(f,gate,[optionalItem])
+    const actionId=f.last().id
+    const state=await f.settle(receipt('adjudicate',ruling(source,[dismiss])))
+    const target=gate==='review'?state.stages[0].tasks[0]:state.stages[0]
+    assert.equal(target.status,'overruled',state.reason)
+    assert.equal(target.ruling.actionId,actionId)
+    assert.equal(target.ruling.returnId,source)
+    assert.equal(target.attempts??0,0)
+    assert.equal(target[gate],undefined)
+    assert.equal(target.repair,undefined)
+    if(gate==='review'){
+      assert.equal(state.phase,'paused')
+      assert.equal(state.current.role,'accept')
+      await f.control('resume')
+    }
+  }
+  await f.restart()
+  const done=await f.stage('architect','report')
+  assert.equal(done.phase,'completed')
+  assert.deepEqual(f.last().context.overruled,['A1','A'])
+  assert.deepEqual(f.last().context.independentPasses,{review:[],accept:[]})
+  assert.deepEqual(done.evidence.map(p=>p.role),['develop'])
+  assert.equal(f.sent.filter(a=>a.role==='develop').length,1)
+})
+
+test('one recovered architect receipt adopts all required items in a single repair',async t=>{
+  const f=await fixture(t)
+  await f.stage('architect','dispatch')
+  await submitTask(f)
+  const source=await requestRuling(f,'review',[requiredItem,{...optionalItem,required:true}])
+  const judge=f.last()
+  const decision=ruling(source,[adopt,{...adopt,id:'R2',instruction:'增加并发用例'}])
+  const held=await f.settle({status:'interference'})
+  assert.equal(held.phase,'blocked')
+  await f.restart()
+  f.answers.set(judge.id,receipt('adjudicate',decision))
+  await f.control('recheck',{confirm:true,text:'核对总师原始回执'})
+  const state=await f.tick()
+  assert.equal(state.repair.rulingId,judge.id)
+  assert.equal(f.sent.filter(a=>a.context.operation==='adjudicate').length,1)
+  const repair=await f.dispatch('develop')
+  for(const {instruction} of decision.rulings)assert.ok(repair.context.feedback.includes(instruction))
+  f.write('A1','fixed')
+  await f.settle(receipt('submit',{paths:['A1']}))
+  await f.stage('accept','pass')
+  const done=await f.stage('architect','report')
+  assert.equal(done.phase,'completed')
+  assert.equal(done.stages[0].tasks[0].attempts,1)
+  assert.equal(f.sent.filter(a=>a.role==='develop').length,2)
+  assert.deepEqual(f.last().context.independentPasses,{review:[],accept:['A']})
+})
+
+test('architect cannot omit, duplicate, invent or waive required findings, or answer the wrong return',async t=>{
+  const f=await fixture(t)
+  await f.stage('architect','dispatch')
+  await submitTask(f)
+  const source=await requestRuling(f,'review',[requiredItem,optionalItem])
+  const decision=ruling(source)
+  for(const fields of [
+    {kind:'answer'},{kind:'dispatch'},{returnId:'other'},{rulings:[adopt]},
+    {rulings:[adopt,adopt]},{rulings:[adopt,dismiss,{...dismiss,id:'R3'}]},
+    {rulings:[{...dismiss,id:'R1'},dismiss]},{rulings:[{...adopt,instruction:' '},dismiss]},
+    {rulings:[adopt,{...dismiss,reason:''}]}
+  ]){
+    const held=await f.settle(receipt('adjudicate',{...decision,...fields}))
+    assert.equal(held.phase,'blocked',JSON.stringify(fields))
+    assert.equal(held.adjudication.returnId,source)
+    assert.equal(held.stages[0].tasks[0].attempts,0)
+    assert.equal(held.stages[0].tasks[0].ruling,undefined)
+    assert.equal(held.reworkOffer,undefined)
+    await f.control('recheck',{confirm:true,text:'请更正本次裁决回执'})
+    assert.equal((await f.dispatch('architect')).context.adjudication.returnId,source)
+  }
+  const valid=await f.settle(receipt('adjudicate',decision))
+  assert.equal(valid.stages[0].tasks[0].attempts,1)
+  assert.equal(valid.current.role,'develop')
+  assert.equal(f.sent.filter(a=>a.role==='develop').length,1)
+})
+
+test('architect returns need identifiable findings with explicit requirements',async t=>{
+  const f=await fixture(t)
+  await f.stage('architect','dispatch')
+  await submitTask(f)
+  for(const items of [undefined,[],[requiredItem,requiredItem],[{...requiredItem,required:undefined}],
+    [{...requiredItem,required:'false'}],[{...requiredItem,reason:' '}]]){
+    const held=await f.stage('review','return',{...findings(),items})
+    assert.equal(held.phase,'blocked',JSON.stringify(items))
+    assert.equal(held.current.role,'review')
+    assert.equal(held.stages[0].tasks[0].attempts,0)
+    await f.control('recheck',{confirm:true,text:'请补交原评审的结构化意见'})
+  }
+  assert.equal(f.sent.filter(a=>a.role==='architect').length,1)
+  assert.equal(f.sent.filter(a=>a.role==='develop').length,1)
+})
+
+for(const gate of ['review','accept'])test('architect '+gate+' binds the candidate through adjudication and repair',async t=>{
+  for(const at of ['return','before-ruling','during-ruling','before-repair','unchanged']){
+    const f=await fixture(t)
+    await f.stage('architect','dispatch')
+    await submitTask(f)
+    if(gate==='accept')await f.stage('review','pass')
+    const source=await f.dispatch(gate)
+    if(at==='return')f.write('A1','external')
+    let state=await f.settle(receipt('return',findings()))
+    if(at==='before-ruling'){
+      f.write('A1','external')
+      state=await f.tick()
+    }else if(at!=='return'){
+      await f.dispatch('architect')
+      if(at==='during-ruling')f.write('A1','external')
+      state=await f.settle(receipt('adjudicate',ruling(source.id)))
+      if(at==='before-repair'){
+        f.write('A1','external')
+        state=await f.tick()
+      }else if(at==='unchanged'){
+        state=await f.stage('develop','submit',{paths:['A1']})
+      }
+    }
+    assert.equal(state.phase,'blocked',at)
+    assert.match(state.reason,at==='unchanged'?/修复/:/交付文件已变化/)
+    assert.equal(f.sent.filter(a=>a.role==='develop').length,at==='unchanged'?2:1)
+    assert.equal(state.reworkOffer,undefined)
+    await f.restart()
+    assert.equal((await f.tick()).phase,'blocked')
+  }
+})
+
 test('dispatcher repairs each return once and preserves distinct evidence, stops and the final report',async t=>{
   const f=await fixture(t,{mode:'dispatcher',text:'A1 A2 B1',stopAfter:'A1'})
   await f.stage('dispatcher','dispatch')
@@ -952,4 +1221,80 @@ test('a change during a stage stop is not credited to the integration repair',as
   assert.equal(blocked.phase,'blocked')
   assert.match(blocked.reason,/交付文件已变化/)
   assert.equal(f.sent.length,5)
+})
+
+test('developer escalates midway without submitting, restarting its work or spending a repair',async t=>{
+  const f=await fixture(t,{text:'A1 B1'})
+  await f.stage('architect','dispatch')
+  await f.stage('design','plan',{text:'保持接口兼容'})
+  const dev=await f.dispatch('develop')
+  f.write('draft','partial')
+  const ask=await f.settle(receipt('question',{text:'B1 使用旧字段吗？',reason:'找到两个旧调用方',recommendation:'保留兼容层'}))
+  assert.equal(ask.evidence.length,0)
+  assert.equal(ask.stages[0].tasks[0].attempts,0)
+  await f.restart()
+  const judge=await f.dispatch('architect')
+  assert.equal(judge.sessionId,f.run.ownerSessionId)
+  assert.equal(judge.context.design.text,'保持接口兼容')
+  assert.equal(judge.context.question.from.role,'develop')
+  assert.equal(judge.context.question.reason,'找到两个旧调用方')
+  await f.settle(receipt('answer',{text:'保留旧字段并加回归测试'}))
+  const resume=await f.dispatch('develop')
+  assert.equal(resume.sessionId,dev.sessionId)
+  assert.equal(resume.context.answer.decision.text,'保留旧字段并加回归测试')
+  f.write('draft','final')
+  await f.settle(receipt('submit',{paths:['draft']}))
+  const review=await f.dispatch('review')
+  await f.settle(receipt('question',{text:'兼容要求是什么？',recommendation:'保留'}))
+  await f.stage('architect','answer',{text:'仅供评审核对兼容要求'})
+  assert.equal((await f.dispatch('review')).sessionId,review.sessionId)
+  await f.settle(receipt('pass',{text:'评审保密标记'}))
+  const accept=await f.dispatch('accept')
+  await f.settle(receipt('question',{text:'本阶段需实测吗？',recommendation:'复测'}))
+  await f.stage('architect','answer',{text:'仅供验收复测'})
+  assert.deepEqual(f.last().context.stageResults[0].paths,['draft'])
+  assert.equal((await f.dispatch('accept')).sessionId,accept.sessionId)
+  const next=await f.settle(receipt('pass'))
+  assert.equal(next.stages[0].tasks[0].attempts,0)
+  await f.stage('design','plan')
+  assert.doesNotMatch(f.last().prompt,/仅供评审|仅供验收|评审保密标记/)
+  assert.doesNotMatch((await f.dispatch('develop')).prompt,/仅供评审|仅供验收|评审保密标记/)
+})
+
+test('the same developer receives only the current repair order at a subsequent stage return',async t=>{
+  const f=await fixture(t)
+  await f.stage('architect','dispatch')
+  const dev=await submitTask(f)
+  for(const gate of ['review','accept']){
+    const source=await requestRuling(f,gate,[requiredItem])
+    const instruction=gate==='review'?'先补任务内用例':'只修兼容性'
+    await f.settle(receipt('adjudicate',ruling(source,[{...adopt,instruction}])))
+    const fix=await f.dispatch('develop')
+    assert.equal(fix.sessionId,dev)
+    assert.ok(fix.prompt.includes(instruction))
+    if(gate==='accept')assert.doesNotMatch(fix.prompt,/先补任务内用例/)
+    f.write('A1',gate)
+    await f.settle(receipt('submit',{paths:['A1']}))
+  }
+  const run=await f.stage('architect','report')
+  assert.equal(run.phase,'completed')
+  assert.equal(run.stages[0].tasks[0].attempts,1)
+  assert.equal(run.stages[0].attempts,1)
+})
+
+test('an oversized return is held with its sender instead of truncating findings for the architect',async t=>{
+  const f=await fixture(t,{text:'A1 '+'文'.repeat(23990)})
+  await f.stage('architect','dispatch')
+  await f.stage('design','plan',{text:'计'.repeat(7999)})
+  f.write('out','sample')
+  await f.stage('develop','submit',{text:'实'.repeat(1500),paths:['out']})
+  await f.stage('review','question',{text:'需覆盖什么？',recommendation:'正常场景'})
+  await f.stage('architect','answer',{text:'场'.repeat(600),reason:'审'.repeat(400)})
+  const item={...optionalItem,reason:'长'.repeat(62300)}
+  const blocked=await f.stage('review','return',findings([item]))
+  assert.equal(blocked.phase,'blocked')
+  assert.match(blocked.reason,/精简回执/)
+  assert.equal(blocked.current.role,'review')
+  assert.equal(blocked.stages[0].tasks[0].attempts,0)
+  assert.equal(blocked.adjudication,undefined)
 })

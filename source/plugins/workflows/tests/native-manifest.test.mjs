@@ -7,11 +7,13 @@ import {advance,makeRun} from '../src/flow.mjs'
 import {digest,normalize} from '../src/plan.mjs'
 import {nativePrompt,nativeProof,nativeReply,verifyHandOff} from '../src/native-contract.mjs'
 
-function checkout(t,text='A1 A2'){
+function checkout(t,text='A1 A2',legacy=false){
   const root=realpathSync(mkdtempSync(join(tmpdir(),'workflow-manifest-')))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
   const run=makeRun({draft:normalize({text}),owner:'owner',workspaceId:'work',
     plan:text,execution:'native',hostId:'host',profileHash:'fixture'})
+  // These tests reproduce the pre-adjudication review and resubmission protocol.
+  if(legacy)delete run.reworkPolicy
   const write=(name,value)=>writeFileSync(join(root,name),value)
   let id=0
   function reply(kind,fields={}){
@@ -48,7 +50,7 @@ test('a later task cannot silently adopt unrelated edits to a prior delivery',t=
 })
 
 test('review rework preserves unchanged files, including those in the rejected candidate',t=>{
-  const {write,reply}=checkout(t,'A1')
+  const {write,reply}=checkout(t,'A1',true)
   write('first','aaa')
   write('second','bbb')
   const rejected=reply('submit',{paths:['first','second']})
@@ -63,7 +65,7 @@ test('review rework preserves unchanged files, including those in the rejected c
 })
 
 test('a review with empty path lists returns to development and requires a fresh review and acceptance',t=>{
-  const {write,reply,run,context}=checkout(t,'L0a')
+  const {write,reply,run,context}=checkout(t,'L0a',true)
   const empty={paths:[],deletedPaths:[]}
   const hint=/仅开发的 kind=submit 回执使用 paths 和 deletedPaths/
   assert.match(nativePrompt(run),hint)
