@@ -20,6 +20,8 @@ const ambiguous='阶段与任务范围不明确，请在“阶段和任务”中
 export function scopeText(text){
   // A plan path can contain both task IDs and milestone ranges. Neither grants scope.
   return text.replace(/[\w./\\-]+/gu,word=>/[/\\]/u.test(word)||/\.md$/iu.test(word)?' ':word)
+    // A request to preserve an earlier delivery does not re-authorize its task.
+    .replace(/保留\s*[A-Z]\d{1,3}(?:[a-zA-Z]|(?:\.\d+)*)\s*的(?:交付|产物|成果|结果)/gu,' ')
     .replace(/DeepSeek\s+V\d+(?:\.\d+)*\b/giu,' ')
 }
 const taskId=/(?<![\w.-])[A-Z]\d{1,3}(?:[a-zA-Z]|(?:\.\d+)*)(?![\w.-])/gu

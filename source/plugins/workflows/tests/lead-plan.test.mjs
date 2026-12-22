@@ -140,3 +140,11 @@ test('stage-only follow-up reads declared children from one project plan in the 
   writeFileSync(path,'A1 A2 B1\n')
   assert.deepEqual(run('继续执行 A1 A2').stages,[{id:'A',tasks:['A1','A2']}])
 })
+
+test('a request to preserve the previous delivery never adds that task to a new round',()=>{
+  const text='继续完成 B1。隔离演练，保留 A1 的交付。开发只创建 second.txt。'
+  const d=leadPlan({text})
+  assert.deepEqual(d.stages,[{id:'B',tasks:['B1']}])
+  assert.equal(d.text,text)
+  assert.throws(()=>leadPlan({text:'继续完成 B1，参考 A1 和 A2'}))
+})
