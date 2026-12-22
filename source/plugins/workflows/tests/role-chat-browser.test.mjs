@@ -85,7 +85,8 @@ test('rc.4 chat • late renderer, history backfill, streamed receipt and native
       const component=key=>slots.entriesOfSlot(name).find(e=>e.options.key===key).component
       const renderSlot=key=>h(slots.entriesOfSlot(key)[0].component)
       const props={renderSlot,renderFactorySlot:(_,v)=>v.content?.text??v.text}
-      const data={turn:4,status,blocks:[{kind:'text',text}],finalNode:{seq:8}}
+      const blocks=[].concat(text).map(text=>({kind:'text',text}))
+      const data={turn:4,status,blocks,finalNode:{seq:8}}
       root.render(h('div',null,h(component('user'),{...props,node:{data:user,key:'task'}}),
         h(component('assistant-step'),{...props,node:{data,key:'answer'},groupPart,
           useChat:select=>select({nodes}),useTurnData:()=>closing && {closing:{finalNode:{seq:closing}}}})))
@@ -135,6 +136,13 @@ test('rc.4 chat • late renderer, history backfill, streamed receipt and native
   await show(raw,'interrupted')
   await summary('工作流回执').waitFor({state:'detached'})
   assert.ok((await main.innerText()).includes(raw))
+  const progress='已核对顺序。'
+  for (const status of ['running','settled','interrupted']) {
+    await show([progress,raw],status)
+    const folded=status==='settled'
+    await main.getByText(folded?progress:progress+raw,{exact:true}).waitFor()
+    await summary('工作流回执').waitFor({state:folded?'visible':'detached'})
+  }
   await show(raw)
   await summary('工作流回执').waitFor()
   await page.evaluate(()=>window.inputs('普通追问'))

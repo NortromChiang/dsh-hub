@@ -1257,9 +1257,19 @@
   // the unmodified renderer gets the entire message back.
   function replyView(role,blocks,streaming) {
     if (!Object.hasOwn(operations,role) || !Array.isArray(blocks) || blocks.some(b=>b.kind==='tool-call')) return
-    const text=blocks.filter(b=>b.kind==='text').map(b=>b.text).join('')
+    const parts=blocks.filter(b=>b.kind==='text').map(b=>b.text)
+    const text=parts.join('')
     const end=text.trimEnd().replace(streaming?/`{1,3}$/u:/```$/u,'').trimEnd()
     const candidates=new Set([end.lastIndexOf('\n')+1,end.lastIndexOf('\n{')+1,0])
+    // A provider may put the entire receipt in a separate final block with
+    // no newline after progress. Never infer a split inside a text block.
+    const last=parts.at(-1)
+    if (!streaming && parts.length>1 && typeof last==='string' &&
+        last.trimStart().startsWith('{') && last.trimEnd().endsWith('}')) {
+      const offset=text.length-last.length
+      const progress=text.slice(0,offset)
+      if (progress.trim() && !/[{}\[\]]|`{3}|~{3}/u.test(progress)) candidates.add(offset)
+    }
     for (const index of candidates) {
       const json=end.slice(index).trimStart().replace(/^```(?:json)?\s*/iu,'')
       if (!json.startsWith('{')) continue

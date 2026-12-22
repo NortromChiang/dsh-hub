@@ -157,6 +157,37 @@ test('only the trailing receipt folds across text blocks, preserving prose and o
   }
 })
 
+test('a settled receipt in its own text block folds after progress with no newline',()=>{
+  const finding={kind:'return',text:'缺少空值检查',reason:'空输入复现',
+    items:[{id:'R1',text:'补齐边界用例',reason:'空输入复现',required:true}]}
+  const progress='正在核对 🔍，已读完报告。'
+  for(const raw of [JSON.stringify(finding),'  '+JSON.stringify(finding,null,2)+'\r\n']) {
+    const blocks=[{kind:'reasoning',text:'过程'},text(progress),text(raw)]
+    const before=structuredClone(blocks)
+    const view=replyView('review',blocks,false)
+    assert.equal(view.raw,raw)
+    assert.equal(visible(view.blocks),progress)
+    assert.equal(view.blocks[0],blocks[0])
+    assert.match(view.body,/评审意见　退回[\s\S]*缺少空值检查[\s\S]*空输入复现[\s\S]*R1（硬性要求）/)
+    assert.deepEqual(blocks,before)
+    assert.equal(replyView('review',blocks,true),undefined)
+    assert.equal(replyView('review',[...blocks,{kind:'tool-call'}],false),undefined)
+    assert.equal(replyView('design',blocks,false),undefined)
+  }
+})
+
+test('adjacent progress cannot hide inline, ambiguous or incomplete receipt text',()=>{
+  const raw='{"kind":"pass","text":"通过"}'
+  const progress='已核对。'
+  for(const prefix of ['{','}','[',']','~~~','```','{"kind":"return","text":"另一份"}']) {
+    assert.equal(replyView('review',[text(prefix),text(progress),text(raw)],false),undefined)
+  }
+  for(const parts of [[progress+raw],[progress,'说明'+raw],[progress,raw.slice(0,12),raw.slice(12)],
+    [progress,raw.slice(0,-1)],[progress,raw+raw],[progress,raw+'```'],[progress,'```json'+raw+'```']]) {
+    assert.equal(replyView('review',parts.map(text),false),undefined)
+  }
+})
+
 test('a generic preface cannot hide the actual return, evidence or recommendation',()=>{
   const show=(o,body='已核对本次任务。')=>replyView('review',[text(body+'\n'+JSON.stringify(o))],false).body
   const returned={kind:'return',text:'缺少边界',reason:'零长度时复现'}
