@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import {realpathSync} from 'node:fs'
+import {leadService} from './lead-service.mjs'
 import {openJournal} from './journal.mjs'
 import {nativeContract,nativePrompt,nativeReply,nativeProof,verifyHandOff} from './native-contract.mjs'
 import {mediated,profileFor} from './adjudication.mjs'
@@ -78,7 +79,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
       r.sessions.some(s=>s.id===a.sessionId&&s.lastRequestId===a.id),'最后退回回执不符')
     // Older transcripts have no snapshot metadata. Re-read the exact native turn,
     // including its original prompt and binding, before accepting an extension.
-    const observed=await driver.inspect(a.sessionId,a.id,a.binding,a.prompt)
+    const observed=await driver.inspect(a.sessionId,a.id,a.binding,a.prompt,a.ownerState)
     check(observed.status==='completed'&&!observed.interference,'无法核实最后退回回执')
     const answer=nativeReply(a.role,observed.text)
     check(answer.kind==='return'&&answer.text===offer.text&&(!offer.reason||offer.reason===answer.reason),'退回结论已变化')
@@ -107,7 +108,10 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     })
   }
   function schedule(r,ms=delay) {
-    if(!r||closed||!auto||terminal(r)||r.phase==='blocked'||r.phase==='creating')return
+    if(!r||closed||!auto||r.phase==='creating')return
+    const chat=leads.forRun(r)?.chat
+    if((terminal(r)||r.phase==='blocked')&&(!chat||r.actionId))return
+    if(chat?.phase==='unknown'&&!r.actionId)ms=Math.max(10000,ms)
     clearTimeout(timers.get(r.id))
     const timer=setTimeout(()=>{timers.delete(r.id);void tick(r.id)},ms)
     timer.unref?.();timers.set(r.id,timer)
@@ -137,6 +141,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     return {plan,key,draft,actual,ready:!issues.length,issues,execution:'native'}
   }
   const pinned=(r,role)=>({...r.roles[role],model:r.actual[role].model})
+  const leads=leadService({db,workspaceId,root,hostId,driver,profileHash,preflight,scope,schedule,view,pinned,open:()=>!closed})
   const createRole=async(r,role)=>{
     const s=sessionFor(r)
     if(s.native)return s
@@ -148,6 +153,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     return s
   }
   async function start(caller,p,key) {
+    check(!leads.current(caller),'请在总角色主输入框安排下一轮任务')
     const previous=db.find(key)
     if(previous){
       const old=peek(previous)
@@ -160,6 +166,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     check(ready&&fresh===preview.key&&!closed,'预检或项目身份已变化，请重新核对')
     tokens.delete(p.previewId)
     check(!list().some(r=>!terminal(r)),'本项目已有工作流，请先结束或核对原任务')
+    check(!leads.current(caller),'请在总角色主输入框安排下一轮任务')
     const initial=makeRun({draft,owner:caller,workspaceId,plan,execution:'native',hostId,profileHash})
     Object.assign(initial,{phase:'creating',originSessionId:caller,actual})
     const r=db.create(initial,key)
@@ -182,8 +189,9 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
       if(!s.native||s.id===a?.sessionId||(!all&&s.id!==r.ownerSessionId))continue
       scope(s.id)
       const last=await driver.latest(s.id)
-      if(!last?.requestId||last.requestId===s.lastRequestId)continue
       const isOwner=s.id===r.ownerSessionId
+      const expected=isOwner&&r.leadId?leads.forRun(r)?.state.lastRequestId:s.lastRequestId
+      if(!last?.requestId||last.requestId===expected)continue
       const command=controlFromText(last.text||'')
       return safeEdit(r,(next,tx)=>{
         const v=next.sessions.find(x=>x.id===s.id)
@@ -225,7 +233,10 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
       const prompt=nativePrompt(next)
       check(prompt.length<=100000,'交接资料过长，请缩小任务范围')
       ;(actual||s).status='active'
-      tx.enqueue({sessionId:s.id,role,binding:pinned(r,role),prompt,controlVersion:r.revision})
+      const owner=next.leadId&&s.id===next.ownerSessionId
+      const ownerState=owner?leads.forRun(next)?.state:undefined
+      check(!owner||ownerState,'主会话绑定已丢失')
+      tx.enqueue({sessionId:s.id,role,binding:pinned(r,role),prompt,controlVersion:r.revision,ownerState})
       return event('queued',s.title+' 待派发')
     })
     return send(out)
@@ -250,13 +261,13 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
       if(m.reworkSource||m.adjudication){stable(m);verifyInput(m)}
       if(r.repair&&!r.repair.started){stable(m);verifyInput(r)}
     }
-    await driver.send({...a,requestId:a.id,authorize:stillCurrent,previousRequestId:r.sessions.find(s=>s.id===a.sessionId)?.lastRequestId??null})
+    await driver.send({...a,requestId:a.id,authorize:stillCurrent,previousRequestId:a.ownerState?a.ownerState.lastRequestId:r.sessions.find(s=>s.id===a.sessionId)?.lastRequestId??null})
     return sent
   }
   async function reconcile(r) {
     const record=db.load(r.actionId),a=record.data
     if(record.phase==='queued')return send(r)
-    const receipt=await driver.inspect(a.sessionId,a.id,a.binding,a.prompt)
+    const receipt=await driver.inspect(a.sessionId,a.id,a.binding,a.prompt,a.ownerState)
     if(closed||r.version!==peek(r.id).version)return
     if(['running','waiting','queued'].includes(receipt.status)){
       if(r.phase==='stopping')await driver.cancel(a.sessionId,a.id)
@@ -282,6 +293,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
         return block(next,names[a.role]+' 回执不明或收到意外操作，禁止自动重发。'+(receipt.code||'')+detail)
       })
     }
+    if(a.ownerState)check(receipt.ownerState?.lastRequestId===a.id,'总角色原生回执未确认')
     const stopping=r.phase==='stopping'||r.revision!==a.controlVersion
     let answer,proof,problem
     if(!stopping&&receipt.status==='completed'){
@@ -296,6 +308,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
       }catch(e){problem=errorText(e)}
     }
     return safeEdit(r,(next,tx)=>{
+      if(a.ownerState)leads.changeState(next,receipt.ownerState)
       finish(next,tx,'settled',{status:receipt.status,code:receipt.executionIssue||receipt.code})
       delete next.reworkSource
       next.usage.push({actionId:a.id,role:a.role,...a.binding,status:receipt.status})
@@ -338,7 +351,9 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
   }
   async function transact(id){
     const r=peek(id)
-    if(!r||closed||terminal(r)||['creating','blocked'].includes(r.phase))return
+    if(!r||closed)return
+    if(!r.actionId&&leads.forRun(r)?.chat)return leads.discuss(r)
+    if(terminal(r)||['creating','blocked'].includes(r.phase))return
     try{
       if(!running(r))return await unexpected(r,false)
       return r.actionId?await reconcile(r):await dispatch(r)
@@ -367,6 +382,8 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     const caller=p.sessionId
     scope(caller)
     check(p.workspaceId===workspaceId,'工作区不符')
+    if(method==='workflows/lead')return leads.show(caller)
+    if(method==='workflows/submit')return leads.submit(p)
     if(method==='workflows/list')return {runs:list().filter(r=>visible(r,caller)).map(view)}
     if(method==='workflows/draft')return {draft:db.draft(workspaceId,caller)||defaultDraft(),execution:'native'}
     if(method==='workflows/saveDraft'){
@@ -389,6 +406,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     if(method==='workflows/get')return {run:view(r)}
     check(method==='workflows/control'&&[r.ownerSessionId,r.originSessionId].includes(caller),'请回到总角色窗口')
     check(Number.isSafeInteger(p.version)&&p.version===r.version,'状态已更新，请刷新后再试')
+    if(r.leadId)check(leads.forRun(r)&&!terminal(r),'历史轮次只能查看，请回到当前总角色会话')
     let updated
     if(p.command==='authorizeRework'){
       updated=await authorizeRework(r,p)
@@ -405,7 +423,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
       if(p.command==='recheck'&&r.actionId){
         const {phase,data:a}=db.load(r.actionId)
         if(phase==='unknown'&&r.revision===a.controlVersion){
-          const observed=await driver.inspect(a.sessionId,a.id,a.binding,a.prompt)
+          const observed=await driver.inspect(a.sessionId,a.id,a.binding,a.prompt,a.ownerState)
           if(observed.status==='completed'&&!observed.interference){
             updated=safeEdit(r,(next,tx)=>{
               tx.mark('unknown','sent')
@@ -433,10 +451,10 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     schedule(updated,0)
     return {run:view(updated)}
   }
-  return {rpc,tick,health(){
+  return {rpc,tick,admits:leads.admits,health(){
     const all=list()
     return {workspaceId,active:all.filter(x=>!terminal(x)).length,
-      unsettled:all.filter(x=>!!x.actionId).length}
+      unsettled:all.filter(x=>!!x.actionId).length+db.leads().filter(l=>l.chat).length}
   },recover(){
     for(const r of list()){
       if(r.phase==='creating')safeEdit(r,next=>block(next,'上次创建被打断，请检查任务列表并结束本次启动'))
@@ -445,7 +463,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
   },async close(){
     closed=true
     for(const t of timers.values())clearTimeout(t)
-    await Promise.allSettled([...pending.values(),...starts.values()])
+    await Promise.allSettled([...pending.values(),...starts.values(),...leads.closing()])
     db.close()
   }}
 }

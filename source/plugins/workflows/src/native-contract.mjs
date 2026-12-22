@@ -52,6 +52,11 @@ function renderPrompt(r,compact) {
       }):undefined})
   }
   if(lead){
+    if(r.leadId&&operation==='dispatch'){
+      context.rawInput=r.rawInput
+      context.round=r.round
+      context.previous=r.previousSummary
+    }
     const limit=compact?120:480
     context.progress=r.stages.flatMap(s=>s.tasks.filter(t=>['passed','repaired','overruled'].includes(t.status)).map(t=>[t.id,t.candidate?.summary?.slice(0,limit)]))
     if(r.reworkPolicy==='repair-once')context.repairedWithoutRecheck=r.stages.flatMap(s=>[...s.tasks,s]
@@ -76,6 +81,7 @@ function renderPrompt(r,compact) {
     '只读。不要执行开发或自行派发下一步。工作流会按你的回复推进。'
   return [
     '工作流 '+r.id.slice(0,6)+' · '+(taskId||stageId||'全局')+' · '+names[role],guidance[role],scope,
+    ...(lead&&r.previousSummary&&operation==='dispatch'?['previous 是上一轮的归档资料。继承有效的技术约束，核对遗留问题和计划变化，不重复执行已完成的任务。只有本轮 order 中的任务获准执行。']:[]),
     ...adjudicationGuide(r,sample),
     ...(r.repair&&role==='develop'?[ (repairingStage?'本轮修复整个阶段的验收退回项，复用末项开发窗口。按 stageFeedback 和 stageResults 定向修复，不重做无关任务。':'本轮仅修复本任务的评审退回项。')+
       '只返工一次，提交后直接推进，无二次复验。逐条列出实际修复、验证命令和结果。未修复或验证失败时不得提交成功回执。' ]:[]),
@@ -164,6 +170,12 @@ function scan(root,files) {
       return {name,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}
     }finally{closeSync(fd)}
   })
+}
+export function lastDelivery(root,r){
+  const proof=r.evidence.findLast(p=>p.role==='develop')
+  if(proof)check(proof.manifest?.length&&digest(proof.manifest)===proof.hash&&digest(scan(root,entries(proof.manifest)))===proof.hash,
+    '上一轮的交付文件已变化，请先核对差异')
+  return proof
 }
 export function verifyHandOff(root,r) {
   const [s,t]=step(r)

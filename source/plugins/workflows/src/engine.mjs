@@ -196,6 +196,8 @@ export function openEngine({directory,profile,ctx,delay,providerFactory,auto=tru
       check(r.sessions.every(s=>guard.authorize({workspaceId,runId:r.id,sessionId:s.id,operation:'read'}).allowed),'角色归属不明')
       return view(r)
     }
+    if(method==='workflows/lead')return {lead:null,run:null}
+    if(method==='workflows/submit')throw Error('此演练使用模拟角色，请点“工作台”启动隔离演练。')
     if(method==='workflows/list')return {runs:db.list(workspaceId).filter(r=>r.ownerSessionId===owner).map(readView)}
     if(method==='workflows/draft'){
       if(synthetic(profile)){

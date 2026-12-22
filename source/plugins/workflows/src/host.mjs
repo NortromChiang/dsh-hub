@@ -11,7 +11,7 @@ export const inject=['connection','webServer','workspaceRegistry']
 const route='/api/dsh-workflows'
 const json=(status,data)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
 const local=ctx=>ctx.connection.allowsRemoteAuthorities===false&&['127.0.0.1','::1','[::1]'].includes(ctx.webServer.host)
-const allowed=new Set(['list','get','draft','saveDraft','preview','start','control'].map(x=>'workflows/'+x))
+const allowed=new Set(['lead','submit','list','get','draft','saveDraft','preview','start','control'].map(x=>'workflows/'+x))
 export function apply(ctx){
   const isolated=process.env.DSH_WORKFLOWS_CONFIG
   const path=isolated||process.env.DSH_HISTORY_CATALOG_CONFIG
@@ -39,6 +39,16 @@ export function apply(ctx){
     engine.recover()
     return engine
   }
+  // Host backstop for other renderers and native retry. Admission is checked
+  // before the model call, never by replaying an already delivered message.
+  ctx.on('agent/pre-step',({agent,messages},next)=>{
+    if(messages?.length){
+      for(const engine of engines.values()){
+        if(engine.admits&&!engine.admits(agent.session.id,messages))return {kind:'reject'}
+      }
+    }
+    return next()
+  },{prepend:true,global:true})
   async function handle(req){
     if(closing||!local(ctx))return json(403,{error:'未启用本地工作流'})
     if(req.method!=='POST'||req.headers.get('Content-Type')?.split(';')[0].trim()!=='application/json')return json(415,{error:'请使用 JSON POST'})
