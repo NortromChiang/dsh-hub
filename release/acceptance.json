@@ -2,7 +2,7 @@
   "host": "0.3.0-rc.4",
   "runtimeSha256": "5e0ca30a34548a01a9c8cbb0203a957ffd1d36269a93996251d4c2aecaca2a54",
   "macSha256": "f471d98b2b1568e134fe593510e8d3cbec0d26621ceae6a47c7ccdd09ecdfef2",
-  "status": "verified-with-limitations",
+  "status": "candidate",
   "mac": {
     "cli": {
       "codex": {
@@ -12,20 +12,6 @@
       "agy": {
         "version": "1.6.0"
       }
-    },
-    "desktop": {
-      "localWorkspaces": 2,
-      "normalRestarts": 1,
-      "packages": 6,
-      "journalsVerified": 2,
-      "isolatedChecks": 2,
-      "pluginPageRunning": true,
-      "allFilesByteExact": false
-    },
-    "installedHost": {
-      "signatureVerified": true,
-      "executableSha256": "48d788d269d9e3b077f08e9c688c7168081aa51aff0cdfa453558b2ede196902",
-      "asarSha256": "bc349f7148dc57bac364650196fb4d1a117bffa0eba4f0df2288e17bf28560e4"
     }
   },
   "linux": {
@@ -38,21 +24,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r2": {
@@ -64,21 +35,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r3": {
@@ -90,21 +46,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r4": {
@@ -116,21 +57,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r5": {
@@ -142,21 +68,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r6": {
@@ -168,21 +79,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     }
   },
@@ -214,46 +110,10 @@
       }
     },
     "workflows": {
-      "passed": 153
-    },
-    "linuxInstalled": {
-      "hosts": 6,
-      "passedPerHost": 8
-    },
-    "isolatedWeb": {
-      "driver": "Playwright",
-      "slashSingleMenu": 9,
-      "runs": 5,
-      "settled": 56,
-      "modelTurns": 0,
-      "replays": {
-        "integration": 36,
-        "mac": 9,
-        "linux": 9,
-        "wf": 65
-      }
-    },
-    "codingnsReplay": {
-      "node": 156,
-      "python": 4
-    },
-    "roleChat": {
-      "profiles": 2,
-      "versions": [
-        "0.2.1",
-        "0.2.2"
-      ],
-      "roles": 6,
-      "historyPerProfile": 15,
-      "streamedPerProfile": 17,
-      "originalCopiesPerProfile": 30,
-      "verifiedEditAndCancel": true
-    },
-    "nativeHistory": {
-      "falsePositives": 0
+      "passed": 168
     }
   },
-  "release": "workflows-0.2.3",
+  "release": "workflows-0.2.4",
   "dates": [
     "2026-12-22"
   ],
@@ -267,15 +127,11 @@
     "codex": "0.179.0",
     "agy": "1.6.0"
   },
-  "sourceCommit": "3e37b0ab440b82197a4a5a9171c116b794e4602b",
-  "manifestSha256": "41ea3e3ba681666d75a518ac5d9850824cb3963b13bec7ddca442a8eccd71353",
+  "sourceCommit": "0cc159c9c415f3829b696b15211992d74fafb555",
+  "manifestSha256": "93414a3fb2190d65aba270ab0c0d396fba55e23649932788d0c35331dede4b96",
   "runtimeLockSha256": "31100435f87bc399ee9d62f313d317f0eec3cee68893b83c227c030503937cda",
-  "packageSetSha256": "96d0de8e96d78efa798ef5962a60edd0422729f80bef5d6fa3aae6dcc3634e58",
+  "packageSetSha256": "e8911f6a32ca464bc175e8d0b18c7d8c54b685c8d3846ed610084c720b5b046b",
   "limitations": [
-    "Production history samples use the 0.2.1 format. Both formats were exercised in isolated DSH Web with synthetic history and stream events. No new provider turns.",
-    "Isolated UX29 logged cross-provider conflicts without an account and a disabled subagent status request. The workflow-only profile had no console errors.",
-    "One Linux-only Plan search test is skipped on macOS and passed on each Linux Host. No full provider-backed Plan or side chat, external browser handoff, macOS banner or physical mobile test.",
-    "No AGY-specific history search samples. AGY ACP and model catalog probes ran separately. Unclassified app-other entries retain unknown status."
-  ],
-  "macSha256Source": "Unchanged Host archive from mono-01. Signed executable and ASAR measured before and after."
+    "Production verification pending. Previous acceptance in notes/workflows-0.2.3.json."
+  ]
 }

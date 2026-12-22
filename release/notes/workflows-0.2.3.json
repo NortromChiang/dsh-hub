@@ -1,0 +1,281 @@
+{
+  "host": "0.3.0-rc.4",
+  "runtimeSha256": "5e0ca30a34548a01a9c8cbb0203a957ffd1d36269a93996251d4c2aecaca2a54",
+  "macSha256": "f471d98b2b1568e134fe593510e8d3cbec0d26621ceae6a47c7ccdd09ecdfef2",
+  "status": "verified-with-limitations",
+  "mac": {
+    "cli": {
+      "codex": {
+        "version": "0.179.0",
+        "resumable": true
+      },
+      "agy": {
+        "version": "1.6.0"
+      }
+    },
+    "desktop": {
+      "localWorkspaces": 2,
+      "normalRestarts": 1,
+      "packages": 6,
+      "journalsVerified": 2,
+      "isolatedChecks": 2,
+      "pluginPageRunning": true,
+      "allFilesByteExact": false
+    },
+    "installedHost": {
+      "signatureVerified": true,
+      "executableSha256": "48d788d269d9e3b077f08e9c688c7168081aa51aff0cdfa453558b2ede196902",
+      "asarSha256": "bc349f7148dc57bac364650196fb4d1a117bffa0eba4f0df2288e17bf28560e4"
+    }
+  },
+  "linux": {
+    "r1": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      },
+      "validation": {
+        "workspaceHealth": 3,
+        "verifiedPackages": 5,
+        "commandTests": 14,
+        "workspaceListDraftVerified": 3,
+        "workspaceLedgerUnchanged": true,
+        "dispatcherSolUltra": 3,
+        "nativePreviews": 12,
+        "idleBefore": true,
+        "unsettledAfter": 0,
+        "historySearch": true,
+        "unchangedPreset": true,
+        "confirmedCatalogReadsPerAdapter": 2,
+        "servedClientMatches": true
+      }
+    },
+    "r2": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      },
+      "validation": {
+        "workspaceHealth": 3,
+        "verifiedPackages": 5,
+        "commandTests": 14,
+        "workspaceListDraftVerified": 3,
+        "workspaceLedgerUnchanged": true,
+        "dispatcherSolUltra": 3,
+        "nativePreviews": 12,
+        "idleBefore": true,
+        "unsettledAfter": 0,
+        "historySearch": true,
+        "unchangedPreset": true,
+        "confirmedCatalogReadsPerAdapter": 2,
+        "servedClientMatches": true
+      }
+    },
+    "r3": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      },
+      "validation": {
+        "workspaceHealth": 3,
+        "verifiedPackages": 5,
+        "commandTests": 14,
+        "workspaceListDraftVerified": 3,
+        "workspaceLedgerUnchanged": true,
+        "dispatcherSolUltra": 3,
+        "nativePreviews": 12,
+        "idleBefore": true,
+        "unsettledAfter": 0,
+        "historySearch": true,
+        "unchangedPreset": true,
+        "confirmedCatalogReadsPerAdapter": 2,
+        "servedClientMatches": true
+      }
+    },
+    "r4": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      },
+      "validation": {
+        "workspaceHealth": 3,
+        "verifiedPackages": 5,
+        "commandTests": 14,
+        "workspaceListDraftVerified": 3,
+        "workspaceLedgerUnchanged": true,
+        "dispatcherSolUltra": 3,
+        "nativePreviews": 12,
+        "idleBefore": true,
+        "unsettledAfter": 0,
+        "historySearch": true,
+        "unchangedPreset": true,
+        "confirmedCatalogReadsPerAdapter": 2,
+        "servedClientMatches": true
+      }
+    },
+    "r5": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      },
+      "validation": {
+        "workspaceHealth": 3,
+        "verifiedPackages": 5,
+        "commandTests": 14,
+        "workspaceListDraftVerified": 3,
+        "workspaceLedgerUnchanged": true,
+        "dispatcherSolUltra": 3,
+        "nativePreviews": 12,
+        "idleBefore": true,
+        "unsettledAfter": 0,
+        "historySearch": true,
+        "unchangedPreset": true,
+        "confirmedCatalogReadsPerAdapter": 2,
+        "servedClientMatches": true
+      }
+    },
+    "r6": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      },
+      "validation": {
+        "workspaceHealth": 3,
+        "verifiedPackages": 5,
+        "commandTests": 14,
+        "workspaceListDraftVerified": 3,
+        "workspaceLedgerUnchanged": true,
+        "dispatcherSolUltra": 3,
+        "nativePreviews": 12,
+        "idleBefore": true,
+        "unsettledAfter": 0,
+        "historySearch": true,
+        "unchangedPreset": true,
+        "confirmedCatalogReadsPerAdapter": 2,
+        "servedClientMatches": true
+      }
+    }
+  },
+  "tests": {
+    "runtime": {
+      "linuxRuntime": {
+        "tests": 272,
+        "pass": 271,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 1,
+        "todo": 0
+      },
+      "macRuntime": {
+        "tests": 4,
+        "pass": 4,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "ordinaryGoal": {
+        "tests": 43,
+        "pass": 43,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      }
+    },
+    "workflows": {
+      "passed": 153
+    },
+    "linuxInstalled": {
+      "hosts": 6,
+      "passedPerHost": 8
+    },
+    "isolatedWeb": {
+      "driver": "Playwright",
+      "slashSingleMenu": 9,
+      "runs": 5,
+      "settled": 56,
+      "modelTurns": 0,
+      "replays": {
+        "integration": 36,
+        "mac": 9,
+        "linux": 9,
+        "wf": 65
+      }
+    },
+    "codingnsReplay": {
+      "node": 156,
+      "python": 4
+    },
+    "roleChat": {
+      "profiles": 2,
+      "versions": [
+        "0.2.1",
+        "0.2.2"
+      ],
+      "roles": 6,
+      "historyPerProfile": 15,
+      "streamedPerProfile": 17,
+      "originalCopiesPerProfile": 30,
+      "verifiedEditAndCancel": true
+    },
+    "nativeHistory": {
+      "falsePositives": 0
+    }
+  },
+  "release": "workflows-0.2.3",
+  "dates": [
+    "2026-12-22"
+  ],
+  "platform": {
+    "platform": "darwin-arm64",
+    "macOS": "27.0.1 (26A434)",
+    "deepseekHarness": "0.3.0-rc.4",
+    "node": "24.22.3",
+    "npm": "11.19.1",
+    "python": ">=3.9",
+    "codex": "0.179.0",
+    "agy": "1.6.0"
+  },
+  "sourceCommit": "3e37b0ab440b82197a4a5a9171c116b794e4602b",
+  "manifestSha256": "41ea3e3ba681666d75a518ac5d9850824cb3963b13bec7ddca442a8eccd71353",
+  "runtimeLockSha256": "31100435f87bc399ee9d62f313d317f0eec3cee68893b83c227c030503937cda",
+  "packageSetSha256": "96d0de8e96d78efa798ef5962a60edd0422729f80bef5d6fa3aae6dcc3634e58",
+  "limitations": [
+    "Production history samples use the 0.2.1 format. Both formats were exercised in isolated DSH Web with synthetic history and stream events. No new provider turns.",
+    "Isolated UX29 logged cross-provider conflicts without an account and a disabled subagent status request. The workflow-only profile had no console errors.",
+    "One Linux-only Plan search test is skipped on macOS and passed on each Linux Host. No full provider-backed Plan or side chat, external browser handoff, macOS banner or physical mobile test.",
+    "No AGY-specific history search samples. AGY ACP and model catalog probes ran separately. Unclassified app-other entries retain unknown status."
+  ],
+  "macSha256Source": "Unchanged Host archive from mono-01. Signed executable and ASAR measured before and after."
+}
