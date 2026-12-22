@@ -927,9 +927,234 @@
       },
     }
   }
+  // Presentation only. Both 0.2.1 and 0.2.2 carry a self-contained task order.
+  // Never infer a role from a session title, the last visible bubble or a cached run.
+  const operations = {
+    architect:['dispatch','answer','report'], dispatcher:['dispatch','report'],
+    design:['plan'], develop:['submit'], review:['pass'], accept:['pass'],
+  }
+  function excerpt(value) {
+    const s=typeof value==='string' ? value.trim() : ''
+    return s.length>240 ? s.slice(0,240)+'…' : s
+  }
+  function taskView(text) {
+    if (typeof text!=='string' || !text.startsWith('工作流 ')) return
+    const lines=text.trimEnd().split(/\r?\n/)
+    const heading=/^工作流 ([a-f0-9]{6}) · (\S+) · (\S+)$/.exec(lines[0])
+    const role=heading && Object.keys(defaults).find(id=>label(id)===heading[3])
+    const marker=lines.findIndex(line=>line.startsWith('以下 JSON 为本轮任务单。'))
+    if (!role || marker<2 || !lines.at(-1).startsWith('最后单独一行输出 JSON。用实际内容替换样例。')) return
+    let order
+    try { order=JSON.parse(lines[marker+1]) } catch { return }
+    if (typeof order?.run!=='string' || order.run.slice(0,6)!==heading[1] ||
+        (order.task||order.stage||'全局')!==heading[2] || !operations[role].includes(order.operation) ||
+        !Array.isArray(order.order) || !order.order.length || !order.order.every(row=>Array.isArray(row) &&
+          typeof row[0]==='string' && Array.isArray(row[1]) && row[1].every(id=>typeof id==='string'))) return
+    const {operation,task,stage,repair}=order
+    const group=order.order.find(row=>row[0]===stage)
+    if (Object.hasOwn(modes,role) ? stage || task : !group || (role==='accept' ? task : !group[1].includes(task))) return
+    const rows=[]
+    function add(title,text) {
+      const value=excerpt(text)
+      if (value) rows.push(title+value)
+    }
+    const action=operation==='report'?'总结与复盘':operation==='answer'?'裁决问题':
+      repair?.role==='accept' || repair?.role==='review' ? repairAction(repair.role) :
+      {architect:'核对执行计划',dispatcher:'按顺序派工',design:'制定方案',develop:'实施与验证',review:'独立检查交付',accept:'核对阶段成果'}[role]
+    const title=[label(role),stage && stage!==task && '阶段 '+stage,task,action].filter(Boolean).join(' · ')
+    if (operation==='report') {
+      add('',excerpt(order.report).startsWith('汇报整个项目结果和各阶段决定') ?
+        '汇总各阶段的结果、验证范围和遗留问题。' : order.report)
+      if (Array.isArray(order.repairedWithoutRecheck)) add('修复后未复查　',order.repairedWithoutRecheck.filter(x=>typeof x==='string').join('、'))
+    } else if (operation==='answer') {
+      add('',order.question?.text)
+      add('建议　',order.question?.recommendation)
+    } else {
+      const goal=excerpt(order.goal).replace(/^\/workflow(?:\s+|$)/iu,'')
+      add('',goal)
+      if (typeof order.planPath==='string' && !goal.includes(order.planPath)) add('计划　',order.planPath)
+      if (operation==='dispatch') add('顺序　',order.order.map(([id,tasks])=>id+'（'+tasks.join('、')+'）').join(' → '))
+      if (role==='accept') add('验收范围　',group?.[1].join('、'))
+      const feedback=repair?.role==='accept'?order.stageFeedback:order.feedback
+      add('退回意见　',feedback)
+      if (!feedback && role==='develop') add('方案　',order.design?.text)
+      if (role==='review') add('交付　',order.implementation)
+      add('决定　',order.answer?.decision?.text)
+      if (Array.isArray(order.userInstructions)) add('补充要求　',order.userInstructions.at(-1))
+      add('停点　',order.stopAfter)
+    }
+    return {role,title,body:rows.join('\n')}
+  }
+
+  // Some models only say "已核对本次任务" before the receipt. Keep the
+  // conclusion (especially returns and questions) without echoing Markdown.
+  function resultBody(role,result,prose) {
+    if (!result) return prose?'':'正在生成回执…'
+    const plain=s=>s.replace(/[\s*`_#>~。.!！]+/gu,'') || s
+    const lines=[]
+    function add(title,text) {
+      if (typeof text!=='string' || !text.trim()) return
+      const value=text.trim()
+      if (plain(prose+lines.join('\n')).includes(plain(value))) return
+      lines.push(title+(prose?excerpt(value):value))
+    }
+    const decision=result.kind==='return'?'退回':result.kind==='pass' && excerpt(result.reason)?'通过':''
+    if (decision && !(prose+result.text).includes(decision)) lines.push(label(role)+'意见　'+decision)
+    add('',result.text)
+    if (!prose || result.kind==='return') add('依据　',result.reason)
+    add('建议　',result.recommendation)
+    if (!prose && result.kind==='submit') {
+      for (const [title,paths] of [['交付　',result.paths],['删除　',result.deletedPaths]]) {
+        if (Array.isArray(paths) && paths.every(path=>typeof path==='string')) add(title,excerpt(paths.join('、')))
+      }
+    }
+    return lines.join('\n\n')
+  }
+
+  // Match only a final object, keeping offsets in the original joined text.
+  // A streamed prefix is tentative. On interruption or malformed completion
+  // the unmodified renderer gets the entire message back.
+  function replyView(role,blocks,streaming) {
+    if (!Object.hasOwn(operations,role) || !Array.isArray(blocks) || blocks.some(b=>b.kind==='tool-call')) return
+    const text=blocks.filter(b=>b.kind==='text').map(b=>b.text).join('')
+    const end=text.trimEnd().replace(streaming?/`{1,3}$/u:/```$/u,'').trimEnd()
+    const candidates=new Set([end.lastIndexOf('\n')+1,end.lastIndexOf('\n{')+1,0])
+    for (const index of candidates) {
+      const json=end.slice(index).trimStart().replace(/^```(?:json)?\s*/iu,'')
+      if (!json.startsWith('{')) continue
+      let result
+      try { result=JSON.parse(json) } catch {
+        if (!streaming || /\}\s*\n/u.test(json) ||
+            !/^\{\s*(?:"(?:kind|text|reason|recommendation|paths|deletedPaths)"\s*:|"?\w*"?\s*$)/u.test(json)) continue
+      }
+      if (result) {
+        const allowed=operations[role].includes(result.kind) ||
+          result.kind==='question' && !Object.hasOwn(modes,role) ||
+          result.kind==='return' && ['review','accept'].includes(role)
+        if (!allowed || !excerpt(result.text)) return
+      }
+      const prefix=text.slice(0,index)
+      const fence=/(?:^|\n)[ \t]*```(?:json)?[ \t]*\r?\n\s*$/iu.exec(prefix)
+      // A preceding code sample's closing fence belongs to the prose.
+      const wrapped=fence && (prefix.match(/^[ \t]*```/gmu)??[]).length%2===1
+      const cut=wrapped ? prefix.indexOf('```',fence.index) : index
+      const prose=text.slice(0,cut).trimEnd()
+      let remaining=prose.length
+      const visible=blocks.flatMap(block=>{
+        if (block.kind!=='text') return [block]
+        if (!remaining) return []
+        const value=block.text.slice(0,remaining)
+        remaining-=value.length
+        return [value===block.text?block:{...block,text:value}]
+      })
+      return {blocks:visible,raw:text.slice(cut),body:resultBody(role,result,prose)}
+    }
+  }
+
   function factory(require) {
-    const {createElement:h,useState,useEffect,useRef} = require('react')
+    const {createElement:h,Fragment,useState,useEffect,useRef,useMemo,useSyncExternalStore} = require('react')
+    const protocolStyle={fontSize:'var(--dsh-content-font-size-secondary, 13px)',lineHeight:1.6,
+      color:'var(--dsw-alias-label-secondary, inherit)',marginTop:6,minWidth:0,maxWidth:'100%'}
+    const bodyStyle={display:'block',whiteSpace:'pre-wrap',overflowWrap:'anywhere'}
+    function Protocol({summary,children}) {
+      const [open,setOpen]=useState(false)
+      return h('details',{style:protocolStyle,onToggle:e=>setOpen(e.currentTarget.open)},
+        h('summary',{style:{cursor:'pointer',width:'fit-content',opacity:.8}},summary),
+        open && h('span',{style:{...bodyStyle,maxHeight:'45vh',overflow:'auto',fontFamily:'ui-monospace,monospace',
+          background:'color-mix(in srgb,currentColor 5%,transparent)',padding:10,borderRadius:8,marginTop:5}},children))
+    }
+    function taskOf(input) {
+      if (input?.source?.kind==='user' && input.content?.length===1 && input.content[0].type==='text')
+        return taskView(input.content[0].text)
+    }
+    function Task({renderer,original}) {
+      const {node,renderFactorySlot}=original
+      const task=useMemo(()=>taskOf(node.data),[node.data])
+      if (!task) return h(renderer,original)
+      // Keep the native row's message (and copy/edit actions) intact. Present
+      // both texts through DSH, including its masking and reference rules.
+      function display(name,input,options) {
+        if (name!=='conversation.chat.user.content') return renderFactorySlot(name,input,options)
+        const text=[task.title,task.body].filter(Boolean).join('\n')
+        return h(Fragment,null,
+          renderFactorySlot(name,{...input,content:{...input.content,text}},options),
+          h(Protocol,{summary:'工作流原文',key:node.key},renderFactorySlot('conversation.user.text',{
+            text:node.data.content[0].text,facts:input.facts,interactive:input.interactive,
+          })))
+      }
+      return h(renderer,{...original,renderFactorySlot:display})
+    }
+    function Assistant({renderer,original}) {
+      const {node,groupPart,useChat,useTurnData}=original
+      const data=node.data
+      // Subscribe to this turn only. A history page can materialize the reply
+      // before the prompt. No renderer mount order or network lookup is needed.
+      const users=useChat(snapshot=>snapshot.nodes.turnDataSource(data.turn,'user'))
+      const inputs=useSyncExternalStore(users.subscribe,users.getSnapshot)
+      const role=useMemo(()=>inputs.length===1 && taskOf(inputs[0])?.role,[inputs])
+      const tail=useTurnData('turn-tail')
+      const reply=role && groupPart!=='reasoning' && data.status!=='interrupted' &&
+        (!tail || tail.closing?.finalNode?.seq===data.finalNode?.seq) &&
+        replyView(role,data.blocks,data.status==='running')
+      const projected=reply ? {...node,data:{...data,blocks:reply.blocks}} : node
+      return h(Fragment,null,
+        h(renderer,{...original,node:projected}),
+        reply?.body && h('div',{'data-text-interaction-source':'',style:{...bodyStyle,fontSize:'var(--dsh-content-font-size, 14px)',lineHeight:1.65}},reply.body),
+        reply && h(Protocol,{key:node.key,summary:'工作流回执'},reply.raw))
+    }
+    // rc.4 only grants a component access to its declared child slots. Mirror
+    // the selected renderer's actions, reasoning and images under our own names.
+    function follow(slots,name,select,mount) {
+      const active=new Map()
+      let syncing=false
+      function sync() {
+        if (syncing) return
+        syncing=true
+        try {
+          const next=select(slots.entries(name))
+          for (const [entry,off] of active) if (!next.includes(entry)) { active.delete(entry);off() }
+          for (const entry of next) if (!active.has(entry)) active.set(entry,mount(entry))
+        } finally { syncing=false }
+      }
+      const unsubscribe=slots.subscribe(name,sync)
+      const stop=()=>{unsubscribe();for (const off of active.values()) off();active.clear()}
+      try { sync() } catch (e) { stop();throw e }
+      return stop
+    }
+    function installMessages(slots,key,View) {
+      const name='conversation.chat.node'
+      // Codingns may register after the native node or replace its renderer
+      // when translation is enabled. Always delegate to the current winner.
+      const priority=-110
+      return slots.inject(name,()=>follow(slots,name,
+        entries=>entries.filter(e=>e.options.key===key && (e.options.priority??0)>priority).slice(0,1),
+        entry=>{
+          const {inject,locale,store,children}=entry
+          const aliases=Object.fromEntries(Object.entries(children??{}).map(([key,spec])=>[kind+'.'+key,spec]))
+          const off=slots.register({name,key,priority,inject,locale,store,children:aliases},props=>{
+            const original={...props}
+            for (const method of ['renderSlot','renderSlotChain']) {
+              if (children && props[method]) original[method]=(slot,...args)=>props[method](kind+'.'+slot,...args)
+            }
+            return h(View,{renderer:entry.component,original})
+          })
+          const remove=[off]
+          const stop=()=>{for (const dispose of remove.splice(0).reverse()) dispose()}
+          try {
+            for (const key of Object.keys(children??{})) {
+              remove.push(follow(slots,key,entries=>entries,child=>slots.register({
+                name:kind+'.'+key,...child.options,inject:child.inject,locale:child.locale,store:child.store,select:child.select,
+              },child.component)))
+            }
+          } catch (e) { stop();throw e }
+          return stop
+        }))
+    }
     function apply(ctx) {
+      if (ctx.slots.entries && ctx.slots.subscribe) {
+        installMessages(ctx.slots,'user',Task)
+        installMessages(ctx.slots,'assistant-step',Assistant)
+      }
       ctx.inject(['sidebarRight','sidebarRightTabs','workspaces','sessions','inputTriggers'],scope=>{
         const inputs = new Map(), opened = new Map(), caches = new Map(), monitors = new Map()
         function show(id,text='',runId='') {

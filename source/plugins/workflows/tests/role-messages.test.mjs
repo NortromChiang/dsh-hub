@@ -1,0 +1,137 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {runInNewContext} from 'node:vm'
+import {advance,makeRun,sessionFor} from '../src/flow.mjs'
+import {nativePrompt,nativeReply} from '../src/native-contract.mjs'
+import {names,normalize} from '../src/plan.mjs'
+
+const source=readFileSync(new URL('../ui/client.js',import.meta.url),'utf8')
+const window={}
+runInNewContext(source.replace('if (window.__ModuleLoader__)',
+  'Object.assign(window,{taskView,replyView}); if (window.__ModuleLoader__)'),{window})
+const {taskView,replyView}=window
+const text=value=>({kind:'text',text:value})
+const visible=blocks=>blocks.filter(b=>b.kind==='text').map(b=>b.text).join('')
+const run=mode=>makeRun({draft:normalize({mode,text:'实现 A1 的导出功能'}),plan:'A1',execution:'native'})
+
+test('native task orders identify all roles, including both turns in one shared window',()=>{
+  const r=run('architect')
+  function check(state,role){
+    const view=taskView(nativePrompt(state))
+    assert.equal(view.role,role)
+    assert.ok(view.title.includes(names[role]))
+    assert.match(view.title+view.body,role==='accept'?/A/:/A1/)
+    assert.doesNotMatch(view.title+view.body,/projectPlanHash|以下 JSON|本轮实际结论|你是/)
+  }
+  check(run('dispatcher'),'dispatcher')
+  check(r,'architect')
+  advance(r,{kind:'dispatch',text:'按顺序实施'})
+  const shared=sessionFor(r)
+  check(r,'design')
+  advance(r,{kind:'plan',text:'保留现有格式'})
+  assert.equal(sessionFor(r),shared)
+  check(r,'develop')
+  const {design}=r.stages[0].tasks[0]
+  const proof={ok:true,stageId:'A',taskId:'A1',snapshotId:'candidate',hash:'digest',
+    projectPlanHash:r.planHash,designHash:design.hash,designVersion:design.version,summary:'完成导出'}
+  advance(r,{kind:'submit',text:'提交导出功能'},{...proof,role:'develop',actionId:'candidate'})
+  check(r,'review')
+  advance(r,{kind:'pass',text:'核对完成'},{...proof,role:'review',actionId:'review'})
+  check(r,'accept')
+})
+
+test('repair findings and follow-up questions take precedence over the original task',()=>{
+  const r=run('dispatcher')
+  advance(r,{kind:'dispatch',text:'执行'})
+  advance(r,{kind:'plan',text:'实现导出'})
+  r.repair={role:'review',stageId:'A',taskId:'A1'}
+  r.stages[0].tasks[0].feedback='补齐空值检查'
+  const repair=taskView(nativePrompt(r))
+  assert.match(repair.title+repair.body,/补齐空值检查/)
+  const owner=run('architect')
+  owner.question={text:'如何处理空值',recommendation:'跳过'}
+  assert.match(taskView(nativePrompt(owner)).body,/如何处理空值/)
+  delete owner.question
+  owner.report='哪些检查仍需手工复核'
+  assert.match(taskView(nativePrompt(owner)).body,/哪些检查仍需手工复核/)
+})
+
+test('0.2.1 orders without length or deletion instructions still render from history',()=>{
+  const current=nativePrompt(run('architect'))
+  const legacy=current.split('\n仅开发的 kind=submit')[0]+
+    '\n最后单独一行输出 JSON。用实际内容替换样例。text 和 reason 为字符串。'+
+    '{"kind":"dispatch","text":"本轮实际结论","reason":"可复核的事实及依据"}'
+  assert.match(taskView(legacy).body,/导出功能/)
+  for(const original of ['普通提问','请解释以下文本\n'+legacy,legacy.replace('{"run":','{broken:'),
+    legacy.split('\n')[0],legacy.split('\n').find(s=>s.startsWith('{"run":'))]){
+    assert.equal(taskView(original),undefined)
+  }
+})
+
+test('a JSON-only answer shows the conclusion without rendering the wire format',()=>{
+  for(const [role,kind] of [['architect','answer'],['dispatcher','report'],['design','plan'],
+    ['develop','submit'],['review','return'],['accept','pass'],['design','question']]){
+    const raw=JSON.stringify({kind,text:'结论\n第二行',reason:'实测依据',
+      ...(kind==='submit'?{paths:['out.csv'],deletedPaths:['old.csv']}:{}),
+      ...(kind==='question'?{recommendation:'沿用旧格式'}:{})})
+    const view=replyView(role,[text(raw)],false)
+    assert.equal(view.raw,raw)
+    assert.match(view.body,/结论[\s\S]*第二行/)
+    assert.doesNotMatch(view.body,/"kind"|"text"|\bdeletedPaths\b/)
+    if(kind==='question')assert.match(view.body,/沿用旧格式/)
+    if(kind==='submit')assert.match(view.body,/交付　out.csv[\s\S]*删除　old.csv/)
+    assert.equal(nativeReply(role,view.raw).kind,kind)
+  }
+})
+
+test('only the trailing receipt folds across text blocks, preserving prose and other blocks',()=>{
+  const receipt={kind:'pass',text:'验收通过',reason:'实测通过'}
+  const prose='**验收通过**。\n示例 {"x":1}\n'
+  for(const raw of [JSON.stringify(receipt),'```json\n'+JSON.stringify(receipt,null,2)+'\n```']){
+    const blocks=[{kind:'reasoning',text:'过程'},text(prose+raw.slice(0,12)),text(raw.slice(12))]
+    const before=structuredClone(blocks)
+    const view=replyView('accept',blocks,false)
+    assert.equal(view.raw,raw)
+    assert.equal(view.body,'')
+    assert.equal(visible(view.blocks).trim(),prose.trim())
+    assert.deepEqual(view.blocks[0],blocks[0])
+    assert.deepEqual(blocks,before)
+    assert.deepEqual(nativeReply('accept',prose+raw),receipt)
+  }
+})
+
+test('a generic preface cannot hide the actual return, evidence or recommendation',()=>{
+  const show=(o,body='已核对本次任务。')=>replyView('review',[text(body+'\n'+JSON.stringify(o))],false).body
+  const returned={kind:'return',text:'缺少边界',reason:'零长度时复现'}
+  assert.match(show(returned),/评审意见　退回[\s\S]*缺少边界[\s\S]*零长度时复现/)
+  assert.equal(show(returned,'退回修改。**缺少边界**，零长度时复现。'),'')
+  assert.match(show({kind:'question',text:'是否接受',recommendation:'补充测试'}),/是否接受[\s\S]*建议　补充测试/)
+})
+
+test('a code sample keeps its closing fence while the streamed receipt gets its own fence',()=>{
+  const prose='实现示例\n```js\nrun()\n```'
+  const json='{"kind":"plan","text":"按示例实现"}'
+  for(const raw of [json,...['','`','``','```'].map(end=>'```json\n'+json+'\n'+end)]){
+    const view=replyView('design',[text(prose+'\n'+raw)],true)
+    assert.equal(visible(view.blocks),prose)
+    assert.equal(view.raw,raw)
+  }
+  assert.equal(replyView('design',[text(json+'\n请继续')],true),undefined)
+  assert.equal(replyView('design',[text(json),{kind:'tool-call'}],false),undefined)
+})
+
+test('partial receipts fold only while streaming and never replace a malformed final response',()=>{
+  const partial='{"kind":"plan","text":"未完成'
+  const streaming=replyView('design',[text(partial)],true)
+  assert.equal(streaming.raw,partial)
+  assert.ok(streaming.body.trim())
+  assert.doesNotMatch(streaming.body,/"kind"/)
+  const mixed=replyView('design',[text('计划正文\n'+partial)],true)
+  assert.equal(visible(mixed.blocks).trim(),'计划正文')
+  for(const value of [partial,'普通内容','{"kind":"other","text":"示例"}','{"kind":"pass","text":"越权"}',
+    '{"kind":"plan","text":"样例"}\n后续说明','{"kind":"plan","text":42}']){
+    assert.equal(replyView('design',[text(value)],false),undefined)
+  }
+  assert.equal(replyView('design',[{kind:'reasoning',text:partial}],true),undefined)
+})
