@@ -15,6 +15,28 @@ function absences(manifest=[]){
   }
   return {...(deletedPaths.length?{deletedPaths}:{}),...(unverifiedMissingPaths.length?{unverifiedMissingPaths}:{})}
 }
+function decisionContext(r,stage,task,wholeStage,compact){
+  const recent=decisionsFor(r)
+  if(r.mode!=='architect')return {decisions:recent.map(d=>[d.id,d.taskId||d.stageId,d.text.slice(0,600),undefined]),answer:r.reply}
+  // The opening dispatch and decisions for this scope can outlive the recent
+  // history window. Apply the same role visibility check before restoring any.
+  const visible=d=>decisionsFor({...r,decisions:[d]}).length>0
+  const answer=r.reply?.decision&&visible(r.reply.decision)?r.reply:undefined
+  const decisions=[]
+  let omitted=0
+  for(const d of r.decisions){
+    const required=d===r.decisions[0]||stage&&d.stageId===stage.id&&
+      (wholeStage||!d.taskId||d.taskId===task?.id)
+    const current=recent.includes(d)
+    if(!current&&!visible(d))continue
+    // The direct answer is already present in full. Never shorten the order
+    // itself to meet the limit. The engine blocks if essential data cannot fit.
+    if(compact&&answer&&d!==r.decisions[0]&&answer.decision.id===d.id)continue
+    if(!required&&(compact||!current)){omitted++;continue}
+    decisions.push([d.id,d.taskId||d.stageId,d.text,d.reason])
+  }
+  return {decisions,answer,omittedDecisions:omitted?omitted+' 条其他任务的决定未附，完整依据见决策记录':undefined}
+}
 export function nativePrompt(r) {
   const full=renderPrompt(r,false)
   // Large stages can contain many long receipts. Preserve each manifest and
@@ -30,17 +52,14 @@ function renderPrompt(r,compact) {
   const repairingStage=r.repair?.role==='accept'
   const includeStage=role==='accept'||repairingStage||r.adjudication||
     (mediated(r)&&r.question?.from?.role==='accept')
-  const notes=decisionsFor(r).map(d=>[d.id,d.taskId||d.stageId,d.text.slice(0,600),r.mode==='architect'?d.reason?.slice(0,400):undefined])
+  const {answer,...notes}=decisionContext(r,stage,t,includeStage,compact)
   const delivery=task=>({id:task.id,version:task.revision,status:task.status,
     plan:task.design?.text.slice(0,2000),outcome:summary(task.candidate),
     paths:task.candidate?.manifest?.filter(x=>!x.missing).map(x=>x.name),...absences(task.candidate?.manifest),
     review:worker(r)?undefined:summary(r.evidence.find(p=>p.actionId===task.review))})
   const context={run:r.id,stage:stageId,task:taskId,operation,order:r.stages.map(s=>[s.id,s.tasks.map(t=>t.id),s.status]),
-    decisions:notes,report:r.report||undefined,stopAfter:r.stopAfter||undefined}
+    ...notes,report:r.report||undefined,stopAfter:r.stopAfter||undefined}
   if(role!=='dispatcher'){
-    const decision=r.reply?.decision
-    const answer=compact&&decision?.reason?.length>4000?
-      {...r.reply,decision:{...decision,reason:decision.reason.slice(0,3980)+'…（摘要，完整依据见决策记录）'}}:r.reply
     Object.assign(context,{goal:r.text,planPath:r.planPath||undefined,projectPlanHash:r.planHash,design:t?.design,
       userInstructions:r.instructions.slice(-8),adjudication:r.adjudication||undefined,question:r.question||undefined,answer:answer||undefined,feedback:feedbackFor(r,t),
       implementation:summary(t?.candidate),stageFeedback:stage?.feedback,repair:r.repair,

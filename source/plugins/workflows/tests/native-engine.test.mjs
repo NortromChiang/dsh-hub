@@ -776,6 +776,47 @@ test('legacy returns without snapshot metadata require a matching original nativ
   assert.equal(granted.phase,'running')
 })
 
+test('the complete architect dispatch and answer survive restart, later tasks and stage acceptance',async t=>{
+  const f=await fixture(t,{text:'A1 A2'})
+  const dispatch={text:'约'.repeat(970)+'A2 保留兼容接口',reason:'依'.repeat(800)+'跨任务依据'}
+  const answer={text:'裁'.repeat(7996)+'边界条件',reason:'据'.repeat(15996)+'判定依据'}
+  const initial=await f.stage('architect','dispatch',dispatch)
+  const notes=[['D-01','',dispatch.text,dispatch.reason]]
+  await f.restart()
+  await f.stage('design','question',{text:'如何兼容？',recommendation:'沿用'})
+  assert.deepEqual(f.last().context.decisions,notes)
+  await f.stage('architect','answer',answer)
+  notes.push(['D-02','A1',answer.text,answer.reason])
+  for(const id of ['A1','A2']){
+    await f.stage('design','plan')
+    assert.deepEqual(f.last().context.decisions,notes)
+    f.write(id,id)
+    await f.stage('develop','submit',{paths:[id]})
+    assert.deepEqual(f.last().context.decisions,notes)
+    await f.stage('review','pass')
+    assert.deepEqual(f.last().context.decisions,notes)
+  }
+  assert.deepEqual((await f.dispatch('accept')).context.decisions,notes)
+  assert.deepEqual((await f.get()).decisions[0],initial.decisions[0])
+})
+
+test('a handoff that cannot fit the required decisions blocks before sending a partial order',async t=>{
+  const f=await fixture(t,{text:'A1 '+'文'.repeat(23000)})
+  const decision={text:'结'.repeat(8000),reason:'依'.repeat(16000)}
+  await f.stage('architect','dispatch',decision)
+  for(let i=0;i<3;i++){
+    await f.stage('design','question',{text:'如何兼容？',recommendation:'保留'})
+    await f.stage('architect','answer',decision)
+  }
+  const count=f.sent.length
+  const held=await f.tick()
+  assert.equal(held.phase,'blocked')
+  assert.match(held.reason,/交接资料过长/)
+  assert.equal(f.sent.length,count)
+  assert.equal(held.decisions.length,4)
+  for(const d of held.decisions)assert.equal(d.reason,decision.reason)
+})
+
 test('a long native submission preserves all 83 files and the tail of its verification through acceptance',async t=>{
   const f=await fixture(t)
   await f.stage('architect','dispatch')
