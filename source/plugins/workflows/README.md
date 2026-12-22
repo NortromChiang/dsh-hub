@@ -1,4 +1,4 @@
-# DSH Workflows 0.3.0
+# DSH Workflows 0.3.1
 
 适用于 DSH 0.3.0-rc.4 与 Codingns4DSH UX29。工作流作为独立插件运行，复用 DSH 的普通任务窗口。角色说明随包发布在 `skills/workflow-roles`。工作流不修改左侧项目树，也不依赖页面保持打开。
 
@@ -9,6 +9,8 @@
 ```text
 /workflow 总师模式，请执行 examples/atlas/L0-L6/plan.md 中的 L0a, L0b, L0c 三个子任务，共 L0 这个阶段。评审与验收均用 GPT-6.3 Astra ultra
 ```
+
+远端恢复空白会话时，Host 自动写入的空结束标记不会阻止启动。已有用户消息或继承了历史的会话仍受保护。启动被拒后，命令旁会保留失败原因和草稿。
 
 当前会话成为总师或调度员。首轮总师沿用主框实际所选模型，调度员默认选 DeepSeek V4.1 Flash max。设计、开发默认 Gemini Neon xhigh，评审 GPT-6.2 Sol ultra，验收 GPT-6.3 Astra ultra。角色窗口使用各自的会话配置，不改变日常预设。两类隔离验收预设仅用于独立演练，在该总角色会话的各轮中持续有效。无法确认账号、模型、档位、工作区、任务范围或上轮交付时会停下并提示。
 
