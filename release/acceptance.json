@@ -13,18 +13,15 @@
   "runtimeSha256": "5e0ca30a34548a01a9c8cbb0203a957ffd1d36269a93996251d4c2aecaca2a54",
   "runtimeLockSha256": "31100435f87bc399ee9d62f313d317f0eec3cee68893b83c227c030503937cda",
   "macSha256": "f471d98b2b1568e134fe593510e8d3cbec0d26621ceae6a47c7ccdd09ecdfef2",
-  "status": "verified-with-limitations",
-  "release": "workflows-0.3.0",
+  "status": "candidate",
+  "release": "workflows-0.3.1",
   "dates": [
     "2026-12-23"
   ],
-  "sourceCommit": "15429aa1c01b58f6a3ba8c0da4f9b2a547cc6f1d",
-  "manifestSha256": "6c166039dd7a611e2ac9dc45a837f8f79e73bf5b95499fa81712ec399816ba98",
-  "packageSetSha256": "94826d3254f6fbfe582e93367482f6976aa5605c75d78769b17bd81939b866ec",
+  "sourceCommit": "ba27126753bad443ac5d8869a8a4e453cf8685ef",
+  "manifestSha256": "ce42a91cb45f1fe21c32a4f59d6bdab8eb20f2488b26edb96599942e10aaf781",
+  "packageSetSha256": "52078fc21b8026128a377d15680a56c5973e6fdbfc776e3860c1ae09c639ff15",
   "tests": {
-    "workflows": {
-      "passed": 199
-    },
     "runtime": {
       "linuxRuntime": {
         "tests": 272,
@@ -51,35 +48,25 @@
         "todo": 0
       }
     },
+    "workflows": {
+      "passed": 204
+    },
     "isolatedNative": {
       "rounds": 2,
       "calls": 12,
-      "sameThread": true,
       "ownerTurns": 4,
+      "sameThread": true,
+      "terraLow": true,
+      "previous": true,
       "reviewPasses": 2,
       "acceptPasses": 2,
-      "deliveryVerified": true
-    },
-    "isolatedUI": {
-      "basis": "operator-observed",
-      "nativeSlashMenu": true,
-      "simpleRounds": 2,
-      "planRevisionApprovalAndReadback": true,
-      "mainStatusTrace": true,
-      "httpsExampleTitle": true,
-      "independentSideChat": {
-        "model": "Hydrogen",
-        "effort": "low",
-        "answer": "56"
+      "deliveryVerified": true,
+      "seed": {
+        "initialEvents": 7,
+        "seedMarkers": 2,
+        "events": 60,
+        "blank": false
       }
-    },
-    "codingnsReplay": {
-      "node": 156,
-      "python": 4
-    },
-    "linuxInstalled": {
-      "hosts": 6,
-      "passedPerHost": 8
     }
   },
   "mac": {
@@ -91,20 +78,6 @@
       "agy": {
         "version": "1.6.0"
       }
-    },
-    "installedHost": {
-      "signatureVerified": true,
-      "executableSha256": "48d788d269d9e3b077f08e9c688c7168081aa51aff0cdfa453558b2ede196902",
-      "asarSha256": "bc349f7148dc57bac364650196fb4d1a117bffa0eba4f0df2288e17bf28560e4"
-    },
-    "desktop": {
-      "localWorkspaces": 2,
-      "normalRestarts": 1,
-      "packages": 6,
-      "journalsVerified": 2,
-      "isolatedChecks": 2,
-      "pluginPageRunning": true,
-      "allFilesByteExact": true
     }
   },
   "linux": {
@@ -117,21 +90,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r2": {
@@ -143,21 +101,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r3": {
@@ -169,21 +112,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r4": {
@@ -195,21 +123,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r5": {
@@ -221,21 +134,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r6": {
@@ -247,30 +145,10 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     }
   },
   "limitations": [
-    "The initial deployment and synthetic rounds were verified. A subsequent remote project launch was rejected before dispatch. An empty session/end-seed record triggered OWNER_NOT_EMPTY in offline reproduction. Project acceptance remains open.",
-    "Isolated UI observations were recorded by the operator. macOS notification banners, question selection and images were not exercised.",
-    "The HTTPS check covered the title of example.com. External browser handoff was not independently established.",
-    "Phone checks were automated. No physical phone acceptance is claimed.",
-    "No AGY-specific sample was available to the history search probe on the six Linux endpoints. ACP and live model catalogs were checked separately."
-  ],
-  "macSha256Source": "Previously pinned Host archive. Installed signed executable and ASAR independently measured before and after activation."
+    "Candidate. Verification pending. Previous acceptance in notes/workflows-0.3.0.json."
+  ]
 }

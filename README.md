@@ -26,7 +26,7 @@
 | [用量账本](source/plugins/usage-ledger/) | 0.2.16 | 0.2.15 |
 | [手机流](source/plugins/mobile-stream/) | 0.3.4 | — |
 | [Codingns4DSH](source/plugins/codingns4dsh/BUILD.md) | UX29 | UX29 |
-| [Workflows](source/plugins/workflows/) | 0.3.0 | 0.3.0 |
+| [Workflows](source/plugins/workflows/) | 0.3.1 | 0.3.1 |
 
 共六个工程、七个插件身份、九个不同安装包。最后两项跨端共用同一份包。桌面六个、远端五个。历史和用量按角色分别构建。
 
