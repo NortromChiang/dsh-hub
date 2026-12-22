@@ -1,191 +1,26 @@
 {
   "host": "0.3.0-rc.4",
+  "platform": {
+    "platform": "darwin-arm64",
+    "macOS": "27.0.1 (26A434)",
+    "deepseekHarness": "0.3.0-rc.4",
+    "node": "24.22.3",
+    "npm": "11.19.1",
+    "python": ">=3.9",
+    "codex": "0.179.0",
+    "agy": "1.6.0"
+  },
   "runtimeSha256": "5e0ca30a34548a01a9c8cbb0203a957ffd1d36269a93996251d4c2aecaca2a54",
+  "runtimeLockSha256": "31100435f87bc399ee9d62f313d317f0eec3cee68893b83c227c030503937cda",
   "macSha256": "f471d98b2b1568e134fe593510e8d3cbec0d26621ceae6a47c7ccdd09ecdfef2",
-  "status": "verified-with-limitations",
-  "mac": {
-    "cli": {
-      "codex": {
-        "version": "0.179.0",
-        "resumable": true
-      },
-      "agy": {
-        "version": "1.6.0"
-      }
-    },
-    "desktop": {
-      "localWorkspaces": 2,
-      "normalRestarts": 1,
-      "packages": 6,
-      "journalsVerified": 2,
-      "isolatedChecks": 2,
-      "pluginPageRunning": true,
-      "allFilesByteExact": true
-    },
-    "installedHost": {
-      "signatureVerified": true,
-      "executableSha256": "48d788d269d9e3b077f08e9c688c7168081aa51aff0cdfa453558b2ede196902",
-      "asarSha256": "bc349f7148dc57bac364650196fb4d1a117bffa0eba4f0df2288e17bf28560e4"
-    }
-  },
-  "linux": {
-    "r1": {
-      "cli": {
-        "codex": {
-          "version": "0.179.0",
-          "resumable": true
-        },
-        "agy": {
-          "version": "1.6.0"
-        }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
-      }
-    },
-    "r2": {
-      "cli": {
-        "codex": {
-          "version": "0.179.0",
-          "resumable": true
-        },
-        "agy": {
-          "version": "1.6.0"
-        }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
-      }
-    },
-    "r3": {
-      "cli": {
-        "codex": {
-          "version": "0.179.0",
-          "resumable": true
-        },
-        "agy": {
-          "version": "1.6.0"
-        }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
-      }
-    },
-    "r4": {
-      "cli": {
-        "codex": {
-          "version": "0.179.0",
-          "resumable": true
-        },
-        "agy": {
-          "version": "1.6.0"
-        }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
-      }
-    },
-    "r5": {
-      "cli": {
-        "codex": {
-          "version": "0.179.0",
-          "resumable": true
-        },
-        "agy": {
-          "version": "1.6.0"
-        }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
-      }
-    },
-    "r6": {
-      "cli": {
-        "codex": {
-          "version": "0.179.0",
-          "resumable": true
-        },
-        "agy": {
-          "version": "1.6.0"
-        }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "dispatcherSolUltra": 3,
-        "nativePreviews": 12,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
-      }
-    }
-  },
+  "status": "candidate",
+  "release": "workflows-0.3.0",
+  "dates": [
+    "2026-12-23"
+  ],
+  "sourceCommit": "15429aa1c01b58f6a3ba8c0da4f9b2a547cc6f1d",
+  "manifestSha256": "6c166039dd7a611e2ac9dc45a837f8f79e73bf5b95499fa81712ec399816ba98",
+  "packageSetSha256": "94826d3254f6fbfe582e93367482f6976aa5605c75d78769b17bd81939b866ec",
   "tests": {
     "runtime": {
       "linuxRuntime": {
@@ -214,81 +49,105 @@
       }
     },
     "workflows": {
-      "passed": 168
+      "tests": 199,
+      "pass": 199,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
     },
-    "linuxInstalled": {
-      "hosts": 6,
-      "passedPerHost": 8
-    },
-    "isolatedWeb": {
-      "slashSingleMenu": 9,
-      "architectStoppedAfterRepair": true,
-      "dispatcherAndArchitect": true,
-      "restartDemo": {
-        "tasks": 8,
-        "roleWindows": 20,
-        "receipts": 19
-      }
-    },
-    "codingnsReplay": {
-      "node": 156,
-      "python": 4
-    },
-    "isolatedNative": {
-      "review": {
-        "completedTurns": 10,
-        "interruptedAndResumedReport": 1,
-        "preStepRejections": 1,
-        "roleWindows": 4,
-        "questionReturnedToOrigin": true,
-        "adopted": 1,
-        "dismissed": 1,
-        "repairCount": 1,
-        "stagePassed": true,
-        "developerPromptVerified": true,
-        "deliveryBytesVerified": true,
-        "model": "gpt-6.1-terra",
-        "effort": "low"
+    "isolatedLead": {
+      "rounds": 2,
+      "calls": 12,
+      "sameThread": true,
+      "ownerTurns": 4,
+      "reviewPasses": 2,
+      "acceptPasses": 2,
+      "deliveryVerified": true,
+      "sha256": "5948d14675cf3bc783f05cb966cf35a705025c70abc6c49c4a4385e293b107eb",
+      "planRevised": true
+    }
+  },
+  "mac": {
+    "cli": {
+      "codex": {
+        "version": "0.179.0",
+        "resumable": true
       },
-      "accept": {
-        "completedTurns": 8,
-        "roleWindows": 4,
-        "pauseBeforeRuling": true,
-        "adopted": 1,
-        "dismissed": 1,
-        "repairCount": 1,
-        "taskPassed": true,
-        "stageRepairedWithoutRecheck": true,
-        "developerPromptVerified": true,
-        "deliveryBytesVerified": true,
-        "model": "gpt-6.1-terra",
-        "effort": "low"
+      "agy": {
+        "version": "1.6.0"
       }
     }
   },
-  "release": "workflows-0.2.4",
-  "dates": [
-    "2026-12-22"
-  ],
-  "platform": {
-    "platform": "darwin-arm64",
-    "macOS": "27.0.1 (26A434)",
-    "deepseekHarness": "0.3.0-rc.4",
-    "node": "24.22.3",
-    "npm": "11.19.1",
-    "python": ">=3.9",
-    "codex": "0.179.0",
-    "agy": "1.6.0"
+  "linux": {
+    "r1": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      }
+    },
+    "r2": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      }
+    },
+    "r3": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      }
+    },
+    "r4": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      }
+    },
+    "r5": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      }
+    },
+    "r6": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      }
+    }
   },
-  "sourceCommit": "0cc159c9c415f3829b696b15211992d74fafb555",
-  "manifestSha256": "93414a3fb2190d65aba270ab0c0d396fba55e23649932788d0c35331dede4b96",
-  "runtimeLockSha256": "31100435f87bc399ee9d62f313d317f0eec3cee68893b83c227c030503937cda",
-  "packageSetSha256": "e8911f6a32ca464bc175e8d0b18c7d8c54b685c8d3846ed610084c720b5b046b",
   "limitations": [
-    "Two isolated Terra low runs covered returned reviews and returned stages. All-dismissed rulings were checked in deterministic tests. No new production model turns.",
-    "The first isolated Web attempt was blocked at pre-step by missing proxy registration. The same run continued after route validation. The final report was paused and resumed after verifying its cancellation.",
-    "No AGY-specific search sample was available on the six remote hosts. Model catalogs and ACP were checked separately.",
-    "No new live Plan or cross-model sidechat, external browser handoff, macOS notification banner or physical phone test."
-  ],
-  "macSha256Source": "Unchanged Host archive from mono-01. Signed executable and ASAR measured before and after."
+    "Isolated two-round trial verified. Fleet activation and project acceptance pending."
+  ]
 }
