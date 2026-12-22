@@ -171,6 +171,43 @@ test('discussion persists at a step boundary without overwriting the terminal ro
   await f.submit('继续完成 L1a')
   await f.step('dispatch')
 })
+test('continuation preserves the prior opening decision and marks oversized history explicitly',async t=>{
+  const f=setup(t)
+  const text='决定'.repeat(487)+'末尾的约束'
+  const reason='依据'.repeat(420)
+  await f.submit('/workflow 总师模式，完成 L0a')
+  await f.step('dispatch',{text,reason})
+  await f.finish(['L0a'])
+  await f.restart()
+  await f.submit('继续完成 L1a')
+  const next=await f.step('dispatch',{text,reason:'长'.repeat(16000)})
+  assert.equal(next.context.previous.decisions[0].text,text)
+  assert.equal(next.context.previous.decisions[0].reason,reason)
+  await f.finish(['L1a'])
+  await f.submit('继续完成 L2a')
+  const last=await f.step('dispatch')
+  const prior=last.context.previous.decisions[0]
+  assert.equal(prior.text,text)
+  assert.match(prior.reason,/摘录/)
+  assert.ok(prior.reason.length<16000)
+  assert.equal(last.context.previous.round,2)
+})
+
+test('a bounded prior decision window distinguishes the dispatch and the most recent answers',async t=>{
+  const f=setup(t)
+  await f.submit('/workflow 总师模式，完成 L0a')
+  await f.step('dispatch',{text:'开工顺序'})
+  for(let i=1;i<=12;i++){
+    await f.step('question',{text:'选择'+i,recommendation:'采用方案 A'})
+    await f.step('answer',{text:'裁定'+i})
+  }
+  await f.finish(['L0a'])
+  await f.submit('继续完成 L1a')
+  const {context:{previous}}=await f.step('dispatch')
+  assert.equal(previous.omittedDecisions,1)
+  assert.deepEqual(previous.decisions.map(d=>d.text),['开工顺序',...Array.from({length:11},(_,n)=>'裁定'+(n+2))])
+})
+
 test('dispatch mode, status, pause, wrong target, stale and concurrent inputs',async t=>{
   const f=setup(t)
   const {lead,run}=await f.submit('/workflow 调度模式，完成 L0a')

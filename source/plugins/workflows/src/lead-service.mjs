@@ -11,16 +11,37 @@ const stale='当前会话或轮次已经变化，请刷新后重试'
 const hint=r=>['第 '+r.round+' 轮',r.current?.stageId,r.current?.taskId,names[r.current?.role],
   ({running:'运行中',stopping:'停止中',waiting:'等待确认',paused:'暂停',blocked:'待核对',completed:'已完成',cancelled:'已结束'})[r.phase],
   r.reason].filter(Boolean).join(' · ')
+// The owner keeps its native thread. Give it a bounded recap, without
+// turning a partial sentence into an apparently complete decision.
+function excerpt(text,limit){
+  if(!text||text.length<=limit)return text
+  const mark='…（摘录，全文见上轮记录）'
+  return text.slice(0,limit-mark.length).replace(/[\uD800-\uDBFF]$/u,'')+mark
+}
+function previousDecisions(all){
+  const items=all.length<=12?all:[all[0],...all.slice(-11)]
+  // Share the original 12 x (600 + 400) budget. Let short entries
+  // donate space to the opening dispatch, then to the newest decisions.
+  let spare=12000-items.reduce((sum,d)=>sum+Math.min(d.text.length,600)+Math.min(d.reason?.length??0,400),0)
+  const fit=(s,base)=>{
+    const extra=Math.min(spare,Math.max(0,(s?.length??0)-base))
+    spare-=extra
+    return excerpt(s,base+extra)
+  }
+  const summarize=d=>({id:d.id,task:d.taskId,stage:d.stageId,text:fit(d.text,600),reason:fit(d.reason,400)})
+  const decisions=[]
+  if(items.length)decisions.push(summarize(items[0]))
+  decisions.push(...items.slice(1).reverse().map(summarize).reverse())
+  return {decisions,...(all.length>items.length?{omittedDecisions:all.length-items.length}:{})}
+}
 function summary(r,root,next) {
   // Only host-verified data from the immediately preceding round. Never copy
   // a return, pending approval, live instruction or a grant into the next one.
   const proof=lastDelivery(root,r)
   const answers=r.sessions.find(s=>s.id===r.ownerSessionId)?.transcript??[]
-  const decisions=r.decisions.slice(-12).map(x=>({id:x.id,task:x.taskId,stage:x.stageId,
-    text:x.text?.slice(0,600),reason:x.reason?.slice(0,400)}))
   return {run:r.id,round:r.round,phase:r.phase,planPath:r.planPath,planHash:r.planHash,
     planChanged:!!r.planPath&&r.planHash!==next,order:r.stages.map(s=>[s.id,s.status,s.tasks.map(t=>[t.id,t.status])]),
-    ...outcomeContext(r),decisions,report:answers.findLast(x=>x.kind==='report')?.text.slice(0,3000),
+    ...outcomeContext(r),...previousDecisions(r.decisions),report:excerpt(answers.findLast(x=>x.kind==='report')?.text,3000),
     delivery:proof&&{hash:proof.hash,files:proof.manifest.slice(0,40).map(f=>f.name.slice(0,200)),count:proof.manifest.length}}
 }
 export function leadService({db,workspaceId,root,hostId,driver,profileHash,preflight,scope,schedule,view,pinned,open}) {
