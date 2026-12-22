@@ -469,6 +469,17 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     return {sessionId}
   }
 
+  async function nameOwner(sessionId,title) {
+    const {ctl}=services()
+    const view=await suffix(ctl,sessionId)
+    if(!view.blank||activity(view.state))return
+    for await(const e of history(ctl,sessionId,view.state.cursor)){
+      if(e.type==='session/title'&&e.data?.title?.trim())return
+    }
+    if(get('agents').get(sessionId)?.session.seq===view.state.cursor+1)
+      await ctl.rename({sessionId,title})
+  }
+
   async function latest(sessionId) {
     return lastInput(await suffix(services().ctl,sessionId))
   }
@@ -583,5 +594,5 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     // No asynchronous boundary between matching the live cursor and cancelling.
     return ctl.cancel({sessionId})
   }
-  return {preflight, selection, ownerState, create, send, inspect, latest, idle, cancel}
+  return {preflight, selection, ownerState, nameOwner, create, send, inspect, latest, idle, cancel}
 }

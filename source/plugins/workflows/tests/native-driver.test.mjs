@@ -714,3 +714,16 @@ test('a newly arriving turn blocks stale completion and cannot be cancelled by t
   assert.equal((await f.inspect()).interference,true)
   assert.equal((await f.d.cancel(sessionId,requestId)).accepted,false)
 })
+
+test('owner title initialization preserves an existing user title and never resets an active turn',async()=>{
+  const f=ownerWindow()
+  const initial=await f.bind()
+  await f.d.nameOwner(sessionId,'总师 · plan.md')
+  await f.d.nameOwner(sessionId,'other')
+  assert.equal(f.events.at(-1).data.title,'总师 · plan.md')
+  await f.send(initial)
+  f.complete()
+  await f.d.nameOwner(sessionId,'late')
+  assert.equal(f.calls.filter(c=>c==='rename').length,1)
+  assert.equal((await f.inspect(initial)).status,'completed')
+})
