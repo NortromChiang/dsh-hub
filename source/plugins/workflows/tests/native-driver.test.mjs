@@ -186,6 +186,45 @@ test('initial owner lookup reads the actual choice and never falls back or chang
   assert.deepEqual(f.calls,[])
 })
 
+test('rc.4 empty end-seed records on a remote owner survive binding, receipt replay and continuation',async()=>{
+  const f=ownerWindow()
+  f.emit('session/end-seed',{})
+  f.emit('model/selection',{model:'gemini-4-neon',provider:'codingns-cli-antigravity'})
+  f.emit('session/end-seed',{})
+  const first=await f.bind()
+  f.emit('session/end-seed',{})
+  await f.send(first)
+  f.complete()
+  f.emit('session/end-seed',{})
+  const receipt=await f.inspect(first)
+  assert.equal(receipt.status,'completed')
+  const pinned=receipt.ownerState
+  f.emit('session/end-seed',{})
+  assert.deepEqual(await f.resume(pinned),{...pinned,cursor:f.events.length-1})
+  await f.send(pinned,'next')
+  f.complete('next',2)
+  const second=await f.inspect(pinned,'next')
+  assert.equal(second.status,'completed')
+  assert.equal(second.ownerState.nativeHash,pinned.nativeHash)
+})
+
+test('end-seed records cannot hide inheritance, an unknown payload or a prior user turn',async()=>{
+  for (const payload of [{inherited:true},{unknown:false},[],null,undefined,'']) {
+    const f=ownerWindow()
+    f.emit('session/end-seed',payload)
+    await assert.rejects(f.bind(),{code:'OWNER_NOT_EMPTY'})
+    const g=ownerWindow()
+    const first=await g.bind()
+    g.emit('session/end-seed',payload)
+    await assert.rejects(g.send(first),{code:'OWNER_STATE_CHANGED'})
+    assert.equal(g.calls.includes('prompt'),false)
+  }
+  const f=ownerWindow()
+  f.emit('user/message',user('manual'))
+  f.emit('session/end-seed',{})
+  await assert.rejects(f.bind(),{code:'OWNER_NOT_EMPTY'})
+})
+
 test('only an idle, unprotected, empty owner can be bound and admission rechecks its cursor',async()=>{
   for (const mutate of [
     f=>{ f.agent.session.header.origin='subagent' }, f=>{ f.agent.session.header.isSeeded=true },

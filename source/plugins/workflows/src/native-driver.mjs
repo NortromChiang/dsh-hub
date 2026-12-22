@@ -92,6 +92,13 @@ async function* history(controller, sessionId, cursor, before = cursor + 1) {
 const titles = new Set(['session/title','session/title-llm-request'])
 const initial = new Set([...titles,'permission/preset','sandbox/mode','approval/policy','model/selection','agent-preset/selected'])
 
+// rc.4 also closes the seed section when restoring an ordinary remote
+// session. Only its empty record is administrative. Inheritance is not.
+function emptySeedEnd({type,data}) {
+  return type === 'session/end-seed' && data !== null && typeof data === 'object' &&
+    Object.getPrototypeOf(data) === Object.prototype && !Reflect.ownKeys(data).length
+}
+
 // Read a consistent suffix, stopping at the opening of the most recent user
 // turn. Context, reasoning, tool results and older answers are never replies.
 async function suffix(controller, sessionId, trackShell = false) {
@@ -100,6 +107,7 @@ async function suffix(controller, sessionId, trackShell = false) {
   const events = [], tools = []
   let user, blank = true, lastChange = -1
   for await (const e of history(controller,sessionId,state.cursor)) {
+    if (emptySeedEnd(e)) continue
     if (!initial.has(e.type)) blank = false
     if (lastChange < 0 && !titles.has(e.type)) lastChange = e.seq
     if (e.type === 'user/message' && person(e.data)) user ??= e
@@ -147,6 +155,7 @@ async function ownerPrefix(ctl,sessionId,view,expected,requestId,prompt) {
   must(start > expected.cursor && requestId !== expected.lastRequestId, 'OWNER_STATE_CHANGED')
   let found = false
   for await (const e of history(ctl,sessionId,view.state.cursor,start)) {
+    if (emptySeedEnd(e)) continue
     if (e.seq > expected.cursor) {
       if (titles.has(e.type)) continue
       must(!found && admission(e,requestId,prompt), 'OWNER_STATE_CHANGED')
