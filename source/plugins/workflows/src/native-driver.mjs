@@ -33,6 +33,11 @@ function sameBinding(config, route) {
     (route.adapterId !== 'dsh' || config.providerId === route.providerId)
 }
 
+function sameModel(current,route) {
+  return current?.provider === route.providerId && current.model === route.modelId &&
+    (route.adapterId !== 'dsh' || current.reasoningEffort === route.effortId)
+}
+
 // Keep only pairing metadata and a boolean from the rc.4 bridge. Arguments,
 // output and the raw external error must never be copied into a receipt.
 function toolEvidence({type,seq,data}) {
@@ -67,30 +72,42 @@ function shellDenied({tools,user}, turn, endSeq) {
   return bash > 0 && denied === bash
 }
 
-// Read a consistent suffix, stopping at the opening of the most recent user
-// turn. Context, reasoning, tool results and older answers are never replies.
-async function suffix(controller, sessionId, trackShell = false) {
+async function* history(controller, sessionId, cursor, before = cursor + 1) {
   const token = signal()
-  const state = await controller.state({sessionId}, token)
-  must(Number.isSafeInteger(state?.cursor) && state.cursor >= -1, 'STATE_UNAVAILABLE')
-  const events = [], tools = []
-  let before = state.cursor + 1, user
-  const view = () => ({state,user,events:events.reverse(),tools:tools.reverse()})
   while (before > 0) {
     const page = await controller.events({address:{kind:'session', sessionId},
-      throughSeq:state.cursor, beforeSeq:before, maxMessages:150}, token)
-    must(page?.cursor === state.cursor && page.records?.length, 'INCOMPLETE_HISTORY')
+      throughSeq:cursor, beforeSeq:before, maxMessages:150}, token)
+    must(page?.cursor === cursor && page.records?.length, 'INCOMPLETE_HISTORY')
     for (let i = page.records.length - 1; i >= 0; i--) {
       const row = page.records[i], e = row.event
       must(row.type === 'event' && e?.seq === --before, 'INCOMPLETE_HISTORY')
-      if (e.type === 'user/message' && person(e.data)) user ??= e
-      if (['user/message','assistant/message','turn/start','turn/end','model/selection','request/header','agent/inbox/spliced'].includes(e.type)) events.push(e)
-      if (trackShell && (e.type === 'tool/call' || e.type === 'tool/result')) tools.push(toolEvidence(e))
-      if (user && e.type === 'turn/start') return view()
+      yield e
     }
     must(!!page.hasMore === (before > 0), 'INCOMPLETE_HISTORY')
   }
-  return view()
+}
+
+// rc.4 initializes permissions even in untouched windows and can finish
+// generating the title after a request has already settled.
+const titles = new Set(['session/title','session/title-llm-request'])
+const initial = new Set([...titles,'permission/preset','sandbox/mode','approval/policy','model/selection','agent-preset/selected'])
+
+// Read a consistent suffix, stopping at the opening of the most recent user
+// turn. Context, reasoning, tool results and older answers are never replies.
+async function suffix(controller, sessionId, trackShell = false) {
+  const state = await controller.state({sessionId}, signal())
+  must(Number.isSafeInteger(state?.cursor) && state.cursor >= -1, 'STATE_UNAVAILABLE')
+  const events = [], tools = []
+  let user, blank = true, lastChange = -1
+  for await (const e of history(controller,sessionId,state.cursor)) {
+    if (!initial.has(e.type)) blank = false
+    if (lastChange < 0 && !titles.has(e.type)) lastChange = e.seq
+    if (e.type === 'user/message' && person(e.data)) user ??= e
+    if (['user/message','assistant/message','turn/start','turn/end','model/selection','request/header','agent/inbox/spliced'].includes(e.type)) events.push(e)
+    if (trackShell && (e.type === 'tool/call' || e.type === 'tool/result')) tools.push(toolEvidence(e))
+    if (user && e.type === 'turn/start') break
+  }
+  return {state,user,events:events.reverse(),tools:tools.reverse(),blank,lastChange}
 }
 
 function lastInput({state,user,events}) {
@@ -107,6 +124,43 @@ function lastInput({state,user,events}) {
   return {}
 }
 
+function admission(event,requestId,prompt) {
+  if (event?.type !== 'agent/inbox/spliced') return false
+  const a = event.data
+  if (a.target !== 'next-turn' || a.start !== 0 || a.outcome !== undefined ||
+      (a.removedCount ?? 0) !== 0 || a.inserted?.length !== 1) return false
+  const m = a.inserted[0]
+  return own(m?.id) && m.role === 'user' && m.source?.kind === 'user' && m.source.rpcId === requestId &&
+    m.content?.length === 1 && m.content[0].type === 'text' && m.content[0].text === prompt
+}
+
+function checkpoint(expected) {
+  must(Number.isSafeInteger(expected?.cursor) && expected.cursor >= -1 &&
+    (expected.lastRequestId === null ? expected.nativeHash === null :
+      own(expected.lastRequestId) && /^[a-f0-9]{64}$/u.test(expected.nativeHash)), 'OWNER_STATE_CHANGED')
+}
+
+// Reconnect the receipt to the saved cursor after a crash. A matching last
+// prompt alone could conceal another whole turn between it and the checkpoint.
+async function ownerPrefix(ctl,sessionId,view,expected,requestId,prompt) {
+  const start = view.events[0].seq
+  must(start > expected.cursor && requestId !== expected.lastRequestId, 'OWNER_STATE_CHANGED')
+  let found = false
+  for await (const e of history(ctl,sessionId,view.state.cursor,start)) {
+    if (e.seq > expected.cursor) {
+      if (titles.has(e.type)) continue
+      must(!found && admission(e,requestId,prompt), 'OWNER_STATE_CHANGED')
+      found = true
+    } else if (expected.lastRequestId === null) {
+      must(initial.has(e.type), 'OWNER_NOT_EMPTY')
+    } else if (e.type === 'user/message' && person(e.data)) {
+      must(found && e.data.source.rpcId === expected.lastRequestId, 'OWNER_STATE_CHANGED')
+      return
+    }
+  }
+  must(found && expected.lastRequestId === null, 'OWNER_STATE_CHANGED')
+}
+
 // rc.4 removes the pending message before assembling the first model request.
 // Until user/message is recorded, suffix() can still contain the previous turn.
 // Only recognize an exact next-turn enqueue/start/claim as in transit. It is
@@ -114,15 +168,11 @@ function lastInput({state,user,events}) {
 function claimedInput({state,user,events},requestId,prompt) {
   if (!state.running || !own(prompt) || user?.data.source.rpcId === requestId) return false
   const [put,start,take] = events.slice(-3)
-  if (put?.type !== 'agent/inbox/spliced' || start?.type !== 'turn/start' ||
+  if (!admission(put,requestId,prompt) || start?.type !== 'turn/start' ||
       take?.type !== 'agent/inbox/spliced') return false
-  const a = put.data, b = take.data
-  if (![a,b].every(x => x.target === 'next-turn' && x.start === 0 && x.outcome === undefined) ||
-      (a.removedCount ?? 0) !== 0 || a.inserted?.length !== 1 ||
+  const b = take.data
+  if (b.target !== 'next-turn' || b.start !== 0 || b.outcome !== undefined ||
       b.removedCount !== 1 || b.inserted?.length !== 0) return false
-  const m = a.inserted[0]
-  if (!own(m?.id) || m.role !== 'user' || m.source?.kind !== 'user' || m.source.rpcId !== requestId ||
-      m.content?.length !== 1 || m.content[0].type !== 'text' || m.content[0].text !== prompt) return false
   return user ? events.at(-4)?.type === 'turn/end' : events.slice(0,-3).every(e=>e.type === 'model/selection')
 }
 
@@ -220,11 +270,13 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
         if (profile?.status === 'ready' && profile.value?.id && profile.value.id === (await service.getDeviceIdentity())?.userId)
           id = profile.value.id
       }
-      must(id && (!binding.account || createHash('sha256').update('dsh-account:' + String(id)).digest('hex') === binding.account),
-        'ACCOUNT_MISMATCH')
+      const hash = id && createHash('sha256').update('dsh-account:' + String(id)).digest('hex')
+      must(hash && (!binding.account || hash === binding.account), 'ACCOUNT_MISMATCH')
+      return hash
     } else if (binding.account) {
       must(typeof readIdentity === 'function', 'IDENTITY_REQUIRED')
       must((await readIdentity(binding.provider))?.account === binding.account, 'ACCOUNT_MISMATCH')
+      return binding.account
     }
   }
 
@@ -234,7 +286,7 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     must(adapterId, 'PROVIDER_UNAVAILABLE')
     const effortId = binding.effort
     must(own(effortId), 'EFFORT_UNAVAILABLE')
-    await account(binding)
+    const accountHash = await account(binding)
     const providerId = adapterId === 'dsh' ? 'deepseek-account' : 'codingns-cli-' + adapterId
     let choice
     if (adapterId === 'dsh') {
@@ -251,7 +303,7 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
       choice = resolveModel(catalog.groups.flatMap(g => g.models ?? []), binding)
       must(Array.isArray(choice.efforts) && choice.efforts.includes(effortId), 'EFFORT_UNAVAILABLE')
     }
-    return {adapterId, providerId, modelId:choice.id, effortId}
+    return {adapterId, providerId, modelId:choice.id, effortId, accountHash}
   }
 
   async function preflight(binding) {
@@ -275,7 +327,7 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     const key = JSON.stringify(binding)
     let route = cached?.route
     if (fresh || !route || cached.key !== key) route = await resolve(binding)
-    else await account(binding)
+    else route = {...route,accountHash:await account(binding)}
     const found = cached || registry.list().find(w => w.sessionIds.includes(sessionId))
     must(found, 'WORKSPACE_CHANGED')
     const workspaceId = cached?.workspaceId || found.id, path = found.path
@@ -283,12 +335,119 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     await models.track(sessionId)
     const {agent} = await ctl.agents.resolveAgent(sessionId)
     must(agent?.id === sessionId && agent.session.header.cwd === path, 'SESSION_UNAVAILABLE')
-    const current = agent.model.current()
-    must(sameBinding(cli.inspect(sessionId), route) && current?.provider === route.providerId &&
-      current.model === route.modelId && (route.adapterId !== 'dsh' || current.reasoningEffort === route.effortId),
-    'BINDING_CHANGED')
+    must(sameBinding(cli.inspect(sessionId),route) && sameModel(agent.model.current(),route), 'BINDING_CHANGED')
     routes.set(sessionId,{workspaceId,path,route,key})
     return route
+  }
+
+  // Only an existing top-level task in this workspace can become an owner.
+  // Repeat the synchronous checks inside model selection and at admission.
+  function ownerHere(workspaceId,path,sessionId,view) {
+    const {registry,cli} = services()
+    workspace(registry,workspaceId,path,sessionId)
+    const agent = get('agents').get(sessionId)
+    const header = agent?.session?.header
+    must(agent?.id === sessionId && header?.cwd === path, 'SESSION_UNAVAILABLE')
+    const config = cli.inspect(sessionId)
+    const catalog = get('historyImport'), cross = catalog?.crossProvider
+    must(!header.origin && !header.parentSession && !header.isSeeded && !header.delegationDepth &&
+      config && !config.parentSessionId && !config.teamId && !config.historyBinding && !config.historyReadOnly &&
+      !catalog?.protectsSession?.(sessionId) && !catalog?.hasWorktree?.(sessionId) &&
+      !cross?.route?.(sessionId) && !cross?.transitioning?.(sessionId), 'OWNER_PROTECTED')
+    must(!config.cwd || config.cwd === path, 'WORKSPACE_CHANGED')
+    if (view) {
+      must(agent.session.seq === view.state.cursor + 1, 'SESSION_CHANGED')
+      must(view.state.active && Array.isArray(view.state.queue) && Array.isArray(view.state.pendingInput), 'STATE_UNAVAILABLE')
+      must(!activity(view.state) && agent.status !== 'running' && !cli.busy(sessionId) &&
+        !cross?.recovery?.()?.[sessionId]?.main, 'SESSION_BUSY')
+    }
+    return {config,current:agent.model.current()}
+  }
+
+  async function loadOwner(workspaceId,sessionId) {
+    const {registry,ctl} = services()
+    const path = registry.get(workspaceId)?.path
+    must(own(sessionId), 'SESSION_UNAVAILABLE')
+    workspace(registry,workspaceId,path,sessionId)
+    must((await ctl.agents.resolveAgent(sessionId))?.agent?.id === sessionId, 'SESSION_UNAVAILABLE')
+    return path
+  }
+
+  async function selection({workspaceId,sessionId}) {
+    const path = await loadOwner(workspaceId,sessionId)
+    const {config,current} = ownerHere(workspaceId,path,sessionId)
+    const provider = [...adapters].find(([,id])=>id === config.adapterId)?.[0]
+    must(provider, 'PROVIDER_UNAVAILABLE')
+    const native = provider === 'deepseek'
+    const model = config.modelId ?? (native && current?.model)
+    const effort = config.effortId ?? (native && current?.reasoningEffort)
+    must(own(model) && model !== 'provider-default', 'MODEL_UNAVAILABLE')
+    must(own(effort), 'EFFORT_UNAVAILABLE')
+    const providerId = native ? 'deepseek-account' : 'codingns-cli-' + config.adapterId
+    must(current?.model === model && current.provider === providerId &&
+      (!native || ((!config.providerId || config.providerId === providerId) && current.reasoningEffort === effort)),
+    'BINDING_CHANGED')
+    return {provider,model,effort}
+  }
+
+  function ownerIdentity(sessionId,route,expected,view,settled=false) {
+    const {workspaceId,path} = routes.get(sessionId)
+    const {config,current} = ownerHere(workspaceId,path,sessionId,view)
+    must(sameBinding(config,route) && sameModel(current,route), 'BINDING_CHANGED')
+    if (!expected.nativeHash && !settled) {
+      if (view) emptyOwner(view,config)
+      return null
+    }
+    // DeepSeek runs in the DSH session itself. CLI identity is supplied by the
+    // session-binding event, persisted by Codingns4DSH before the turn finishes.
+    const native = route.adapterId === 'dsh' ? route.accountHash : config.providerSessionId
+    must(own(native), 'NATIVE_SESSION_CHANGED')
+    const nativeHash = createHash('sha256').update(JSON.stringify([workspaceId,path,sessionId,
+      route.adapterId,route.modelId,route.effortId,native])).digest('hex')
+    must(!expected.nativeHash || nativeHash === expected.nativeHash, 'NATIVE_SESSION_CHANGED')
+    return nativeHash
+  }
+
+  function ownerSnapshot(sessionId,view,route,expected,requestId) {
+    const lastRequestId = lastInput(view).requestId ?? null
+    if (requestId) must(lastRequestId === requestId, 'OWNER_STATE_CHANGED')
+    else must(view.lastChange <= expected.cursor && expected.cursor <= view.state.cursor &&
+      lastRequestId === expected.lastRequestId, 'OWNER_STATE_CHANGED')
+    const nativeHash = ownerIdentity(sessionId,route,expected,view,!!requestId)
+    return {cursor:view.state.cursor,lastRequestId,nativeHash}
+  }
+
+  function emptyOwner(view,config) {
+    must(view.blank && !config.providerSessionId && !config.rawStoreRef, 'OWNER_NOT_EMPTY')
+    return {cursor:view.state.cursor,lastRequestId:null,nativeHash:null}
+  }
+
+  async function ownerState({workspaceId,sessionId,binding,expected,bind=false,authorize}) {
+    const {ctl,models} = services()
+    const path = await loadOwner(workspaceId,sessionId)
+    if (expected != null) checkpoint(expected)
+    if (!expected || (bind && !expected.lastRequestId)) {
+      const view = await suffix(ctl,sessionId)
+      const check = () => {
+        const blank = emptyOwner(view,ownerHere(workspaceId,path,sessionId,view).config)
+        if (expected) must(view.lastChange <= expected.cursor && expected.cursor <= blank.cursor, 'OWNER_STATE_CHANGED')
+        return blank
+      }
+      const blank = check()
+      if (!bind) return blank
+      const route = await resolve(binding)
+      const {adapterId,modelId,effortId} = route
+      const saved = await models.select({workspaceId,workspacePath:path,sessionId,adapterId,modelId,effortId},
+        () => { check(); authorize?.() })
+      must(sameBinding(saved,route), 'SELECTION_REJECTED')
+      routes.set(sessionId,{workspaceId,path,route,key:JSON.stringify(binding)})
+      await verify(sessionId,binding)
+      const bound = await suffix(ctl,sessionId)
+      return ownerSnapshot(sessionId,bound,route,{...blank,cursor:bound.state.cursor})
+    }
+    const route = await verify(sessionId,binding)
+    must(routes.get(sessionId).workspaceId === workspaceId, 'WORKSPACE_CHANGED')
+    return ownerSnapshot(sessionId,await suffix(ctl,sessionId),route,expected)
   }
 
   async function create({workspaceId,title,binding}) {
@@ -353,12 +512,17 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     return unknown
   }
 
-  async function inspect(sessionId, requestId, binding, prompt) {
+  async function inspect(sessionId, requestId, binding, prompt, ownerState) {
     const ids = {sessionId,requestId}
     try {
       const {ctl,cli} = services()
+      if (ownerState !== undefined) {
+        checkpoint(ownerState)
+        must(binding && own(prompt) && requestId !== ownerState.lastRequestId, 'OWNER_STATE_CHANGED')
+      }
       const route = binding ? await verify(sessionId,binding) : routes.get(sessionId)?.route
       const view = await suffix(ctl,sessionId,route?.adapterId === 'codex')
+      if (ownerState) ownerIdentity(sessionId,route,ownerState)
       const result = classify(view,requestId,route,prompt)
       if (result.status === 'completed') {
         // A new prompt or selection can land while a long page is read.
@@ -367,26 +531,40 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
           return {...ids,status:'running'}
         if (route && !sameBinding(cli.inspect(sessionId),route)) return {...ids,...conflict('BINDING_CHANGED')}
       }
-      return {...ids,...corroborate(sessionId,requestId,route,view,result)}
+      const receipt = corroborate(sessionId,requestId,route,view,result)
+      if (ownerState && ['completed','cancelled','failed'].includes(receipt.status)) {
+        await ownerPrefix(ctl,sessionId,view,ownerState,requestId,prompt)
+        if (cli.busy(sessionId) || get('agents')?.get(sessionId)?.session.seq !== view.state.cursor + 1)
+          return {...ids,status:'running'}
+        receipt.ownerState = ownerSnapshot(sessionId,view,route,ownerState,requestId)
+      }
+      return {...ids,...receipt}
     } catch (error) {
       return {...ids,...conflict(error?.code || 'INSPECTION_FAILED')}
     }
   }
 
-  async function send({sessionId,requestId,prompt,binding,authorize,previousRequestId}) {
+  async function send({sessionId,requestId,prompt,binding,authorize,previousRequestId,ownerState}) {
     must(own(requestId) && own(prompt), 'INVALID_PROMPT')
+    if (ownerState !== undefined) {
+      checkpoint(ownerState)
+      must(ownerState.lastRequestId !== requestId &&
+        (previousRequestId === undefined || previousRequestId === ownerState.lastRequestId), 'OWNER_STATE_CHANGED')
+    }
     const {ctl,cli} = services()
     const route = await verify(sessionId,binding,true)
     const view = await suffix(ctl,sessionId)
     const last = lastInput(view)
     if (last.requestId === requestId) {
       must(last.text === prompt, 'REQUEST_ID_REUSED')
+      if (ownerState) ownerIdentity(sessionId,route,ownerState)
       return {accepted:true}
     }
     must(previousRequestId === undefined || (last.requestId ?? null) === previousRequestId, 'OTHER_INPUT')
     must(!activity(view.state) && !cli.busy(sessionId), 'SESSION_BUSY')
     must(sameBinding(cli.inspect(sessionId),route), 'BINDING_CHANGED')
     must(get('agents')?.get(sessionId)?.session.seq === view.state.cursor + 1, 'SESSION_CHANGED')
+    if (ownerState) ownerSnapshot(sessionId,view,route,ownerState)
     authorize?.()
     const result = await ctl.prompt({sessionId,requestId,mode:'queue',
       content:[{type:'text',text:prompt}],clientTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone},signal())
@@ -405,5 +583,5 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     // No asynchronous boundary between matching the live cursor and cancelling.
     return ctl.cancel({sessionId})
   }
-  return {preflight, create, send, inspect, latest, idle, cancel}
+  return {preflight, selection, ownerState, create, send, inspect, latest, idle, cancel}
 }

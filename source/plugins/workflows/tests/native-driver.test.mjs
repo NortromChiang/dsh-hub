@@ -115,6 +115,195 @@ function setup(binding = agy) {
   return {d,ctx,project,services,ctl,calls,selection,saved,state,agent,catalog,events,create,send,inspect,emit,begin,answer,end}
 }
 
+function ownerWindow(binding=agy) {
+  const f=setup(binding)
+  f.project.sessionIds.push(sessionId)
+  for (const type of ['permission/preset','sandbox/mode','approval/policy']) f.emit(type,{})
+  const address = {sessionId,workspaceId:f.project.id}
+  const bind = () => f.d.ownerState({...address,binding,bind:true})
+  const resume = expected => nativeDriver(f.ctx).ownerState({...address,binding,expected})
+  const send = (ownerState,id=requestId) => nativeDriver(f.ctx).send({sessionId,requestId:id,prompt,binding,
+    previousRequestId:ownerState.lastRequestId,ownerState})
+  const inspect = (ownerState,id=requestId) => nativeDriver(f.ctx).inspect(sessionId,id,binding,prompt,ownerState)
+  function complete(id=requestId,turn=1) {
+    f.begin(id,turn)
+    if (binding !== deepseek) f.saved.providerSessionId ??= 'private-native-thread'
+    f.answer('结论',turn)
+    f.end('completed',turn)
+  }
+  return {...f,address,bind,resume,send,inspect,complete}
+}
+
+for (const [binding,model] of [[agy,'gemini-4-neon'],[codex,'gpt-6.2-sol'],[deepseek,'deepseek-v4.1-flash']]) {
+  test(binding.provider+' owner uses the original window and one native context across restarts and rounds',async()=>{
+    const f=ownerWindow(binding)
+    const blank=await f.d.ownerState({...f.address,binding})
+    assert.deepEqual(blank,{cursor:2,lastRequestId:null,nativeHash:null})
+    assert.deepEqual(f.calls,[])
+    const first=await f.bind()
+    assert.deepEqual(first,{...blank,cursor:3})
+    assert.deepEqual(f.calls,['select','track'])
+    assert.deepEqual(await f.d.selection(f.address),{...binding,model})
+    assert.deepEqual(f.calls,['select','track'])
+    await f.send(first)
+    await f.send(first)
+    assert.equal((await f.inspect(first)).status,'queued')
+    f.complete()
+    const receipt=await f.inspect(first)
+    assert.equal(receipt.status,'completed')
+    const pinned=receipt.ownerState
+    assert.match(pinned.nativeHash,/^[a-f0-9]{64}$/u)
+    assert.deepEqual(pinned,{cursor:f.events.length-1,lastRequestId:requestId,nativeHash:pinned.nativeHash})
+    assert.doesNotMatch(JSON.stringify(receipt),/private-native-thread|fixture/)
+    f.emit('session/title-llm-request',{})
+    f.emit('session/title',{title:'新标题'})
+    const next=await f.resume(pinned)
+    assert.deepEqual(next,{...pinned,cursor:f.events.length-1})
+    await f.send(pinned,'next')
+    f.complete('next',2)
+    const second=await f.inspect(pinned,'next')
+    assert.equal(second.status,'completed')
+    assert.deepEqual(second.ownerState,{...next,cursor:f.events.length-1,lastRequestId:'next'})
+    assert.deepEqual(await f.resume(second.ownerState),second.ownerState)
+    assert.deepEqual(f.calls.filter(c=>c!=='track'),['select','prompt','prompt'])
+    await assert.rejects(f.resume(pinned),{code:'OWNER_STATE_CHANGED'})
+    assert.equal((await f.inspect(first,'next')).code,'OWNER_STATE_CHANGED')
+    assert.equal((await f.inspect({...pinned,lastRequestId:'forged'},'next')).code,'OWNER_STATE_CHANGED')
+  })
+}
+
+test('initial owner lookup reads the actual choice and never falls back or changes a preference',async()=>{
+  const f=ownerWindow()
+  Object.assign(f.saved,{adapterId:'codex',modelId:'gpt-6.2-sol',effortId:'ultra'})
+  Object.assign(f.selection,{provider:'codingns-cli-codex',model:f.saved.modelId})
+  assert.deepEqual(await f.d.selection(f.address),{...codex,model:f.saved.modelId})
+  f.selection.model='other'
+  await assert.rejects(f.d.selection(f.address),{code:'BINDING_CHANGED'})
+  delete f.saved.effortId
+  await assert.rejects(f.d.selection(f.address),{code:'EFFORT_UNAVAILABLE'})
+  f.saved.adapterId='unsupported'
+  await assert.rejects(f.d.selection(f.address),{code:'PROVIDER_UNAVAILABLE'})
+  assert.deepEqual(f.calls,[])
+})
+
+test('only an idle, unprotected, empty owner can be bound and admission rechecks its cursor',async()=>{
+  for (const mutate of [
+    f=>{ f.agent.session.header.origin='subagent' }, f=>{ f.agent.session.header.isSeeded=true },
+    f=>{ f.saved.teamId='team' }, f=>{ f.saved.parentSessionId='parent' },
+    f=>{ f.saved.providerSessionId='other' }, f=>{ f.saved.rawStoreRef='history' },
+    f=>{ f.services.historyImport={protectsSession:()=>true} },
+    f=>{ f.services.historyImport={hasWorktree:()=>true} },
+    f=>{ f.services.historyImport={crossProvider:{route:()=>({})}} },
+    f=>{ f.services.historyImport={crossProvider:{transitioning:()=>true}} },
+    f=>{ f.services.historyImport={crossProvider:{recovery:()=>({[sessionId]:{main:'unknown'}})}} },
+    f=>{ f.project.sessionIds=[] }, f=>{ f.agent.session.header.cwd='/other' },
+    f=>{ f.services.workspaceRegistry.archivedSessionIds.push(sessionId) },
+    f=>{ f.state.running=true }, f=>f.state.pendingInput.push('approval'), f=>{ f.state.queue=null },
+    f=>f.state.queue.push({placement:'context'}), f=>{ f.services.codingNsSidechat.busy=()=>true },
+    f=>f.emit('user/message',user('manual')), f=>f.emit('assistant/message',{}),
+    f=>f.emit('tool/call',{}), f=>f.emit('agent/inbox/spliced',{inserted:[]}),
+    f=>{ f.begin('manual'); f.answer(); f.end() },
+  ]) {
+    const f=ownerWindow()
+    mutate(f)
+    await assert.rejects(f.bind())
+    assert.deepEqual(f.calls,[])
+  }
+  const f=ownerWindow()
+  const select=f.services.codingNsSessionModels.select
+  f.services.codingNsSessionModels.select=(input,authorize)=>{
+    f.emit('user/message',user('manual'))
+    return select(input,authorize)
+  }
+  await assert.rejects(f.bind(),{code:'SESSION_CHANGED'})
+  assert.deepEqual(f.saved,{})
+})
+
+test('owner continuity is checked at resume, before the next send and at settlement',async()=>{
+  for (const binding of [agy,codex,deepseek]) {
+    const f=ownerWindow(binding)
+    const first=await f.bind()
+    await f.send(first)
+    f.complete()
+    const {ownerState}=await f.inspect(first)
+    const accounts=f.services.deepseekAccount
+    const identity=accounts.getDeviceIdentity
+    const change=()=>{
+      if (binding===deepseek) accounts.getDeviceIdentity=async()=>({userId:'other'})
+      else f.saved.providerSessionId='other'
+    }
+    change()
+    await assert.rejects(f.resume(ownerState),{code:'NATIVE_SESSION_CHANGED'})
+    await assert.rejects(f.send(ownerState,'next'),{code:'NATIVE_SESSION_CHANGED'})
+    accounts.getDeviceIdentity=identity
+    if (binding!==deepseek) f.saved.providerSessionId='private-native-thread'
+    await f.send(ownerState,'next')
+    change()
+    await assert.rejects(f.send(ownerState,'next'),{code:'NATIVE_SESSION_CHANGED'})
+    assert.equal((await f.inspect(ownerState,'next')).code,'NATIVE_SESSION_CHANGED')
+    f.complete('next',2)
+    assert.deepEqual(await f.inspect(ownerState,'next'),{sessionId,requestId:'next',
+      status:'interference',interference:true,code:'NATIVE_SESSION_CHANGED'})
+    assert.deepEqual(f.calls.filter(c=>c!=='track'),['select','prompt','prompt'])
+  }
+})
+
+test('an owner title race causes a fresh read and confirmed failed or aborted turns advance only their own cursor',async()=>{
+  const f=ownerWindow(codex)
+  const first=await f.bind()
+  await f.send(first)
+  f.complete()
+  const read=f.ctl.events
+  f.ctl.events=async(input,signal)=>{
+    const page=await read(input,signal)
+    if (input.beforeSeq===f.events.find(e=>e.type==='turn/start').seq) {
+      f.ctl.events=read
+      f.emit('session/title',{title:'迟到的标题'})
+    }
+    return page
+  }
+  assert.equal((await f.inspect(first)).status,'running')
+  let pinned=(await f.inspect(first)).ownerState
+  for (const [turn,reason,phase] of [[2,'error','failed'],[3,'aborted','cancelled']]) {
+    const id='request-'+turn
+    await f.send(pinned,id)
+    f.begin(id,turn)
+    f.end(reason,turn)
+    f.services.historyImport={crossProvider:{supports:()=>true,receipt:()=>({rpcId:id,dshTurn:turn,phase})}}
+    const result=await f.inspect(pinned,id)
+    assert.equal(result.status,phase)
+    assert.deepEqual(result.ownerState,{...pinned,cursor:f.events.length-1,lastRequestId:id})
+    pinned=await f.resume(result.ownerState)
+  }
+})
+
+test('a missing native thread, altered admission, stale cursor or concealed foreign turn blocks an owner receipt',async()=>{
+  for (const mutate of [
+    f=>{ delete f.saved.providerSessionId },
+    f=>{ f.events.find(e=>e.type==='agent/inbox/spliced').data.inserted[0].source.rpcId='edited' },
+    f=>{ f.services.historyImport={crossProvider:{supports:()=>true,receipt:()=>({rpcId:'wrong'})}} },
+  ]) {
+    const f=ownerWindow()
+    const first=await f.bind()
+    await f.send(first)
+    f.complete()
+    mutate(f)
+    const result=await f.inspect(first)
+    assert.equal(result.interference,true)
+    assert.equal(result.ownerState,undefined)
+  }
+  const f=ownerWindow()
+  const first=await f.bind()
+  f.emit('model/selection',{model:'other'})
+  await assert.rejects(f.send(first),{code:'OWNER_STATE_CHANGED'})
+  await assert.rejects(f.send({...first,cursor:100}),{code:'OWNER_STATE_CHANGED'})
+  assert.equal(f.calls.includes('prompt'),false)
+  f.complete('manual')
+  await f.ctl.prompt({sessionId,mode:'queue',requestId,content:content(prompt)},new AbortController().signal)
+  f.complete(requestId,2)
+  assert.equal((await f.inspect(first)).code,'OWNER_STATE_CHANGED')
+})
+
 async function claimed(previous=false) {
   const f=setup()
   await f.create()
