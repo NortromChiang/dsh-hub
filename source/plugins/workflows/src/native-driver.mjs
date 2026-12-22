@@ -327,7 +327,8 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     if (!route || route.adapterId === 'dsh' || !['completed','cancelled','failed'].includes(result.status))
       return result
     const cross = get('historyImport')?.crossProvider
-    const receipt = cross?.supports?.(sessionId) ? cross.receipt(sessionId,{rpcId:requestId}) : null
+    const supported = cross?.supports?.(sessionId)
+    const receipt = supported ? cross.receipt(sessionId,{rpcId:requestId}) : null
     const start = view.events[0], different = (a,b) => a != null && a !== b
     if (receipt && (different(receipt.role,'main') || different(receipt.adapterId,route.adapterId) ||
         different(receipt.rpcId,requestId) || different(receipt.dshMessageId,view.user?.data.id) ||
@@ -344,7 +345,12 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
       settling.set(sessionId,seen)
     }
     if (Date.now() - seen.at < 10000) return {status:'running'}
-    return {status:'unknown',code:'NATIVE_RECEIPT_UNCONFIRMED'}
+    const unknown = {status:'unknown',code:'NATIVE_RECEIPT_UNCONFIRMED'}
+    if (!receipt && result.status === 'cancelled') {
+      const reason = supported ? '未查到本次请求的原生回执' : '当前会话的原生回执通道不可用'
+      unknown.detail = 'DSH 回合已中断，' + reason + '。重试前请核实原生进程和工具已停止，并检查文件变更。'
+    }
+    return unknown
   }
 
   async function inspect(sessionId, requestId, binding, prompt) {

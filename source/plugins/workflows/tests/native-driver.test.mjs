@@ -467,6 +467,46 @@ test('native terminal evidence may settle late but conflicting or unproved cance
   assert.equal((await f.inspect()).status,'unknown')
 })
 
+test('an AGY user abort without tool calls distinguishes absent stop proof from an unavailable receipt channel',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:100})
+  const f=setup()
+  await f.create();await f.send();f.begin()
+  const inspect=()=>f.d.inspect(sessionId,requestId,agy,prompt)
+  assert.equal((await f.d.cancel(sessionId,requestId)).accepted,true)
+  f.answer('private partial output')
+  f.events.at(-1).data.interrupted=true
+  f.end('aborted')
+  f.events.at(-1).data.reason.reason={kind:'user'}
+  assert.equal(await f.d.idle(sessionId),true)
+  assert.equal((await inspect()).status,'running')
+  t.mock.timers.tick(10001)
+  const unknown={sessionId,requestId,status:'unknown',code:'NATIVE_RECEIPT_UNCONFIRMED'}
+  const unsupported=await inspect()
+  assert.deepEqual(unsupported,{...unknown,detail:unsupported.detail})
+  assert.match(unsupported.detail,/原生回执通道不可用/)
+  assert.doesNotMatch(unsupported.detail,/private/)
+  let supported=false, receipt=null
+  f.services.historyImport={crossProvider:{supports:()=>supported,receipt:(id,query)=>{
+    assert.equal(supported,true)
+    assert.equal(id,sessionId)
+    assert.deepEqual(query,{rpcId:requestId})
+    return receipt
+  }}}
+  assert.deepEqual(await inspect(),unsupported)
+  supported=true
+  const missing=await inspect()
+  assert.deepEqual(missing,{...unknown,detail:missing.detail})
+  assert.match(missing.detail,/未查到本次请求的原生回执/)
+  receipt={role:'main',adapterId:'antigravity',rpcId:'other',dshTurn:1,phase:'cancelled'}
+  assert.equal((await inspect()).code,'NATIVE_RECEIPT_MISMATCH')
+  receipt.rpcId=requestId
+  receipt.openTools=1
+  assert.deepEqual(await inspect(),unknown)
+  receipt.openTools=0
+  assert.equal((await inspect()).status,'cancelled')
+  assert.equal(f.calls.filter(x=>x==='prompt').length,1)
+})
+
 test('a newly arriving turn blocks stale completion and cannot be cancelled by the previous id',async () => {
   const f=setup()
   await f.create(); await f.send(); f.begin(); f.answer(); f.end()
