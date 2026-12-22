@@ -196,8 +196,12 @@ test('rc.4 submit machine and composer chain • lead takeover, approvals, draft
       const json=value=>({ok:true,json:async()=>value})
       if (request.action==='workflows/lead') return json(bound)
       if (request.action!=='workflows/submit') throw Error(request.action)
+      if (window.offline) {
+        window.unconfirmed=request
+        throw Error('网络暂不可用')
+      }
       window.submitted.push(request)
-      if (window.refuse) return json({error:'计划路径有误'})
+      if (window.refuse) return {...json({error:'计划路径有误'}),ok:false,status:409}
       if (request.text==='退出工作流模式'){
         bound={lead:null,run:null}
         return json({...bound,kind:'exit',message:'已退出工作流模式'})
@@ -216,6 +220,12 @@ test('rc.4 submit machine and composer chain • lead takeover, approvals, draft
       const {claim}=source.onPick({session,position:'leading',span:{start:0,end:4,draftRev:3}})
       machine.dispatch({type:'claim',claim})
       Object.assign(state,machine.state,{draft:claim.token+'总师模式，完成 A1'})
+      window.render()
+    }
+    window.editClaim=args=>{
+      const {claim}=machine
+      machine.dispatch({type:'draft-changed',command:claim})
+      Object.assign(state,machine.state,{draft:claim.token+args,draftRev:state.draftRev+1})
       window.render()
     }
     window.sendClaim=async()=>{
@@ -238,9 +248,29 @@ test('rc.4 submit machine and composer chain • lead takeover, approvals, draft
   await page.evaluate(()=>{window.refuse=true})
   assert.deepEqual(await page.evaluate(()=>window.sendClaim()),['claimed','/workflow 总师模式，完成 A1','error'])
   await native.waitFor()
-  await page.evaluate(()=>{window.refuse=false})
+  const alert=page.getByRole('alert')
+  await alert.filter({hasText:'计划路径有误'}).waitFor()
+  assert.equal(await page.getByLabel('工作流验收预设').inputValue(),'terra')
+  await page.evaluate(()=>window.editClaim(''))
+  await alert.waitFor({state:'detached'})
+  assert.deepEqual(await page.evaluate(()=>window.sendClaim()),['claimed','/workflow ','error'])
+  await alert.filter({hasText:'请在 /workflow 后输入任务'}).waitFor()
+  await page.getByLabel('工作流验收预设').selectOption('false')
+  await alert.waitFor({state:'detached'})
+  await page.getByLabel('工作流验收预设').selectOption('terra')
+  await page.evaluate(()=>window.editClaim('总师模式，完成 A1'))
+  await alert.waitFor({state:'detached'})
+  assert.equal((await page.evaluate(()=>window.submitted)).length,1)
+  await page.evaluate(()=>{window.refuse=false;window.offline=true})
+  assert.deepEqual(await page.evaluate(()=>window.sendClaim()),['claimed','/workflow 总师模式，完成 A1','error'])
+  await alert.filter({hasText:'网络暂不可用'}).waitFor()
+  await page.getByText('上次提交未确认，请用原文重试。').waitFor()
+  assert.ok(await page.getByLabel('工作流验收预设').isDisabled())
+  await page.evaluate(()=>{window.offline=false})
   assert.deepEqual(await page.evaluate(()=>window.sendClaim()),['plain','','success'])
+  assert.deepEqual(await page.evaluate(()=>window.unconfirmed),await page.evaluate(()=>window.submitted[1]))
   await editor.waitFor()
+  assert.equal(await alert.count(),0)
   assert.equal(await native.isVisible(),false)
   assert.equal(await page.evaluate(()=>window.panel),undefined)
   await editor.fill('草稿')

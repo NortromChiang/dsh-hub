@@ -954,8 +954,7 @@
   const commandDesc = '在本会话启动工作流'
   const tokenOf = text => /^\/workflow(?=\s|$)/iu.exec(text.trimStart())?.[0]
   function source(ctx, channel) {
-    function checked(id) {
-      const input=inputOf(ctx,id)
+    function checked(id,input=inputOf(ctx,id)) {
       if (!workspace(ctx,id)) throw Error('未确认会话所属项目，请稍后重试。')
       if (input.state.attachmentIds?.length || input.state.occurrences?.length || input.shell.draftSnapshot?.quotes?.length)
         throw Error('请先移除附件与引用，工作流使用项目内的计划文件。')
@@ -965,9 +964,13 @@
       const workspaceId=workspace(ctx,id)
       return {name:command,token:token+' ',hint:'输入任务、范围和要求，回车启动工作流',attachments:false,
         async submit(args,_ctx,attachments) {
+          let route, draftRev
           try {
-            const {state,shell}=checked(id)
             if (workspaceId && workspace(ctx,id)!==workspaceId) throw Error('所属项目已变化，请重新选择命令。')
+            const input=inputOf(ctx,id)
+            draftRev=input.state.draftRev
+            route=channel(id)
+            const {state,shell}=checked(id,input)
             if (attachments?.length) throw Error('请先移除附件。')
             if (!args.trim()) throw Error('请在 /workflow 后输入任务，或打开工作台。')
             // rc.4 trims matchEnter and removes a separator for args. Keep the
@@ -977,9 +980,14 @@
                 text.trimStart().slice(token.length).replace(/^\s/u,'')!==args)
               throw Error('草稿已变化，请核对后重试。')
             shell.actions.persistDraft()
-            const result=await channel(id).submit(text,true)
+            const result=await route.submit(text,true)
             return {kind:'success',text:result.message}
-          } catch (error) { return {kind:'error',text:error.message} }
+          } catch (error) {
+            // The native notice is transient. Keep this attempt's reason in
+            // the command dock only while the original draft is still there.
+            route?.publish({commandError:{draftRev,text:error.message}})
+            return {kind:'error',text:error.message}
+          }
         }}
     }
     const exact = (session,token) => token.trim().toLowerCase()==='/'+command ?
@@ -1108,7 +1116,7 @@
         throw Error('上次提交尚未确认，请先用原文重试。')
       const args=uncertain ?? {...request,submissionId:submissionId()}
       seq++
-      publish({busy:true,pending:pending??{args,control},error:'',message:''})
+      publish({busy:true,pending:pending??{args,control},error:'',message:'',commandError:null})
       try {
         let result
         try { result=await post('workflows/submit',args) }
@@ -1489,18 +1497,22 @@
           return h(Options,{sessionId,route:channel(sessionId),input})
         }
         function Options({sessionId,route,input}) {
-          const {trial,busy,pending}=useSyncExternalStore(route.subscribe,route.getSnapshot)
-          useEffect(()=>()=>{if (!route.getSnapshot().pending) route.publish({trial:false})},[route])
+          const {trial,busy,pending,commandError}=useSyncExternalStore(route.subscribe,route.getSnapshot)
+          useEffect(()=>()=>{if (!route.getSnapshot().pending) route.publish({trial:false,commandError:null})},[route])
           const dispatcher=/(?:调度员?|经理)模式|dispatcher-led/iu.test(input.draft)
           return h('div',{style:{...toolsStyle,padding:'6px 10px'}},
             h('span',{style:{flex:'1 1 160px'}},busy?'正在提交工作流…':pending?'上次提交未确认，请用原文重试。':trial ? '仅本次隔离验收' :
               dispatcher?'调度模式 · 默认 DeepSeek V4.1 Flash max':'总师模式 · 沿用当前会话模型'),
             h('button',{type:'button',style:actionStyle,disabled:busy,onClick:()=>show(sessionId,input.draft)},'工作台'),
             h('select',{'aria-label':'工作流验收预设',value:String(trial),disabled:busy||!!pending,style:{...actionStyle,maxWidth:'100%'},
-              onChange:e=>route.publish({trial:e.target.value==='terra'?'terra':e.target.value==='true'})},
+              onChange:e=>route.publish({trial:e.target.value==='terra'?'terra':e.target.value==='true',commandError:null})},
               h('option',{value:'false'},'日常配置'),
               h('option',{value:'true'},'仅本次 · Hydrogen / Terra low'),
-              h('option',{value:'terra'},'仅本次 · 全角色 Terra low')))
+              h('option',{value:'terra'},'仅本次 · 全角色 Terra low')),
+            !busy && commandError && commandError.draftRev===input.draftRev &&
+              h('div',{role:'alert',style:{flex:'1 1 100%',minWidth:0,maxHeight:'18vh',overflow:'auto',
+                whiteSpace:'pre-wrap',overflowWrap:'anywhere',userSelect:'text',
+                color:'light-dark(#a03915,#ffba9b)'}},commandError.text))
         }
         function LeadComposer({sessionId,matched:route}) {
           const {lead,run,draft,busy,pending,message,error,warning}=useSyncExternalStore(route.subscribe,route.getSnapshot)
