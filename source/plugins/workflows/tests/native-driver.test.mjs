@@ -804,3 +804,39 @@ test('owner title initialization preserves an existing user title and never rese
   assert.equal(f.calls.filter(c=>c==='rename').length,1)
   assert.equal((await f.inspect(initial)).status,'completed')
 })
+
+test('only confirmed model messages expose a standalone last text block without changing the original bytes',async()=>{
+  const progress='核实中🔎'+'详'.repeat(78)
+  const json=JSON.stringify({kind:'return',text:'建议修改',reason:'验'.repeat(6491)})
+  const f=setup(codex)
+  await f.create();await f.send();f.begin()
+  const msg={role:'assistant',source:{kind:'model',...f.selection},
+    content:[...content(progress),{type:'reasoning',text:'excluded'},...content(json)]}
+  f.emit('assistant/message',{turn:1,step:1,message:msg})
+  f.end()
+  const proof={role:'main',adapterId:'codex',rpcId:requestId,dshTurn:1,phase:'completed',openTools:1}
+  f.services.historyImport={crossProvider:{supports:()=>true,receipt:()=>proof}}
+  assert.deepEqual(await f.inspect(),{sessionId,requestId,status:'running'})
+  proof.openTools=0
+  const expected={sessionId,requestId,status:'completed',text:progress+json,finalTextOffset:progress.length}
+  assert.deepEqual(await f.inspect(),expected)
+  assert.deepEqual(await nativeDriver(f.ctx).inspect(sessionId,requestId,codex,prompt),expected)
+  proof.dshTurn++
+  assert.equal((await f.inspect()).code,'NATIVE_RECEIPT_MISMATCH')
+})
+
+test('the native driver never infers a new block from other roles, tools or partial responses',async()=>{
+  const parts=[...content('进展'),...content('{"kind":"return","text":"退回"}')]
+  for(const [change,interrupted=false,reason='completed'] of [
+    [{role:'user'}],[{source:{kind:'runtime-context'}}],[{content:[{type:'tool-result'},...parts]}],
+    [{content:[...parts,{type:'tool-call'}]}],[{content:[...parts,...content('')]}],
+    [{content:content(parts.map(p=>p.text).join(''))}],[{},true],[{},false,'failed']
+  ]){
+    const f=setup(codex)
+    await f.create();await f.send();f.begin()
+    const message={role:'assistant',content:parts,...change,source:{kind:'model',...f.selection,...change.source}}
+    f.emit('assistant/message',{turn:1,step:1,message,interrupted})
+    f.end(reason)
+    assert.equal((await f.inspect()).finalTextOffset,undefined)
+  }
+})

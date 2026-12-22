@@ -256,6 +256,14 @@ function classify(view, requestId, route, prompt) {
   const text = answer && parts(answer)
   if (!own(text) || answer.content.some(p => p.type === 'tool-call')) return {status:'failed',code:'MISSING_FINAL_ANSWER'}
   const result = {status:'completed',text}
+  // Some providers emit progress and the complete receipt in separate text
+  // blocks without a newline. Keep the original string for split JSON and
+  // size checks. Only the authenticated final model message defines a boundary.
+  const finalBlock = answer.content.at(-1)
+  if (route && answer.source?.kind === 'model' && (answer.role === undefined || answer.role === 'assistant') &&
+      finalBlock?.type === 'text' && own(finalBlock.text) && finalBlock.text.length < text.length &&
+      answer.content.every(p => p.type === 'reasoning' || (p.type === 'text' && typeof p.text === 'string')))
+    result.finalTextOffset = text.length - finalBlock.text.length
   if (route?.adapterId === 'codex' && shellDenied(view,turn,endSeq)) result.executionIssue = 'BWRAP_NAMESPACE_DENIED'
   return result
 }

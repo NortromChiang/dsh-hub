@@ -119,13 +119,22 @@ function renderPrompt(r,compact) {
   ].join('\n')
 }
 
-export function nativeReply(role,text) {
+export function nativeReply(role,text,finalTextOffset) {
   check(typeof text==='string','原始回复必须是字符串')
   checkReplyLimit('原始回复',text.length,limits.raw,'native')
   const trimmed=text.trim().replace(/\n?```\s*$/,'').trim()
   let raw
   for(const part of [trimmed,trimmed.slice(trimmed.lastIndexOf('\n')+1),trimmed.slice(trimmed.lastIndexOf('\n{')+1),trimmed.replace(/^```(?:json)?\s*/,'')]){
     try{raw=JSON.parse(part);break}catch{}
+  }
+  // Do not scan for an opening brace inside prose, a prior result, or a
+  // partial JSON value. The fallback consumes exactly one whole final block.
+  if(raw===undefined&&Number.isSafeInteger(finalTextOffset)&&finalTextOffset>0&&finalTextOffset<text.length){
+    const progress=text.slice(0,finalTextOffset)
+    const last=text.slice(finalTextOffset).trim()
+    if(progress.trim()&&!/[{}\[\]]|`{3}|~{3}/u.test(progress)&&last.startsWith('{')&&last.endsWith('}')){
+      try{raw=JSON.parse(last)}catch{}
+    }
   }
   check(raw&&typeof raw==='object','回合已结束，但没有结构化结论。请核对执行窗口')
   const obj=validateReply(role,JSON.stringify(raw),'native')

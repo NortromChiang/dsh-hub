@@ -81,7 +81,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     // including its original prompt and binding, before accepting an extension.
     const observed=await driver.inspect(a.sessionId,a.id,a.binding,a.prompt,a.ownerState)
     check(observed.status==='completed'&&!observed.interference,'无法核实最后退回回执')
-    const answer=nativeReply(a.role,observed.text)
+    const answer=nativeReply(a.role,observed.text,observed.finalTextOffset)
     check(answer.kind==='return'&&answer.text===offer.text&&(!offer.reason||offer.reason===answer.reason),'退回结论已变化')
     for(const s of r.sessions){
       scope(s.id)
@@ -303,7 +303,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
         // Neither a pass nor a return is evidence about the candidate in that case.
         check(receipt.executionIssue!=='BWRAP_NAMESPACE_DENIED',
           names[a.role]+'窗口的命令均未能启动，bwrap 无权创建命名空间。请核对该窗口的执行环境和文件，恢复后重试本步骤。')
-        answer=nativeReply(a.role,receipt.text)
+        answer=nativeReply(a.role,receipt.text,receipt.finalTextOffset)
         proof=nativeProof(root,r,a,answer)
       }catch(e){problem=errorText(e)}
     }

@@ -211,3 +211,23 @@ test('invalid or ambiguous deletion claims fail closed without following links',
   reply('submit',{paths:['file']})
   assert.throws(()=>reply('pass',{deletedPaths:['file']}))
 })
+
+test('a complete native JSON block may follow progress but cannot bypass structure, limits or role validation',()=>{
+  const json=JSON.stringify({kind:'pass',text:'通过',reason:'本次核验通过'})
+  const read=(progress,last=json,offset=progress.length)=>nativeReply('review',progress+last,offset)
+  assert.deepEqual(read('🔎 已验证','  '+json+' '),JSON.parse(json))
+  assert.deepEqual(read(json.slice(0,23),json.slice(23)),JSON.parse(json))
+  assert.deepEqual(nativeReply('review','进度\n```json\n'+json+'\n```'),JSON.parse(json))
+  for(const head of ['上一结论'+json,'{"nested":','[','{}','进度```json','~~~']){
+    assert.throws(()=>read(head),/没有结构化结论/)
+  }
+  for(const tail of [json+'尾注',json+'```',json+json,json.slice(0,-1)]){
+    assert.throws(()=>read('进度',tail),/没有结构化结论/)
+  }
+  for(const offset of [null,0,1,-1,2.1,'2',Infinity,999])assert.throws(()=>read('进度',json,offset),/没有结构化结论/)
+  assert.throws(()=>nativeReply('review','进度'+json),/没有结构化结论/)
+  assert.throws(()=>read('进度',json.replace('pass','submit')),/动作不属于/)
+  assert.throws(()=>read('进度',json.replace('本次核验通过','')),/验证依据/)
+  assert.throws(()=>read('报'.repeat(100000)),/原始回复/)
+  assert.throws(()=>read('进度',json.replace('通过','好'.repeat(8001))),/text 实际/)
+})

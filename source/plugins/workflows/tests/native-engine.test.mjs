@@ -1339,3 +1339,22 @@ test('an oversized return is held with its sender instead of truncating findings
   assert.equal(blocked.stages[0].tasks[0].attempts,0)
   assert.equal(blocked.adjudication,undefined)
 })
+
+test('a separate final review block reaches the architect in full on the original dispatch',async t=>{
+  const f=await fixture(t,{text:'A1'})
+  await f.stage('architect','dispatch')
+  await submitTask(f)
+  const review=await f.dispatch('review')
+  const items=Array.from({length:13},(_,i)=>({...requiredItem,id:'I'+i,reason:'核验'.repeat(154)+i,required:i<8}))
+  const progress='已复核，正在整理。'
+  const json=JSON.stringify({kind:'return',...findings(items)})
+  await f.restart()
+  const state=await f.settle({status:'completed',text:progress+json,finalTextOffset:progress.length})
+  assert.equal(state.phase,'running',state.reason)
+  assert.equal(state.adjudication.returnId,review.id)
+  assert.equal(state.stages[0].tasks[0].attempts??0,0)
+  const chief=await f.dispatch('architect')
+  assert.deepEqual(chief.context.adjudication.items,items)
+  assert.doesNotMatch(chief.prompt,/正在整理/)
+  assert.equal(f.sent.filter(a=>a.role==='review').length,1)
+})
