@@ -55,7 +55,6 @@ RELEASE='hub-monorepo'
 RETIRED = 'production-hmr-disabled: configured profiles lost session models and schedule receipts'
 AUDIT = HERE / 'hub/queue/queue-audit.mjs'
 HARNESS = HERE / 'hub/queue/desktop-exit.mjs'
-BASE_STORE = Path(load()['desktop']['store'])/'rollback'
 
 
 def read(path):
@@ -250,21 +249,77 @@ def snapshot():
     return {'pid':pid,'config':files,'queue':q,'pending':pending,'receiptDigests':receipts,
             'schedules':len(due),'hmrIdle':eligible,'shutdownAllowed':False}
 
+def journal_snapshot(conn, key, workspace_id=None):
+    """Read both native journals at one cut, including out-of-round discussions."""
+    conn.execute('BEGIN')
+    ensure(conn.execute('PRAGMA user_version').fetchone()==(1,), 'journal-schema')
+    ensure(conn.execute('PRAGMA quick_check').fetchall()==[('ok',)], 'journal-damaged')
+    ensure(conn.execute('PRAGMA foreign_key_check').fetchone() is None, 'journal-orphan')
+    original = ('runs','drafts','outbox','log')
+    extension = ('lead_runs','lead_outbox','lead_log','lead_bindings','lead_inputs')
+    present = {row[0] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'lead_*'")}
+    if present:
+        ensure(present=={'lead_meta',*extension} and
+               conn.execute('SELECT * FROM lead_meta').fetchall()==[(1,)], 'journal-lead-schema')
+
+    runs = active = actions = unsettled = 0
+    for prefix in ('','lead_') if present else ('',):
+        for workspace,raw in conn.execute('SELECT workspace,data FROM '+prefix+'runs'):
+            row = json.loads(raw)
+            ensure((workspace_id is None or workspace==workspace_id) and row['workspaceId']==workspace
+                   and hashlib.sha256(workspace.encode()).hexdigest()==key,
+                   'unbound-run')
+            runs += 1
+            actions += bool(row.get('actionId'))
+            active += int(row['phase'] not in ('cancelled','completed') or bool(row.get('actionId')))
+        unsettled += conn.execute('SELECT count(*) FROM '+prefix+"""outbox WHERE phase IS NULL
+            OR phase NOT IN ('settled','cancelled','closedByOwner')""").fetchone()[0]
+
+    if present:
+        chats = set()
+        for session,raw in conn.execute('SELECT session,data FROM lead_bindings'):
+            lead = json.loads(raw)
+            ensure(lead['sessionId']==session and hashlib.sha256(lead['workspaceId'].encode()).hexdigest()==key,
+                   'unbound-lead')
+            chat = lead.get('chat')
+            if chat is not None:
+                chats.add((session,chat.get('inputId')))
+        # A discussion stays unsettled until its receipt is durable. Count the
+        # input and the binding once even if both are present.
+        for uid,session,raw in conn.execute("SELECT id,session,data FROM lead_inputs WHERE kind='discussion'"):
+            receipt = json.loads(raw).get('receipt')
+            if not receipt or receipt.get('status') not in ('completed','cancelled','failed'):
+                chats.add((session,uid))
+        actions += len(chats)
+        unsettled += len(chats)
+
+    # A first launch adds empty tables and one version marker. Only material
+    # rows extend the v1 digest so startup, backup and rollback compare equally.
+    fingerprint = hashlib.sha256()
+    for table in original + (extension if present else ()):
+        if table in extension and conn.execute('SELECT 1 FROM '+table+' LIMIT 1').fetchone() is None:
+            continue
+        fingerprint.update(table.encode())
+        for row in conn.execute('SELECT * FROM '+table+' ORDER BY rowid'):
+            fingerprint.update(json.dumps(row).encode())
+    return dict(runs=runs,active=active,unsettled=unsettled,actions=actions,digest=fingerprint.hexdigest())
+
+
 def workflows(home):
     base = home/'desktop-projects/catalog/workflows'
     result = {'active':0,'unsettled':0,'count':0}
     if not os.path.lexists(base):
         return result
+    fingerprints = {}
     for folder in directory(base).iterdir():
         with db(directory(folder)/'runs.sqlite') as conn:
-            conn.execute('BEGIN')
-            for workspace,raw in conn.execute('SELECT workspace,data FROM runs'):
-                row = json.loads(raw)
-                ensure(row['workspaceId']==workspace and sha(workspace.encode())==folder.name,'unbound-run')
-                result['count'] += 1
-                result['active'] += int(row['phase'] not in ('paused','cancelled','completed') or bool(row.get('actionId')))
-            result['unsettled'] += conn.execute(
-                "SELECT count(*) FROM outbox WHERE phase IN ('queued','sent','unknown')").fetchone()[0]
+            row = journal_snapshot(conn,folder.name)
+            result['count'] += row['runs']
+            result['active'] += row['active']
+            result['unsettled'] += row['unsettled']
+            fingerprints[folder.name] = row['digest']
+    result['digest'] = sha(json.dumps(fingerprints,sort_keys=True).encode())
     return result
 
 
@@ -295,17 +350,7 @@ def journal_status(home, host):
         holders = subprocess.check_output(['/usr/sbin/lsof','-nt',file],timeout=10).split()
         ensure(host in map(int,holders),'journal-not-attached')
         with db(file) as conn:
-            conn.execute('BEGIN')
-            ensure(conn.execute('PRAGMA quick_check').fetchall()==[('ok',)],'journal-damaged')
-            ensure(conn.execute('PRAGMA user_version').fetchone()==(1,),'journal-schema')
-            runs = conn.execute('SELECT workspace,data FROM runs').fetchall()
-            unsettled = conn.execute(
-                "SELECT count(*) FROM outbox WHERE phase IN ('queued','sent','unknown')").fetchone()[0]
-            rows = [json.loads(raw) for _,raw in runs]
-            ensure(all(key==workspace and row['workspaceId']==workspace for (key,_),row in zip(runs,rows)),
-                   'journal-wrong-workspace')
-            result[label] = {'attached':True, 'integrity':True, 'schema':1, 'runs':len(rows),
-                             'unsettled':unsettled, 'actions':sum(bool(r.get('actionId')) for r in rows)}
+            result[label] = {'attached':True,'integrity':True,'schema':1,**journal_snapshot(conn,folder.name,workspace)}
     return result
 
 
