@@ -72,6 +72,12 @@ test('offline Chromium pane • preview, gated launch, read-only role records, c
   const shot=async name=>{if (process.env.WORKFLOW_SCREENSHOTS) await page.screenshot({path:join(scratch,name+'.png')})}
   const fit=async()=>assert.ok(await page.locator('main').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
   await click('调度模式')
+  const policy=page.getByText(/每项任务、每个阶段各可返工一次/)
+  await policy.waitFor()
+  await page.getByText(/任务在评审通过或修复后停/).waitFor()
+  await click('总师模式')
+  assert.equal(await policy.count(),0)
+  await click('调度模式')
   const panel=page.locator('summary').filter({hasText:'调度员'})
   const dispatcher=key=>page.locator('[name=dispatcher-'+key+']')
   const choose=provider=>dispatcher('provider').selectOption(provider)
@@ -115,12 +121,16 @@ test('offline Chromium pane • preview, gated launch, read-only role records, c
   blocked=false
   await click('预检并确认')
   await button('启动隔离演练').waitFor()
+  await policy.waitFor()
+  await page.getByText(/修复后直接推进，不再复审或复验/).waitFor()
   await fit()
   await shot('preview')
   await click('启动隔离演练')
   await button('立即暂停').waitFor()
   assert.equal(run.roles.accept.model,'GPT-6.3 Astra')
   assert.equal(run.mode,'dispatcher')
+  // Old journal entries keep the rules under which they were launched.
+  assert.equal(await page.locator('[name=target] option[value=A1]').textContent(),'A1 评审通过后')
   await fit()
   await shot('run')
   await click('评审 · 进行中')
@@ -364,6 +374,73 @@ test('edited GPT assignments follow the text until a role is manually changed, i
   assert.equal(await input('review-model').inputValue(),'gpt-6.1-terra')
   assert.equal(await input('accept-model').inputValue(),'GPT-6.3 Astra')
   assert.deepEqual(errors,[])
+})
+
+test('dispatcher distinguishes fixes from passes, including stage work in the final task window and journal replay',{
+  skip:enabled ? false : 'requires WORKFLOW_PLAYWRIGHT and WORKFLOW_CHROME for desktop checks',timeout:45000,
+},async t=>{
+  const {chromium}=await import(playwright)
+  mkdirSync(scratch,{recursive:true})
+  const browser=await chromium.launch({executablePath,headless:true,env:{...process.env,TMPDIR:scratch},args:['--disable-background-networking']})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:320,height:740}})
+  page.setDefaultTimeout(3200)
+  await page.route(/^https?:/,r=>r.abort())
+  await page.setContent('<div id="pane" style="height:100vh"></div>')
+  await page.addScriptTag({path:fileURLToPath(new URL('../ui/client.js',import.meta.url))})
+  const developer={id:'dev',role:'design',title:'A2 设计开发',taskId:'A2',stageId:'A',status:'done',transcript:[]}
+  const stage={id:'A',status:'returned',tasks:[{id:'A1',status:'repaired',revision:2},{id:'A2',status:'passed',revision:1}]}
+  const run={...defaultDraft(),id:'run',workspaceId:'work',execution:'native',mode:'dispatcher',reworkPolicy:'repair-once',
+    ownerSessionId:'lead',phase:'paused',version:5,revision:1,current:{stageId:'A',taskId:'A2',role:'develop'},
+    repair:{role:'accept',taskId:'A2'},stages:[stage],sessions:[developer,
+      {id:'accept',role:'accept',stageId:'A',status:'done',transcript:[{role:'accept',kind:'return',text:'补联合测试'}]}]}
+  await page.exposeFunction('workflowRpc',method=>{
+    if(method==='workflows/list')return {runs:[run]}
+    assert.equal(method,'workflows/get')
+    return {run}
+  })
+  await page.evaluate(()=>window.DSHWorkflows.mount(document.querySelector('#pane'),{
+    workspaceId:'work',sessionId:'lead',runId:'run',rpc:window.workflowRpc
+  }))
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const main=page.locator('main')
+  await button('继续').waitFor()
+  assert.deepEqual(await main.locator('.stats b').allTextContents(),['2 / 2','0 / 1'])
+  assert.equal(await main.locator('[name=target] option[value=A1]').textContent(),'A1 评审通过或修复后')
+  assert.equal(await main.locator('[name=target] option[value=A]').textContent(),'A 阶段验收出结果后')
+  await page.getByText(/继续后由 A2 开发会话修复/).waitFor()
+  await button('验收 · 已退回').waitFor()
+  assert.equal(await main.locator('.task.current').count(),0)
+  run.phase='running'
+  stage.status='running'
+  developer.status='active'
+  run.version++
+  await button('刷新').click()
+  await main.locator('.task.current').filter({hasText:'阶段验收'}).getByText(/A2 开发会话/).waitFor()
+  assert.deepEqual(await main.locator('.task > .spread > .row + small').allTextContents(),['已修复、未复审','已通过'])
+  await button('开发 · 进行中').waitFor()
+  run.phase='blocked'
+  developer.status='done'
+  run.version++
+  await button('刷新').click()
+  await page.getByRole('heading',{name:'核对A · 修复验收意见（A2 开发）'}).waitFor()
+  const proof=(repairRole,taskId)=>({stageId:'A',taskId,role:'develop',repairRole,source:'native',ok:true,summary:'修复回执',hash:'hash'})
+  developer.transcript.push({role:'develop',kind:'submit',text:'补充测试',repairRole:'accept'})
+  stage.status='repaired'
+  stage.repair=run.repair
+  Object.assign(run,{phase:'completed',current:null,repair:null,version:8,evidence:[proof('review','A1'),proof('accept','A2')]})
+  await button('运行记录').click()
+  await page.getByRole('button',{name:/已完成.*未复验/}).click()
+  await page.getByText('已修复、未复验',{exact:true}).waitFor()
+  assert.deepEqual(await main.locator('.stats b').allTextContents(),['2 / 2','1 / 1'])
+  assert.match(await main.locator('.stats').innerText(),/阶段完成/)
+  assert.equal(await main.locator('.bar > div').evaluate(el=>el.style.width),'100%')
+  assert.ok(await main.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  await page.locator('summary').filter({hasText:'检查证据'}).click()
+  assert.deepEqual(await main.locator('[data-key=proofs] strong').allTextContents(),
+    ['A · 修复验收意见（A2 开发）','A1 · 修复评审意见'])
+  await button('设计开发 · 已完成').click()
+  await page.getByText('开发 · 修复验收意见',{exact:true}).waitFor()
 })
 
 test('only the controlling pane can grant one explicit, versioned task or stage rework',{

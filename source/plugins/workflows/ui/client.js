@@ -14,6 +14,20 @@
   }
   const providers = { agy: 'AGY 订阅', codex: 'Codex 订阅', deepseek: 'DeepSeek', api: '独立 API' }
   const modes = { architect: '总师模式', dispatcher: '调度模式' }
+  const repairPolicy = '每项任务、每个阶段各可返工一次。评审或验收退回时，修复后直接推进，不再复审或复验。'
+  // Existing runs keep the policy recorded when they started.
+  const repairOnce = run => run.mode==='dispatcher' && run.reworkPolicy==='repair-once'
+  const repairAction = role => role==='accept' ? '修复验收意见' : '修复评审意见'
+  function actionTitle(item,repairRole) {
+    if (repairRole==='accept') return item.stageId+' · '+repairAction(repairRole)+'（'+item.taskId+' 开发）'
+    return [item?.taskId||item?.stageId,repairRole ? repairAction(repairRole) : label(item?.role)].filter(Boolean).join(' · ')
+  }
+  function repairSummary(run) {
+    if (!repairOnce(run)) return ''
+    const tasks = run.stages.flatMap(s=>s.tasks).filter(t=>t.status==='repaired').length
+    const stages = run.stages.filter(s=>s.status==='repaired').length
+    return [tasks && tasks+' 项任务修复后未复审',stages && stages+' 个阶段修复后未复验'].filter(Boolean).join(' · ')
+  }
   const status = {
     running:'进行中', paused:'已暂停', blocked:'已阻塞', completed:'已完成', passed:'已通过',
     cancelled:'已结束', waiting:'待处理', stopping:'正在停止', pending:'未开始', queued:'排队中',
@@ -492,9 +506,11 @@
       Object.assign(budget.lastChild,{type:'number',min:'0',step:'1'})
       const approval = field('计划确认','requirePlan',{'auto':'按已授权的计划推进','ask':'每个任务先由我确认计划'},
         draft.requirePlan ? 'ask':'auto',x=>change('requirePlan',x==='ask'))
-      main.append(toggle,small(draft.mode === 'architect' ? '总师统筹架构，负责技术决策。' : '调度员负责派工，执行角色在授权范围内自行决策。'),
+      const dispatcher = draft.mode==='dispatcher'
+      main.append(toggle,small(dispatcher ? '调度员负责派工，执行角色在授权范围内自行决策。'+repairPolicy : '总师统筹架构，负责技术决策。'),
         text,invalid ? notice(roleError,true) : small('评审和验收可在指令中指定模型。手工修改的角色配置优先。'),
-        path,stages,approval,box('split',stop,budget),small('0 表示禁止付费 API。任务编号后停在评审通过时，阶段编号后停在验收出结果时。'),
+        path,stages,approval,box('split',stop,budget),small('0 表示禁止付费 API。设置停点后，'+
+          (dispatcher ? '任务在评审通过或修复后停，阶段在验收出结果时停。验收退回后，点击“继续”才开始修复。' : '任务在评审通过时停，阶段在验收出结果时停。')),
         box('spread',bold('角色与模型'),button(trial ? '恢复日常配置':'本次验收预设',()=>{
           trial = !trial; edit(); render()
         },'plain')),
@@ -543,6 +559,7 @@
         node('h2','',modes[d.mode]),box('message',d.text),d.planPath ? box('bubble',d.planPath) : box('muted','按任务说明执行'),
         node('h3','','阶段与验收'),small(d.requirePlan || execution==='live' ? '每个任务先确认计划，再开始开发。' : '按预授权的计划自动推进。'))
       for (const s of d.stages) main.append(box('log',bold('阶段 '+s.id),box('',s.tasks.join(' → ')+' → 阶段验收')))
+      if (d.mode==='dispatcher') main.append(small(repairPolicy))
       main.append(node('h3','','本轮角色'))
       const requested = roleRequests(d.text)
       for (const [id,r] of Object.entries(d.roles)) {
@@ -565,7 +582,7 @@
       if (!runs.length) main.append(small('当前项目尚无工作流。'))
       for (const item of runs) {
         main.append(button(box('',box('spread',bold(item.title || item.id),pill(phase(item.phase))),
-          small([modes[item.mode],item.id].join(' · '))),()=>getRun(item.id),'link'))
+          small([modes[item.mode],item.id,repairSummary(item)].filter(Boolean).join(' · '))),()=>getRun(item.id),'link'))
       }
       footer.append(button('刷新',list))
     }
@@ -574,18 +591,22 @@
       const log = box('')
       if (!rows?.length) log.append(small('还没有可显示的消息。'))
       for (const message of rows ?? []) {
-        log.append(box('bubble'+(message.role==='user'?' you':''),small(label(message.role || id)),box('message',String(message.text??'')),
+        const name = label(message.role || id)
+        log.append(box('bubble'+(message.role==='user'?' you':''),
+          small(message.repairRole ? name+' · '+repairAction(message.repairRole) : name),box('message',String(message.text??'')),
           message.kind==='return' ? returnReason(message.reason,message.actionId) : null))
       }
       return log
     }
     // Cancellation keeps the last recorded step in the journal for inspection.
     const progressPhase = state => phase(run.phase==='cancelled' && inProgress.has(state) ? 'cancelled' : state)
+    const sessionPhase = s => repairOnce(run) && s.status==='done' && s.transcript?.at(-1)?.kind==='return'
+      ? phase('returned') : progressPhase(s.status)
     function sessionLinks(sessions) {
       const links = box('tools')
       for (const s of sessions) {
         const view = sessionView(run,s)
-        links.append(button(view.name+' · '+progressPhase(s.status),() => { selected=s.id;render(true) }))
+        links.append(button(view.name+' · '+sessionPhase(s),() => { selected=s.id;render(true) }))
         if (run.execution==='native' && s.id && s.id!==sessionId) {
           const jump = button('打开'+view.name+'任务',()=>navigate(s.id))
           jump.title=view.title
@@ -606,7 +627,7 @@
       if (session) {
         const view = sessionView(run,session)
         const role = run.roles[view.role]
-        main.append(node('h2','',view.title),box('row',pill(progressPhase(session.status)),
+        main.append(node('h2','',view.title),box('row',pill(sessionPhase(session)),
           small([role?.model,role?.effort].filter(Boolean).join(' · '))),
           transcript(view.base,session.transcript))
         if (native && selected!==sessionId)
@@ -617,26 +638,39 @@
     }
     function drawProgress() {
       const tasks = run.stages.flatMap(s=>s.tasks)
-      const done = tasks.filter(t=>passed(t.status)).length
-      const accepted = run.stages.filter(s=>passed(s.status)).length
+      const once = repairOnce(run)
+      const finished = item => passed(item.status) || (once && item.status==='repaired')
+      const done = tasks.filter(finished).length
+      const stagesDone = run.stages.filter(finished).length
       const meter = box('bar',box(''))
-      meter.firstChild.style.width = (100 * (done + accepted) / Math.max(1,tasks.length+run.stages.length))+'%'
-      main.append(box('stats','任务',node('b','',done+' / '+tasks.length),'阶段验收',node('b','',accepted+' / '+run.stages.length)),
+      meter.firstChild.style.width = (100 * (done + stagesDone) / Math.max(1,tasks.length+run.stages.length))+'%'
+      main.append(box('stats',once?'任务完成':'任务',node('b','',done+' / '+tasks.length),
+        once?'阶段完成':'阶段验收',node('b','',stagesDone+' / '+run.stages.length)),
         meter,box('spread',closed(run) ? null : small('下一停点　'+(run.stopAfter || '无')),small('版本 '+run.version)))
+      const summary = repairSummary(run)
+      if (summary) main.append(small(summary))
       if (run.reason) main.append(notice(run.reason,run.phase==='blocked'))
       for (const stage of run.stages) {
-        const card = box('card',box('stage spread','阶段 '+stage.id,pill(progressPhase(stage.status),!passed(stage.status))))
+        const repaired = once && stage.status==='repaired'
+        const repairing = once && !closed(run) && run.repair?.role==='accept' &&
+          run.current?.stageId===stage.id && run.current.role==='develop'
+        const stageLabel = repaired ? '已修复、未复验' : progressPhase(stage.status)
+        const card = box('card',box('stage spread','阶段 '+stage.id,pill(stageLabel,!passed(stage.status))))
         for (const task of stage.tasks) {
-          const active = !closed(run) && run.current?.taskId===task.id
+          const active = !closed(run) && !repairing && run.current?.taskId===task.id
+          const outcome = once && task.status==='repaired' ? '已修复、未复审' : progressPhase(task.status)
           const sessions = run.sessions.filter(s=>s.taskId===task.id)
           card.append(box('task'+(active?' current':''),box('spread',box('row',bold(task.id),
             task.revision ? small('第 '+task.revision+' 版') : null),
-            small([active && label(run.current.role),progressPhase(task.status)].filter(Boolean).join(' · '))),
+            small([active && label(run.current.role),outcome].filter(Boolean).join(' · '))),
             sessions.length ? sessionLinks(sessions) : null))
         }
         const checks = run.sessions.filter(s=>s.stageId===stage.id && !s.taskId && s.role==='accept')
-        card.append(box('task',box('spread',bold('阶段验收'),small(run.roles.accept?.model)),
-          checks.length ? sessionLinks(checks) : small(closed(run) ? '无验收会话记录' : '等待阶段内任务通过')))
+        const check = box('task'+(repairing && run.phase==='running'?' current':''),box('spread',bold('阶段验收'),small(run.roles.accept?.model)),
+          checks.length ? sessionLinks(checks) : small(closed(run) ? '无验收会话记录' : once ? '等待阶段内任务完成' : '等待阶段内任务通过'))
+        if (repairing) check.append(small((run.phase==='paused'?'继续后':'')+'由 '+run.current.taskId+' 开发会话修复验收意见。'))
+        if (repaired && stage.repair?.taskId) check.append(small('修复记录见 '+stage.repair.taskId+' 开发会话。'))
+        card.append(check)
         main.append(card)
       }
     }
@@ -677,7 +711,7 @@
             notice((stage?'整个阶段将从首项设计开始，逐项重新开发和评审。':'当前任务将重新开发并独立评审。')+
               '仍须通过阶段验收。本次可能修改文件并消耗额度。',true),
             note,node('label','',ack,'我已核对退回依据和文件，接受风险，仅授权本次返工。'),send)
-        } else main.append(node('h3','','核对'+[current?.taskId||current?.stageId,label(current?.role)].filter(Boolean).join(' · ')),
+        } else main.append(node('h3','','核对'+actionTitle(current,current?.role==='develop' && run.repair?.role)),
           notice('请先检查任务窗口、文件和回执。重试可能重复执行、写入文件并消耗额度。确认前不会重新派发。',true),
           note,node('label','',ack,'我已核对，接受本次重试可能重复执行。'),send)
         return
@@ -702,8 +736,8 @@
       }
       const choices = {'':'不设停点'}
       for (const s of run.stages) {
-        for (const t of s.tasks) choices[t.id] = t.id+' 评审通过后'
-        choices[s.id] = s.id+' 阶段验收后'
+        for (const t of s.tasks) choices[t.id] = t.id+(repairOnce(run)?' 评审通过或修复后':' 评审通过后')
+        choices[s.id] = s.id+(repairOnce(run)?' 阶段验收出结果后':' 阶段验收后')
       }
       const stop = field('设置停点','target',choices,target ?? run.stopAfter,v=>{target=v})
       const save = button('应用',()=>control('stopAfter',{target:stop.lastChild.value}))
@@ -753,7 +787,7 @@
       const checks = run.evidence ?? []
       const results = box('inset')
       for (const item of [...checks].reverse()) {
-        const result = box('log',box('spread',bold([item.taskId||item.stageId,label(item.role)].filter(Boolean).join(' · ')),
+        const result = box('log',box('spread',bold(actionTitle(item,item.repairRole)),
           pill(item.source==='native'?'回执与清单已核对':'退出码 '+(item.exitCode ?? '待核对'),!item.ok)),
           box('message',item.summary),fullEvidence(item),small('SHA-256　'+item.hash),box('muted',item.path||item.manifest?.map(x=>x.name).join('、')||''))
         results.append(result)
