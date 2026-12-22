@@ -60,7 +60,12 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     check(r.profileHash===profileHash&&r.execution==='native','运行环境或协议变化，先核对已有工作')
     check(digest(readPlan(root,r))===r.planHash,'原计划内容已变，已暂停交接')
   }
-  const verifyInput=r=>verifyHandOff(root,r.reworkSource?{...r,current:r.reworkSource}:r)
+  const verifyInput=r=>{
+    // Before the first repair turn, even a declared path must still match the
+    // rejected snapshot. A resumed developer may already have edited it.
+    const source=r.repair&&!r.repair.started?r.repair:r.reworkSource
+    verifyHandOff(root,source?{...r,current:source}:r)
+  }
   async function authorizeRework(r,p){
     check(withinLimit(r),'达到派发上限')
     const offer=reworkOffer(r)
@@ -232,6 +237,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     const sent=safeEdit(r,(next,tx)=>{
       check(next.revision===a.controlVersion,'派工指令过期')
       tx.mark('queued','sent');next.calls++
+      if(next.repair)next.repair.started=true
       const s=next.sessions.find(x=>x.id===a.sessionId)
       s.lastRequestId=a.id
       return event('sent',s.title+' · '+names[a.role])
@@ -241,6 +247,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
       check(!closed&&m.phase==='running'&&m.actionId===a.id&&m.revision===a.controlVersion,'本轮授权已撤回')
       scope(a.sessionId)
       if(m.reworkSource){stable(m);verifyInput(m)}
+      if(r.repair&&!r.repair.started){stable(m);verifyInput(r)}
     }
     await driver.send({...a,requestId:a.id,authorize:stillCurrent,previousRequestId:r.sessions.find(s=>s.id===a.sessionId)?.lastRequestId??null})
     return sent
@@ -307,13 +314,15 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
           stage.feedback=answer.text
         }
         Object.assign(next,copy)
-        if(!next.current&&['completed','paused'].includes(next.phase)&&a.role==='accept'&&!next.finalSummary){
+        if(!next.current&&['completed','paused'].includes(next.phase)&&(a.role==='accept'||proof?.repairRole==='accept')&&!next.finalSummary){
           next.finalSummary=true
-          next.report='汇报整个项目结果和各阶段决定，标注验证范围、遗留问题。'+(next.mode==='architect'?'逐项解释关键决定的依据。':'不补充原因。')
+          const repairs=next.stages.some(s=>s.repair||s.tasks.some(t=>t.repair))
+          next.report='汇报整个项目结果和各阶段决定，标注验证范围、遗留问题。'+(next.mode==='architect'?'逐项解释关键决定的依据。':'不补充原因。')+
+            (repairs?'逐项注明 repairedWithoutRecheck 中的任务已修复、未复审，阶段已修复、未复验，不得写成独立通过。':'')
           next.current={role:next.mode,stageId:'',taskId:''}
           if(next.phase==='paused')return result
           next.phase='running';next.reason=''
-          return event('report','阶段已验收，等待最终总结')
+          return event('report',proof?.repairRole==='accept'?'阶段已修复、未复验，等待最终总结':'阶段已验收，等待最终总结')
         }
         return result
       }catch(e){return block(next,errorText(e))}

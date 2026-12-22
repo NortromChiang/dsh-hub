@@ -19,6 +19,7 @@ export const step=(r,cur=r.current)=>{
 export function activateStep(r){
   const [stage,task]=step(r)
   if(!task)return
+  if(r.repair?.role==='accept'){stage.status='rework';return}
   stage.status='running'
   task.status=r.current.role
 }
@@ -28,6 +29,8 @@ export function makeRun({draft,owner,workspaceId,plan,execution,hostId,profileHa
   const id=randomUUID()
   return {id,version:0,workspaceId,ownerSessionId:owner,hostId,execution,profileHash,
     ...draft,draftHash:digest(draft),plan,planHash:digest(plan),roleHash,revision:1,createdAt:Date.now(),
+    // Pin the policy on creation. Do not change the semantics of saved runs.
+    ...(draft.mode==='dispatcher'?{reworkPolicy:'repair-once'}:{}),
     title:taskDescription(draft.text).slice(0,80)||draft.planPath,
     phase:'running',reason:'',current:state(null,draft.mode),
     stages:draft.stages.map(s=>({id:s.id,status:'pending',tasks:s.tasks.map(id=>({id,status:'pending',revision:0,attempts:0}))})),
@@ -96,13 +99,34 @@ function boundProof(r,s,t,p,role){
   if(role==='review')check(p.snapshotId===t.candidate.snapshotId && p.hash===t.candidate.hash &&
     p.actionId!==t.candidate.actionId,'评审与候选快照绑定不符')
 }
-function stageRecord(r,s,t,requireReview){
+const singleRepair=r=>r.mode==='dispatcher'&&r.reworkPolicy==='repair-once'
+function verifyRepair(r,s,t,repair,proof){
+  const whole=repair.role==='accept'
+  const source=r.evidence.find(p=>p.actionId===repair.sourceId)
+  const session=r.sessions.find(x=>x.role===repair.role&&x.stageId===s.id&&x.taskId===(whole?'':t.id))
+  const finding=session?.transcript.find(x=>x.actionId===repair.returnId)
+  check(singleRepair(r)&&['review','accept'].includes(repair.role)&&repair.taskId===t.id&&repair.stageId===s.id&&
+    (whole?s:t).attempts===1&&(!whole||t===s.tasks.at(-1))&&
+    finding?.kind==='return'&&finding.role===repair.role&&source?.snapshotId===finding.snapshotId&&
+    source?.hash===finding.hash&&repair.returnId!==source?.actionId,'修复缺少对应的退回依据')
+  boundProof(r,s,t,source,'develop')
+  boundProof(r,s,t,proof,'develop')
+  check(proof.ok&&proof.hash!==source.hash&&proof.snapshotId!==source.snapshotId&&
+    proof.actionId!==repair.returnId&&proof.actionId===repair.submissionId&&proof.repairRole===repair.role,
+    '修复未通过检查或交付未变化，请核对修复和验证依据')
+}
+export function stageRecord(r,s,t,requireReview){
   const {id,revision,status,design,candidate,review}=t
   const receipt=review && r.evidence.find(p=>p.actionId===review)
   if(requireReview){
     boundProof(r,s,t,candidate,'develop')
-    boundProof(r,s,t,receipt,'review')
-    check(status==='passed'&&candidate.ok&&receipt.ok,'阶段内有未通过的检查')
+    if(status==='repaired'){
+      check(!review&&t.repair?.role==='review','任务修复记录无效')
+      verifyRepair(r,s,t,t.repair,candidate)
+    }else{
+      boundProof(r,s,t,receipt,'review')
+      check(status==='passed'&&candidate.ok&&receipt.ok,'阶段内有未通过的检查')
+    }
   }
   return {id,revision,status,design,candidate:publicProof(candidate),review:publicProof(receipt)}
 }
@@ -120,7 +144,7 @@ export function message(r,session,attachment){
   }else{
     Object.assign(contract,{goal:r.text,plan:r.plan,decisions:r.decisions.slice(-32),question:r.question,
       answer:r.reply,history:session.transcript.slice(-6),design:t?.design,feedback:t?.feedback,
-      candidate:publicProof(t?.candidate),
+      candidate:publicProof(t?.candidate),repair:r.repair,stageFeedback:s?.feedback,
       stageResults:s?.tasks.map(task=>stageRecord(r,s,task,role==='accept')),
       attachment})
     const snapshot=r.evidence.at(-1)
@@ -152,8 +176,43 @@ function checkpoint(r,id,text){
     r.stopAfter=''
     return hold(r,text+'，已到停点 '+id,'paused')
   }
-  if(!r.current)return hold(r,'全部阶段已验收','completed')
+  if(!r.current)return hold(r,r.stages.some(stage=>stage.status==='repaired')?'全部阶段已完成，验收退回项已修复、未复验':'全部阶段已验收','completed')
   return ev('passed',text)
+}
+function afterStage(r,s,text){
+  const next=r.stages[r.stages.indexOf(s)+1]
+  r.current=next?taskAt(next):null
+  return checkpoint(r,s.id,text)
+}
+// A returned stage is one integration change, not another pass through every
+// task. The final developer owns the cumulative snapshot for the stage.
+function requestRepair(r,s,t,text,entry){
+  const target=t||s, developer=t||s.tasks.at(-1)
+  check(!r.repair&&!target.attempts&&entry.kind==='return'&&entry.actionId,'返工已达一次或缺少退回回执')
+  target.attempts=1
+  target.status='returned'
+  target.feedback=text
+  r.repair={role:entry.role,returnId:entry.actionId,sourceId:developer.candidate.actionId,stageId:s.id,taskId:developer.id}
+  r.current=state(r,'develop',s.id,developer.id)
+  if(!t&&r.stopAfter===s.id)return checkpoint(r,s.id,'阶段验收退回')
+  return ev('returned',text)
+}
+function finishRepair(r,s,t,proof,entry){
+  const repair={...r.repair,submissionId:proof.actionId}
+  entry.repairRole=proof.repairRole=repair.role
+  verifyRepair(r,s,t,repair,proof)
+  check(t.candidate.actionId===repair.sourceId,'修复前的候选已变化')
+  // Both engines merge the next snapshot into the journal record. Clear the marker explicitly.
+  r.repair=null
+  r.evidence.push(proof)
+  if(repair.role==='accept'){
+    for(const item of s.tasks)stageRecord(r,s,item,true)
+    s.repair=repair;s.status='repaired'
+    return afterStage(r,s,s.id+' 已修复、未复验')
+  }
+  t.revision++;t.candidate=proof;t.repair=repair;t.status='repaired'
+  r.current=nextTask(r,s,t)
+  return checkpoint(r,t.id,t.id+' 已修复、未复审')
 }
 function rework(r,s,t,text){
   if(t){
@@ -209,9 +268,9 @@ export function advance(r,result,proof) {
   session.status='done'
   const {text,reason,kind}=result
   const entry={role,text,at:Date.now(),kind}
-  if(kind==='return'&&r.execution==='native'){
+  if(kind==='return'&&(r.execution==='native'||singleRepair(r))){
     const candidate=(t??s.tasks.at(-1)).candidate
-    Object.assign(entry,{reason,order:r.calls,actionId:session.lastRequestId,revision:t?.revision,
+    Object.assign(entry,{reason,order:r.calls,actionId:session.lastRequestId??r.usage.at(-1)?.actionId,revision:t?.revision,
       snapshotId:candidate.snapshotId,hash:candidate.hash})
   }
   session.transcript.push(entry)
@@ -256,17 +315,21 @@ export function advance(r,result,proof) {
   }
   if(kind==='submit'){
     boundProof(r,s,t,proof,'develop')
+    if(r.repair)return finishRepair(r,s,t,proof,entry)
     delete t.review
     t.revision++;t.candidate=proof;t.status='submitted'
     r.evidence.push(proof)
     r.current=state(r,'review',stageId,taskId)
     return ev('submitted',taskId+' 第 '+t.revision+' 版已提交')
   }
-  if(kind==='return')return rework(r,s,t,text)
+  if(kind==='return')return singleRepair(r)?requestRepair(r,s,t,text,entry):rework(r,s,t,text)
   check(kind==='pass'&&proof?.actionId&&proof.hash,'缺少独立复核记录')
   r.evidence.push(proof)
   if(t)boundProof(r,s,t,proof,'review')
-  if(!proof.ok)return rework(r,s,t,'检查未通过 '+proof.summary)
+  if(!proof.ok){
+    if(singleRepair(r))return hold(r,'独立检查失败，请核对 '+proof.summary)
+    return rework(r,s,t,'检查未通过 '+proof.summary)
+  }
   if(t){
     t.status='passed';t.review=proof.actionId
     r.current=nextTask(r,s,t)
@@ -277,9 +340,7 @@ export function advance(r,result,proof) {
   check(proof.role==='accept'&&proof.stageId===s.id&&proof.projectPlanHash===r.planHash&&
     last.snapshotId===proof.snapshotId&&last.hash===proof.hash,'阶段尚未满足放行条件')
   s.status='passed';s.accept=proof.actionId
-  const next=r.stages[r.stages.indexOf(s)+1]
-  r.current=next?taskAt(next):null
-  return checkpoint(r,s.id,s.id+' 阶段验收通过')
+  return afterStage(r,s,s.id+' 阶段验收通过')
 }
 export function control(r,input,tx){
   let c=input
@@ -291,7 +352,7 @@ export function control(r,input,tx){
     const node=r.stages.flatMap(s=>[s,...s.tasks]).find(n=>n.id===target)
     check(node||target==='','停点超出范围')
     r.stopAfter=target
-    if(node?.status==='passed'){r.stopAfter='';return control(r,{command:'pause'},tx)}
+    if(['passed','repaired'].includes(node?.status)){r.stopAfter='';return control(r,{command:'pause'},tx)}
     if(c.resume&&r.phase==='paused')return control(r,{command:'resume'},tx)
     return ev('stopAfter',target?'停点已设置为 '+target:'停点已移除')
   }
