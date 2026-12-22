@@ -151,11 +151,12 @@
   }
   async function post(action, params) {
     const response = await fetch('/api/dsh-workflows', {
-      method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(['workflows/preview','workflows/start'].includes(action)?120000:20000),
+      method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(['workflows/preview','workflows/start','workflows/submit'].includes(action)?120000:20000),
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...params, action }),
     })
     const data = await response.json().catch(() => null)
-    if (!response.ok || !data || data.error) throw Error(String(data?.error || '工作流 Host 暂不可用。'))
+    if (data?.error) throw Object.assign(Error(String(data.error)),{rejected:true})
+    if (!response.ok || !data) throw Error('工作流 Host 暂不可用。')
     return data
   }
 
@@ -411,7 +412,9 @@
         // Discover that binding only when the user explicitly opens the pane.
         if (!text && opts.discover) {
           const {runs} = await call('list')
-          const bound = runs.find(r=>r.workspaceId===workspaceId && assigned(r,sessionId))
+          const current = opts.current?.()
+          const bound = runs.find(r=>r.workspaceId===workspaceId &&
+            (current ? r.id===current : assigned(r,sessionId) && !(r.leadId && r.ownerSessionId===sessionId)))
           if (bound) return {bound}
         }
         return cache.draft ? {draft:cache.draft} : call('draft')
@@ -612,7 +615,8 @@
       if (!runs.length) main.append(small('当前项目尚无工作流。'))
       for (const item of runs) {
         main.append(button(box('',box('spread',bold(item.title || item.id),pill(phase(item.phase))),
-          small([modes[item.mode],item.id,repairSummary(item)].filter(Boolean).join(' · '))),()=>getRun(item.id),'link'))
+          small([modes[item.mode],item.round && '第 '+item.round+' 轮',opts.current?.()===item.id && '当前',
+            item.id,repairSummary(item)].filter(Boolean).join(' · '))),()=>getRun(item.id),'link'))
       }
       footer.append(button('刷新',list))
     }
@@ -804,6 +808,11 @@
     function drawRun() {
       if (selected) return drawSession()
       title(modes[run.mode],button('运行记录',list,'plain'))
+      const current=opts.current?.()
+      if (current && current!==run.id) main.append(button('返回当前工作流',()=>getRun(current)))
+      if (run.round) main.append(box('spread',bold('第 '+run.round+' 轮'),
+        run.previousRunId && button('查看上一轮',()=>getRun(run.previousRunId),'plain')))
+      if (run.rawInput) main.append(fold('本轮指令',box('message',run.rawInput),'input',true))
       main.append(box('spread',node('h2','',run.title || run.id),pill(phase(run.phase))),
         small([endpoint(),run.roles[run.mode]?.model, run.roles[run.mode]?.effort].filter(Boolean).join(' · ')))
       if (run.execution==='isolated') main.append(box('muted','隔离演练 · 角色记录只读，模型配置仅作展示。'))
@@ -821,7 +830,9 @@
       main.append(node('h3','',endpoint()+'会话'))
       if (opts.valid && run.execution!=='native') main.append(notice('请在右栏管理工作流。左侧的原对话仍是普通会话。'))
       if (controller) main.append(transcript(controller.role,controller.transcript))
-      if (owner(run)) drawControls()
+      if (run.leadId && closed(run)) {
+        main.append(small(current===run.id ? '本轮已结束。可在主输入框追问或派发下一轮。' : '历史轮次仅供查看。'))
+      } else if (owner(run)) drawControls()
       else if (run.phase==='cancelled') main.append(small('工作流已结束，可在此查看任务记录。'))
       else if (run.execution==='native') main.append(small('暂停派工、改令和重试请在'+endpoint()+'或发起会话的工作台操作。'))
       else main.append(notice('当前会话只读。要管理此工作流，请在发起会话打开工作台。'))
@@ -939,34 +950,200 @@
     if (!shell) throw Error('请先打开原会话。')
     return {scope,shell,state:shell.state.getSnapshot()}
   }
-  function source(ctx, show) {
-    function pick(sessionId, guard, text) {
-      const {scope,shell,state} = inputOf(ctx,sessionId)
-      if (!workspace(ctx,sessionId)) throw Error('未确认会话所属项目，请稍后重试。')
-      if (guard.kind==='bare-token' && (state.attachmentIds?.length || state.occurrences?.length))
+
+  const commandDesc = '在本会话启动工作流'
+  const tokenOf = text => /^\/workflow(?=\s|$)/iu.exec(text.trimStart())?.[0]
+  function source(ctx, channel) {
+    function checked(id) {
+      const input=inputOf(ctx,id)
+      if (!workspace(ctx,id)) throw Error('未确认会话所属项目，请稍后重试。')
+      if (input.state.attachmentIds?.length || input.state.occurrences?.length || input.shell.draftSnapshot?.quotes?.length)
         throw Error('请先移除附件与引用，工作流使用项目内的计划文件。')
-      if ((guard.kind==='bare-token' && state.draft.trim()!==guard.token) ||
-          (guard.kind==='span' && guard.span.draftRev!==state.draftRev))
-        throw Error('草稿已变化，未打开工作流。')
-      if (!scope.bail(scope,'slash/input-consume-token',{guard})) throw Error('未确认命令位置，请重新选择。')
-      show(sessionId,text)
-      shell.actions.persistDraft()
-      return 'handled'
+      return input
     }
+    function claim(id,token='/'+command) {
+      const workspaceId=workspace(ctx,id)
+      return {name:command,token:token+' ',hint:'输入任务、范围和要求，回车启动工作流',attachments:false,
+        async submit(args,_ctx,attachments) {
+          try {
+            const {state,shell}=checked(id)
+            if (workspaceId && workspace(ctx,id)!==workspaceId) throw Error('所属项目已变化，请重新选择命令。')
+            if (attachments?.length) throw Error('请先移除附件。')
+            if (!args.trim()) throw Error('请在 /workflow 后输入任务，或打开工作台。')
+            // rc.4 trims matchEnter and removes a separator for args. Keep the
+            // native draft itself, including line breaks and repeated spaces.
+            const text=state.draft
+            if (!text.trimStart().startsWith(token) ||
+                text.trimStart().slice(token.length).replace(/^\s/u,'')!==args)
+              throw Error('草稿已变化，请核对后重试。')
+            shell.actions.persistDraft()
+            const result=await channel(id).submit(text,true)
+            return {kind:'success',text:result.message}
+          } catch (error) { return {kind:'error',text:error.message} }
+        }}
+    }
+    const exact = (session,token) => token.trim().toLowerCase()==='/'+command ?
+      claim(session.sessionId,token.trim()) : undefined
     return {
       trigger:'/', name:kind, order:-20, showGroupTitle:false,
       async candidates(_session,{query}) {
-        return command.startsWith(query.toLowerCase()) ? [{name:command,description:'打开工作流草案'}] : []
+        return command.startsWith(query.toLowerCase()) ? [{name:command,description:commandDesc}] : []
       },
-      onPick({session,span}) { return pick(session.sessionId,{kind:'span',span},'') },
+      onPick({session:{sessionId:id},span,position}) {
+        const {scope,shell,state}=inputOf(ctx,id)
+        if (state.draftRev!==span.draftRev || state.phase!=='plain') throw Error('草稿已变化，请重新选择。')
+        const selected=claim(id)
+        if (position==='leading' || !span.start) return {claim:selected}
+        // A chip can only occupy the leading position. Preserve the editor's
+        // attachment/reference nodes when completing next to Chinese text.
+        const original=(state.detectText??state.draft).slice(span.start,span.end)
+        if (!scope.bail(scope,'slash/input-consume-token',{guard:{kind:'span',span}})) throw Error('未确认命令位置。')
+        const {draftRev}=shell.state.getSnapshot()
+        if (!scope.bail(scope,'slash/input-begin-command',{claim:selected,span:{start:0,end:0,draftRev}})) {
+          scope.bail(scope,'slash/input-insert-text',{span:{...span,end:span.start,draftRev},text:original})
+          shell.notify('error','当前编辑位置无法添加工作流，请重试。')
+        }
+        shell.actions.persistDraft()
+        return 'handled'
+      },
+      matchSpace(session,token) {
+        const selected=exact(session,token)
+        if (selected) return {claim:selected}
+      },
+      async matchClaim(session,token,signal) {
+        signal.throwIfAborted()
+        return exact(session,token)
+      },
       async matchEnter(session,line,signal,envelope) {
-        const token = line.trim()
-        if (token.split(/\s/u,1)[0].toLowerCase() !== '/' + command) return
+        const token=tokenOf(line)
+        if (!token) return
         signal.throwIfAborted()
         if (envelope?.attachments) throw Error('请先移除附件，再创建工作流。')
-        return pick(session.sessionId,{kind:'bare-token',token},token.length===command.length+1?'':token)
+        const {state}=checked(session.sessionId)
+        if (state.draft.trim()!==line.trim()) throw Error('草稿已变化，请核对后重试。')
+        return {claim:claim(session.sessionId,token)}
       },
     }
+  }
+
+  function submissionId() {
+    if (crypto.randomUUID) return crypto.randomUUID()
+    // A remote renderer may lack secure-context APIs.
+    const bytes=crypto.getRandomValues(new Uint8Array(16))
+    bytes[6]=(bytes[6]&15)|64
+    bytes[8]=(bytes[8]&63)|128
+    return [...bytes].map((n,i)=>([4,6,8,10].includes(i)?'-':'')+n.toString(16).padStart(2,'0')).join('')
+  }
+  // Per-renderer, per-session state. Selecting a historical run in the pane
+  // must never change the route of an input. Only the Host owns this binding.
+  function leadChannel(ctx, workspaceId, sessionId, onRun) {
+    const params={workspaceId,sessionId}
+    const key=JSON.stringify([kind,'lead',workspaceId,sessionId])
+    const listeners=new Set()
+    let snapshot={draft:'',trial:false}, seq=0, reading
+    try { snapshot.restoring=!!localStorage.getItem(key) } catch {}
+    // A tab can reload between submitting and receiving the Host receipt.
+    // Restore local text and the original request id, never replay a write
+    // just because the view mounted. Only opaque run ids use localStorage.
+    try {
+      const saved=JSON.parse(sessionStorage.getItem(key))
+      if (typeof saved?.draft==='string') snapshot.draft=saved.draft
+      const args=saved?.pending?.args
+      if (args?.workspaceId===workspaceId && args.sessionId===sessionId &&
+          typeof args.text==='string' && /^[\da-f-]{36}$/iu.test(args.submissionId) &&
+          Number.isSafeInteger(args.leadVersion) && (args.runId===null || typeof args.runId==='string') &&
+          [undefined,true,'terra'].includes(args.trial)) {
+        const {text,submissionId,leadVersion,runId,trial}=args
+        snapshot.pending={args:{...params,text,submissionId,leadVersion,runId,trial},control:!!saved.pending.control}
+        snapshot.trial=trial || false
+      }
+      if (snapshot.draft || snapshot.pending) snapshot.restoring=true
+    } catch {}
+    const valid=()=>workspace(ctx,sessionId)===workspaceId
+    function publish(patch) {
+      snapshot={...snapshot,...patch}
+      if (Object.hasOwn(patch,'pending') || Object.hasOwn(patch,'draft')) {
+        const {draft,pending}=snapshot
+        try {
+          if (draft || pending) sessionStorage.setItem(key,JSON.stringify({draft,pending}))
+          else sessionStorage.removeItem(key)
+        } catch {}
+      }
+      for (const fn of listeners) fn()
+    }
+    function receive({lead,run},patch={}) {
+      if (!valid() || (lead!==null && (!lead || lead.sessionId!==sessionId || !Object.hasOwn(modes,lead.mode) ||
+          !Number.isSafeInteger(lead.version) || !Number.isSafeInteger(lead.round) || lead.round!==run?.round ||
+          run.execution!=='native' || !run.leadId || !Array.isArray(run.sessions) ||
+          lead.runId!==run.id || run.workspaceId!==workspaceId ||
+          run.ownerSessionId!==sessionId || run.mode!==lead.mode))) throw Error('工作流与当前会话不匹配，请重新核对。')
+      if (lead?.archived) lead=null
+      try {
+        if (lead) localStorage.setItem(key,lead.runId)
+        else localStorage.removeItem(key)
+      } catch {}
+      const exited=!lead && snapshot.pending?.args.runId!==null
+      publish({lead,run:lead ? run : null,restoring:false,warning:'',
+        ...(exited ? {draft:'',pending:null} : {}),...patch})
+      if (lead) onRun(run)
+    }
+    async function refresh() {
+      if (!valid() || snapshot.busy || reading===seq) return
+      const request=reading=++seq
+      try {
+        const data=await post('workflows/lead',params)
+        if (seq===request) receive(data)
+      } catch (error) {
+        if (seq===request && (snapshot.restoring || snapshot.lead)) publish({warning:'状态未确认。'+error.message})
+      } finally { if (reading===request) reading=undefined }
+    }
+    async function submit(text,first=false,control=false) {
+      const {busy,trial,lead,pending}=snapshot
+      if (!valid() || busy) throw Error('请核对当前会话，等待上一次提交完成。')
+      if (!text.trim()) throw Error('请先输入工作流指令。')
+      if (!first && (!lead || snapshot.warning)) throw Error('请先刷新工作流状态。')
+      const uncertain=pending?.args
+      const request={...params,text,leadVersion:lead?.version??0,runId:lead?.runId??null,...(first && trial ? {trial} : {})}
+      if (uncertain && (text!==uncertain.text || request.trial!==uncertain.trial))
+        throw Error('上次提交尚未确认，请先用原文重试。')
+      const args=uncertain ?? {...request,submissionId:submissionId()}
+      seq++
+      publish({busy:true,pending:pending??{args,control},error:'',message:''})
+      try {
+        let result
+        try { result=await post('workflows/submit',args) }
+        catch (error) {
+          if (error.name!=='TimeoutError' || !valid()) throw error
+          result=await post('workflows/submit',args)
+        }
+        if (result.kind!=='exit' && !result.lead) throw Error('工作流尚未确认。')
+        receive(result,{message:result.message,pending:null,trial:false,...(control ? {} : {draft:''})})
+        return result
+      } catch (error) {
+        publish({error:error.message,...(error.rejected ? {pending:null} : {})})
+        if (error.rejected && lead) queueMicrotask(refresh)
+        throw error
+      } finally { publish({busy:false}) }
+    }
+    async function retry() {
+      const {pending,draft}=snapshot
+      if (!pending || !snapshot.lead) return
+      const {args,control}=pending
+      const first=args.runId===null
+      const result=await submit(args.text,first,control || draft!==args.text)
+      // If the first response was lost and a reload restored its native chip,
+      // only remove the exact draft whose receipt the Host just confirmed.
+      if (first && valid()) {
+        const {scope,shell,state}=inputOf(ctx,sessionId)
+        if (state.draft===args.text && ['plain','claimed'].includes(state.phase) &&
+            !state.attachmentIds?.length && !state.occurrences?.length && !shell.draftSnapshot?.quotes?.length &&
+            scope.bail(scope,'slash/input-consume-token',{guard:{kind:'bare-token',token:args.text.trim()}}))
+          shell.actions.persistDraft()
+      }
+      return result
+    }
+    return {getSnapshot:()=>snapshot,subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn)},
+      refresh,submit,retry,publish,key}
   }
   // Presentation only. Both 0.2.1 and 0.2.2 carry a self-contained task order.
   // Never infer a role from a session title, the last visible bubble or a cached run.
@@ -996,6 +1173,7 @@
         !Array.isArray(order.order) || !order.order.length || !order.order.every(row=>Array.isArray(row) &&
           typeof row[0]==='string' && Array.isArray(row[1]) && row[1].every(id=>typeof id==='string'))) return
     const {operation,task,stage,repair}=order
+    const rawInput=operation==='dispatch' && typeof order.rawInput==='string' && order.rawInput
     const group=order.order.find(row=>row[0]===stage)
     if (Object.hasOwn(modes,role) ? stage || task : !group || (role==='accept' ? task : !group[1].includes(task))) return
     if (operation==='adjudicate') {
@@ -1023,8 +1201,8 @@
       add('',order.question?.text)
       add('建议　',order.question?.recommendation)
     } else {
-      const goal=excerpt(order.goal).replace(/^\/workflow(?:\s+|$)/iu,'')
-      add('',goal)
+      const goal=rawInput || excerpt(order.goal).replace(/^\/workflow(?:\s+|$)/iu,'')
+      if (!rawInput) add('',goal)
       if (typeof order.planPath==='string' && !goal.includes(order.planPath)) add('计划　',order.planPath)
       if (operation==='dispatch') add('顺序　',order.order.map(([id,tasks])=>id+'（'+tasks.join('、')+'）').join(' → '))
       if (role==='accept') add('验收范围　',group?.[1].join('、'))
@@ -1036,7 +1214,7 @@
       if (Array.isArray(order.userInstructions)) add('补充要求　',order.userInstructions.at(-1))
       add('停点　',order.stopAfter)
     }
-    return {role,title,body:rows.join('\n')}
+    return {role,title,body:rows.join('\n'),...(rawInput ? {rawInput,round:order.round} : {})}
   }
 
   // Some models only say "已核对本次任务" before the receipt. Keep the
@@ -1135,7 +1313,11 @@
         if (name!=='conversation.chat.user.content') return renderFactorySlot(name,input,options)
         const text=[task.title,task.body].filter(Boolean).join('\n')
         return h(Fragment,null,
-          renderFactorySlot(name,{...input,content:{...input.content,text}},options),
+          renderFactorySlot(name,{...input,content:{...input.content,text:task.rawInput||text}},options),
+          task.rawInput && h('div',{style:{...protocolStyle,...bodyStyle}},
+            task.round && '第 '+task.round+' 轮 · ',renderFactorySlot('conversation.user.text',{
+              text,facts:input.facts,interactive:input.interactive,
+            })),
           h(Protocol,{summary:'工作流原文',key:node.key},renderFactorySlot('conversation.user.text',{
             text:node.data.content[0].text,facts:input.facts,interactive:input.interactive,
           })))
@@ -1214,7 +1396,14 @@
         installMessages(ctx.slots,'assistant-step',Assistant)
       }
       ctx.inject(['sidebarRight','sidebarRightTabs','workspaces','sessions','inputTriggers'],scope=>{
-        const inputs = new Map(), opened = new Map(), caches = new Map(), monitors = new Map()
+        const inputs = new Map(), opened = new Map(), caches = new Map(), monitors = new Map(), channels = new Map()
+        function channel(id) {
+          const workspaceId=workspace(scope,id)
+          if (!workspaceId) throw Error('未确认会话所属项目。')
+          const key=JSON.stringify([workspaceId,id])
+          if (!channels.has(key)) channels.set(key,leadChannel(scope,workspaceId,id,run=>update(id,run)))
+          return channels.get(key)
+        }
         function show(id,text='',runId='') {
           const pending = {text,runId}
           inputs.set(id,pending)
@@ -1232,6 +1421,9 @@
           // requires the original workspace, Host membership and a fresh version.
           for (const target of targets) {
             if (!target) continue
+            // A shared lead window can belong to multiple historical runs.
+            if (target===run.ownerSessionId && run.leadId &&
+                channels.get(JSON.stringify([run.workspaceId,target]))?.getSnapshot().lead?.runId!==run.id) continue
             try {
               const key=JSON.stringify([kind,run.workspaceId,target])
               if (!closed(run) || assigned(run,target)) localStorage.setItem(key,run.id)
@@ -1272,6 +1464,7 @@
             inputs.delete(sessionId)
             const pane = mount(ref.current,{
               workspaceId,sessionId,valid,cache:caches.get(key),discover:true,...pending,
+              current:()=>channels.get(key)?.getSnapshot().lead?.runId,
               onRun:run=>update(sessionId,run),
               openSession:(id,runId,stillHere)=>jump(sessionId,id,runId,()=>valid() && stillHere())
             })
@@ -1288,7 +1481,153 @@
           },[sessionId])
           return h('div',{ref,style:{height:'100%',width:'100%',minHeight:0,minWidth:0}})
         }
+        const toolsStyle={display:'flex',alignItems:'center',flexWrap:'wrap',gap:6,fontSize:12,lineHeight:1.5}
+        const actionStyle={border:'1px solid color-mix(in srgb,currentColor 16%,transparent)',borderRadius:9,
+          color:'inherit',background:'transparent',cursor:'pointer',font:'inherit',padding:'4px 9px'}
+        function Setup({sessionId,input}) {
+          if (input?.claim?.name!==command || !workspace(scope,sessionId)) return null
+          return h(Options,{sessionId,route:channel(sessionId),input})
+        }
+        function Options({sessionId,route,input}) {
+          const {trial,busy,pending}=useSyncExternalStore(route.subscribe,route.getSnapshot)
+          useEffect(()=>()=>{if (!route.getSnapshot().pending) route.publish({trial:false})},[route])
+          const dispatcher=/(?:调度员?|经理)模式|dispatcher-led/iu.test(input.draft)
+          return h('div',{style:{...toolsStyle,padding:'6px 10px'}},
+            h('span',{style:{flex:'1 1 160px'}},busy?'正在提交工作流…':pending?'上次提交未确认，请用原文重试。':trial ? '仅本次隔离验收' :
+              dispatcher?'调度模式 · 默认 DeepSeek V4.1 Flash max':'总师模式 · 沿用当前会话模型'),
+            h('button',{type:'button',style:actionStyle,disabled:busy,onClick:()=>show(sessionId,input.draft)},'工作台'),
+            h('select',{'aria-label':'工作流验收预设',value:String(trial),disabled:busy||!!pending,style:{...actionStyle,maxWidth:'100%'},
+              onChange:e=>route.publish({trial:e.target.value==='terra'?'terra':e.target.value==='true'})},
+              h('option',{value:'false'},'日常配置'),
+              h('option',{value:'true'},'仅本次 · Hydrogen / Terra low'),
+              h('option',{value:'terra'},'仅本次 · 全角色 Terra low')))
+        }
+        function LeadComposer({sessionId,matched:route}) {
+          const {lead,run,draft,busy,pending,message,error,warning}=useSyncExternalStore(route.subscribe,route.getSnapshot)
+          const [cancelRun,confirmCancel]=useState('')
+          const editor=useRef(null)
+          const waiting=busy || !lead || !!warning || !!pending
+          const fail=e=>route.publish({error:e.message})
+          // The native /btw plugin owns the sidebar and its independent draft.
+          // Focus only that tab, without sending through the hidden composer.
+          const sideChat=()=>{
+            const side='dsh-history-snapshot'
+            if (!workspace(scope,sessionId) || channel(sessionId)!==route ||
+                !scope.slots.entries('sidebar.right.pane.tab').some(e=>e.options.key===side))
+              throw Error('当前窗口尚未加载侧聊。')
+            scope.sidebarRight.openTabIn(sessionId,side)
+            window.dispatchEvent(new CustomEvent('dsh-btw-open',{detail:sessionId}))
+          }
+          const done=result=>{
+            if (result?.kind==='exit') inputOf(scope,sessionId).shell.notify('info',result.message)
+            opened.get(sessionId)?.()
+          }
+          const submit=(text,control=false)=>{
+            if (waiting || !text.trim()) return
+            const line=text.trim()
+            if (/^\/btw(?:\s|$)/iu.test(line)) {
+              try {
+                sideChat()
+                if (line.length===4) route.publish({draft:'',error:''})
+                else route.publish({message:'请在侧聊输入框提问。原文已保留，未发送。'})
+              } catch (e) { fail(e) }
+              return
+            }
+            if (line.startsWith('/') && !tokenOf(line)) return fail(Error('工作流模式下仅支持 /workflow 和 /btw。'))
+            void route.submit(text,false,control).then(done).catch(fail)
+          }
+          const action=(name,click,disabled=busy,style={})=>h('button',{type:'button',disabled,
+            style:{...actionStyle,...style,opacity:disabled ? .6 : 1},onClick:click},name)
+          const chat=lead?.chat, current=run?.current
+          const role=run?.roles?.[lead?.mode]
+          const status=lead ? [lead.trial && '隔离验收','第 '+lead.round+' 轮',phase(run.phase),
+            !closed(run) && current && actionTitle(current),role?.model,role?.effort].filter(Boolean).join(' · ') : '正在恢复工作流…'
+          const showRun=()=>show(sessionId,'',lead.runId)
+          const active=run && ['running','waiting','paused'].includes(run.phase)
+          const supplement=()=>{
+            if (!/^补充要求/u.test(draft)) route.publish({draft:'补充要求　'+draft})
+            editor.current?.focus()
+          }
+          return h('section',{'aria-label':'工作流模式',style:{border:actionStyle.border,borderRadius:18,
+            padding:'10px 14px',minWidth:0,overflowWrap:'anywhere',fontSize:13,lineHeight:1.5}},
+            h('div',{style:toolsStyle},
+              lead && h('strong',{style:{borderRadius:6,padding:'3px 8px',color:'light-dark(#08695f,#71dec8)',
+                background:'light-dark(#dbf4ec,#143d38)'}},modes[lead.mode]),
+              h('span',{style:{flex:'1 1 130px'}},status),
+              lead && action('工作台',showRun,false),
+              lead && action('/btw 侧聊',()=>{try { sideChat() } catch (e) { fail(e) }},false),
+              action('刷新',route.refresh)),
+            pending && !busy && lead && h('div',{style:toolsStyle},
+              h('span',null,'上次提交未确认'),action('按原文重试',()=>void route.retry().then(done).catch(fail),!!warning),
+              h('details',null,h('summary',null,'查看原文'),h('div',{style:{...bodyStyle,maxHeight:'16vh',overflow:'auto'}},pending.args.text))),
+            run?.reason && ['blocked','waiting','paused'].includes(run.phase) && h('div',{role:'status'},run.reason),
+            chat && h('div',{role:'status'},'讨论 · '+({queued:'排队中',sent:'已发送',unknown:'状态未确认'}[chat.phase]||chat.phase),
+              chat.reason && '　'+chat.reason),
+            (error||warning||message) && h('div',{role:error||warning?'alert':'status',style:{
+              paddingTop:4,maxHeight:'18vh',overflow:'auto',whiteSpace:'pre-wrap',userSelect:'text',
+              color:error||warning?'light-dark(#a03915,#ffba9b)':'inherit'}},error||warning||message),
+            h('textarea',{ref:editor,'aria-label':'工作流指令',value:draft,readOnly:busy,rows:2,
+              placeholder:run && closed(run)?'输入下一轮任务，或向'+label(run.mode)+'提问':'发送指令或询问进展，Shift + Enter 换行',
+              style:{boxSizing:'border-box',width:'100%',display:'block',padding:'8px 0',border:0,outlineOffset:2,
+                background:'transparent',color:'inherit',resize:'vertical',font:'inherit',fontSize:15,lineHeight:1.5,
+                fieldSizing:'content',minHeight:60,maxHeight:'34vh'},
+              onChange:e=>route.publish({draft:e.target.value,error:''}),
+              onKeyDown:e=>{
+                e.stopPropagation()
+                if (e.key!=='Enter' || e.shiftKey || e.nativeEvent.isComposing || e.nativeEvent.keyCode===229) return
+                e.preventDefault()
+                if (!e.repeat) submit(e.currentTarget.value)
+              }}),
+            h('div',{style:toolsStyle},
+              active && !run.exhausted &&
+                (run.phase==='paused'?action('继续',()=>submit('继续',true),waiting):
+                  action('立即暂停',()=>submit('暂停',true),waiting)),
+              active && action('补充要求',supplement,waiting),
+              active && (cancelRun===run.id ? h(Fragment,null,
+                action('返回',()=>confirmCancel('')),
+                action('确认停止本轮',()=>{confirmCancel('');submit('停止本轮',true)},waiting))
+                : action('停止本轮',()=>confirmCancel(run.id),waiting)),
+              run && closed(run) && action('退出工作流模式',()=>submit('退出工作流模式',true),waiting || !!draft),
+              h('span',{style:{flex:1}}),
+              action(busy?'提交中…':'发送',()=>submit(draft),waiting || !draft.trim(),
+                {background:'light-dark(#106e63,#65debf)',color:'light-dark(white,#12352f)',padding:'6px 16px'})))
+        }
         function Monitor({sessionId}) {
+          const list=scope.get('workspaces').list
+          const workspaceId=useSyncExternalStore(fn=>list.subscribe(fn),()=>workspace(scope,sessionId))
+          return workspaceId ? h(SessionMonitor,{key:JSON.stringify([workspaceId,sessionId]),sessionId,route:channel(sessionId)}) : null
+        }
+        function SessionMonitor({sessionId,route}) {
+          const state=useSyncExternalStore(route.subscribe,route.getSnapshot)
+          const bound=!!state.lead || !!state.restoring
+          useEffect(()=>{
+            // The chain overlay keeps the native composer mounted, including
+            // approvals, questions, unsent drafts and this session's monitor.
+            if (!bound) return
+            return scope.slots.register({name:'conversation.composer',priority:100,
+              select:owner=>{
+                if (owner.sessionId!==sessionId || owner.pendingInteraction || owner.session?.removed ||
+                    !workspace(scope,sessionId) || channel(sessionId)!==route ||
+                    scope.get('conversation')?.blocks?.storeFor(sessionId)?.getSnapshot()) return null
+                return route
+              }},LeadComposer)
+          },[sessionId,route,bound])
+          useEffect(()=>{
+            void route.refresh()
+            const poll=()=>{
+              const {lead,restoring}=route.getSnapshot()
+              if ((lead || restoring) && !document.hidden && active(sessionId)) void route.refresh()
+            }
+            const storage=e=>{if (e.key===route.key) void route.refresh()}
+            const timer=setInterval(poll,4000)
+            window.addEventListener('storage',storage)
+            document.addEventListener('visibilitychange',poll)
+            return ()=>{
+              clearInterval(timer)
+              window.removeEventListener('storage',storage)
+              document.removeEventListener('visibilitychange',poll)
+            }
+          },[sessionId,route])
           const [run,setRun] = useState(null)
           const [message,setMessage] = useState('')
           const [busy,setBusy] = useState(false)
@@ -1297,7 +1636,7 @@
             if (!workspaceId) return
             let active = true, touched = false
             monitors.set(sessionId,value=>{touched=true; setRun(value)})
-            // Ordinary conversations never query the workflow backend.
+            // Only a known run hint can trigger a legacy run lookup.
             let runId
             try {runId=localStorage.getItem(JSON.stringify([kind,workspaceId,sessionId]))} catch {}
             if (runId) void post('workflows/get',{sessionId,workspaceId,runId}).then(({run})=>{
@@ -1306,7 +1645,8 @@
             }).catch(()=>{})
             return ()=>{active=false;monitors.delete(sessionId)}
           },[sessionId])
-          if (!run || !belongs(run,sessionId) || (closed(run) && !assigned(run,sessionId))) return null
+          if (bound || !run || (run.leadId && sessionId===run.ownerSessionId) ||
+              !belongs(run,sessionId) || (closed(run) && !assigned(run,sessionId))) return null
           const pause = async () => {
             if (busy || run.workspaceId!==workspace(scope,sessionId)) return
             setBusy(true);setMessage('')
@@ -1329,7 +1669,7 @@
             manages(run,sessionId) && !['paused','stopping','completed','cancelled','blocked'].includes(run.phase) && h('button',{type:'button',style,disabled:busy,onClick:pause},'立即暂停'),
             message && h('span',{role:'alert'},message))
         }
-        const trigger = source(scope,show)
+        const trigger = source(scope,channel)
         function Adjacent({sessionId}) {
           const [span,set] = useState(null)
           const latest = useRef(null)
@@ -1379,17 +1719,18 @@
           }},h('button',{type:'button',role:'option','aria-selected':true,
             onPointerDown:e=>{e.preventDefault();e.stopPropagation();select(span)},
             style:{background:'Canvas',color:'CanvasText',fontSize:13,padding:'10px 15px',borderRadius:10,border:'1px solid #8884',cursor:'pointer'}},
-          '/' + command + '　打开工作流草案'))
+          '/' + command + '　'+commandDesc))
         }
         scope.sidebarRightTabs.register({id:kind,kind,title:()=>'工作流'})
         scope.slots.inject('sidebar.right.pane.tab',()=>scope.slots.register({
           name:'sidebar.right.pane.tab',key:kind,inject:sessionId=>({sessionId})},Pane))
         for (const [name,id,component] of [
           ['conversation.input.overlay','workflows-adjacent',Adjacent],
+          ['conversation.input.dock','workflows-setup',Setup],
           ['conversation.input.left','workflows-monitor',Monitor]
         ]) scope.slots.inject(name,()=>scope.slots.register({name,id,order:21,inject:sessionId=>({sessionId})},component))
         scope.effect(()=>scope.inputTriggers.registerSource(trigger),'workflows: /' + command)
-        scope.effect(()=>()=>{navigation++;inputs.clear();opened.clear();caches.clear();monitors.clear()},'workflows: session views')
+        scope.effect(()=>()=>{navigation++;inputs.clear();opened.clear();caches.clear();monitors.clear();channels.clear()},'workflows: session views')
       })
     }
     return {apply,inject:['slots'],[Symbol.toStringTag]:'Module'}

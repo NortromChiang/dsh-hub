@@ -26,17 +26,28 @@ test('full verification evidence stays collapsed, readable as text and scoped to
   assert.equal(details.items[1].items[0],fullSummary)
 })
 
-function rig() {
-  const api={}, state={draft:'/workflow',draftRev:3}
+function rig(sessionStorage) {
+  const api={requests:[]}, state={draft:'/workflow',draftRev:3,phase:'plain'}
   const workspace={workspaceId:'local',sessionIds:['here']}
   const workspaces=[workspace]
-  const shell={state:{getSnapshot:()=>state},actions:{persistDraft(){api.persisted=true}}}
-  const input={get:()=>({input:{for:()=>shell}}), bail:(_ctx,name,{guard})=>{
+  const shell={state:{getSnapshot:()=>state},actions:{persistDraft(){api.persisted=true}},notify:(_,msg)=>{api.error=msg}}
+  const input={get:()=>({input:{for:()=>shell}}), bail:(_ctx,name,{guard,claim,span,text})=>{
+    if (name==='slash/input-begin-command') {
+      assert.deepEqual(plain(span),{start:0,end:0,draftRev:4})
+      if (api.rejectChip) return false
+      state.claim=claim
+      state.draft=claim.token+state.draft
+      return true
+    }
+    if (name==='slash/input-insert-text') {
+      state.draft=state.draft.slice(0,span.start)+text+state.draft.slice(span.end)
+      return true
+    }
     assert.equal(name,'slash/input-consume-token')
-    if (guard.kind==='bare-token' ? guard.token!==state.draft.trim() : guard.span.draftRev!==state.draftRev) return
+    if (guard.span.draftRev!==state.draftRev) return
     api.guard=plain(guard)
-    if (guard.kind==='span') state.draft=state.draft.slice(0,guard.span.start)+state.draft.slice(guard.span.end)
-    else state.draft=''
+    state.draft=state.draft.slice(0,guard.span.start)+state.draft.slice(guard.span.end)
+    state.draftRev++
     return true
   }}
   const ctx={
@@ -47,10 +58,16 @@ function rig() {
     inject:(_required,register)=>register(ctx),effect:f=>f(),
     get:name=>({sessions:{scope:id=>id==='here'?input:null},workspaces:{list:{getSnapshot:()=>({items:workspaces})}}})[name],
   }
-  const fetch=async(...args)=>{api.fetch=args;return {ok:true,json:async()=>({})}}
+  const fetch=async(...args)=>{
+    api.fetch=args
+    const req=JSON.parse(args[1].body)
+    api.requests.push(req)
+    if (api.timeout) { api.timeout--;throw new DOMException('timeout','TimeoutError') }
+    return {ok:true,json:async()=>api.response?.(req) ?? {}}
+  }
   const win={__ModuleLoader__:{load:m=>{assert.equal(m.id,'@local/dsh-workflows');m.factory(()=>({})).apply(ctx)}}}
-  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post,selectProvider,sessionView}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch})
-  return {api,state,workspace,workspaces,entry:api.trigger,tools:win.helpers}
+  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post,selectProvider,sessionView,leadChannel}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch,crypto,queueMicrotask,sessionStorage})
+  return {api,state,workspace,workspaces,entry:api.trigger,tools:win.helpers,ctx}
 }
 
 const session={sessionId:'here'}
@@ -96,7 +113,7 @@ test('rc4 browser module installs one slash source and a single tab, never modif
   assert.equal(api['conversation.input.left'].id,'workflows-monitor')
   assert.equal(api['conversation.input.overlay'].id,'workflows-adjacent')
   assert.equal(entry.trigger,'/')
-  assert.deepEqual(plain(await entry.candidates(session,{query:''})),[{name:'workflow',description:'打开工作流草案'}])
+  assert.deepEqual(plain(await entry.candidates(session,{query:''})),[{name:'workflow',description:'在本会话启动工作流'}])
   for (const position of ['leading','inline']) {
     for (const query of ['w','wor','workflow','WORKFLOW']) assert.equal((await entry.candidates(session,{position,query})).length,1)
     for (const query of ['btw','plan','goa','p','pip','pipeline','workflow_extra']) assert.equal((await entry.candidates(session,{position,query})).length,0)
@@ -113,9 +130,10 @@ test('inline token consumption leaves text and unrelated attachments in the nati
     const custom=tools.adjacent(state.draft,span.end)
     assert.equal(!!custom,prefix==='正文')
     assert.equal(entry.onPick({session,span}),'handled')
-    assert.equal(state.draft,prefix+' 未发送')
+    assert.equal(state.draft,'/workflow '+prefix+' 未发送')
+    assert.equal(state.claim.name,'workflow')
     assert.deepEqual(state.attachmentIds,['still-here'])
-    assert.deepEqual(api.open,{sessionId:'here',kind:'dsh-workflows'})
+    assert.equal(api.open,undefined)
     assert.ok(api.persisted)
   }
 })
@@ -132,7 +150,15 @@ test('URLs, file paths, unrelated slash commands and changed drafts are preserve
   assert.equal(state.draft,'/workflow')
   assert.equal(api.open,undefined)
 })
-test('full command is consumed once only after identity, cancellation and attachment checks',async()=>{
+test('inline chip refusal restores only the original token',()=>{
+  const {entry,api,state}=rig()
+  api.rejectChip=true
+  state.draft='正文/woR 未发送'
+  entry.onPick({session,position:'inline',span:{start:2,end:6,draftRev:3}})
+  assert.match(api.error,/无法添加/)
+  assert.equal(state.draft,'正文/woR 未发送')
+})
+test('full command is claimed only after identity, cancellation and attachment checks',async()=>{
   const {workspaces,state,api,entry}=rig()
   const typed=state.draft='/workflow 经理模式\nA1 A2 | B1'
   const send=()=>entry.matchEnter(session,typed,new AbortController().signal)
@@ -147,9 +173,12 @@ test('full command is consumed once only after identity, cancellation and attach
   await assert.rejects(send(),/项目/)
   workspaces.pop()
   assert.equal(api.open,undefined)
-  assert.equal(await send(),'handled')
-  assert.equal(api.guard.token,typed)
-  await assert.rejects(send(),/草稿/)
+  const {claim}=await send()
+  assert.equal(claim.name,'workflow')
+  assert.equal(api.guard,undefined)
+  assert.equal(state.draft,typed)
+  assert.equal((await claim.submit('变化了')).kind,'error')
+  assert.equal(api.fetch,undefined)
 })
 test('all six role defaults match the Host and preset edits never alias another role',()=>{
   const {normalize,fromCommand,groups}=rig().tools
@@ -320,14 +349,125 @@ test('one-run smoke selection keeps the unselected role and all daily settings i
   }
 })
 
-test('the bare workflow command and its uppercase spelling open a draft without sending',async()=>{
+test('menu, space, restored chips and pasted spelling claim the command without side effects',async()=>{
   for (const token of ['/workflow','/WORKFLOW']) {
     const {entry,state,api,tools}=rig()
     state.draft=token
-    assert.equal(await entry.matchEnter(session,token,new AbortController().signal),'handled')
-    assert.equal(state.draft,'')
-    assert.equal(api.open.kind,'dsh-workflows')
+    const {claim}=await entry.matchEnter(session,token,new AbortController().signal)
+    assert.equal(claim.token,token+' ')
+    assert.equal(entry.matchSpace(session,token).claim.token,claim.token)
+    assert.equal(entry.matchSpace(session,token+'2'),undefined)
+    assert.equal((await entry.matchClaim(session,token,AbortSignal.timeout(100))).token,claim.token)
+    assert.equal(entry.onPick({session,position:'leading',span:{start:0,end:token.length,draftRev:3}}).claim.name,'workflow')
+    assert.equal((await claim.submit('')).kind,'error')
+    assert.equal(state.draft,token)
+    assert.equal(api.open,undefined)
     assert.equal(api.fetch,undefined)
     assert.deepEqual(plain(tools.adjacent('正文'+token,2+token.length)),{start:2,end:2+token.length})
   }
+})
+
+function response(round=1) {
+  const runId='run'+round
+  return {kind:'start',message:'工作流已启动',
+    lead:{sessionId:'here',mode:'architect',runId,round,version:round+2},
+    run:{workspaceId:'local',id:runId,ownerSessionId:'here',leadId:'lead',execution:'native',
+      mode:'architect',round,phase:'running',sessions:[]}}
+}
+test('submission keeps exact whitespace, checks references, retains the native draft on failure, and uses one retry id',async()=>{
+  const {entry,state,api}=rig()
+  const args='总师模式，完成 A1\n  测试  '
+  const text=state.draft='  /WORKFLOW\n'+args
+  const {claim}=await entry.matchEnter(session,text.trim(),AbortSignal.timeout(1000))
+  state.occurrences=['x']
+  assert.equal((await claim.submit(args)).kind,'error')
+  assert.equal(api.fetch,undefined)
+  state.occurrences=[]
+  api.response=()=>({error:'本轮预检未通过'})
+  assert.deepEqual(plain(await claim.submit(args)),{kind:'error',text:'本轮预检未通过'})
+  assert.equal(state.draft,text)
+  assert.equal(api.persisted,true)
+  api.response=()=>response()
+  api.timeout=1
+  assert.equal((await claim.submit(args)).kind,'success')
+  assert.equal(api.requests.length,3)
+  const [failed,first,retry]=api.requests
+  assert.deepEqual(first,retry)
+  assert.notEqual(failed.submissionId,first.submissionId)
+  assert.match(first.submissionId,/^[a-f0-9-]{36}$/)
+  assert.deepEqual(first,{workspaceId:'local',sessionId:'here',submissionId:first.submissionId,text,
+    action:'workflows/submit',runId:null,leadVersion:0})
+  assert.equal(api.open,undefined)
+})
+test('late lookup and browsing old history cannot rebind a lead. Controls preserve pending text and retries stay in scope',async()=>{
+  const {api,tools,ctx,workspace}=rig()
+  const seen=[]
+  const route=tools.leadChannel(ctx,'local','here',run=>seen.push(run.id))
+  const stale=Promise.withResolvers()
+  api.response=req=>req.action==='workflows/lead'?stale.promise:response()
+  const read=route.refresh()
+  route.publish({trial:'terra'})
+  const start=route.submit('/workflow A1',true)
+  await assert.rejects(route.submit('/workflow A1',true),/等待/)
+  await start
+  assert.equal(api.requests.at(-1).trial,'terra')
+  assert.equal(route.getSnapshot().trial,false)
+  stale.resolve({lead:null,run:null})
+  await read
+  assert.equal(route.getSnapshot().run.id,'run1')
+  route.publish({draft:'继续完成 A2'})
+  await route.submit('暂停',false,true)
+  assert.equal(route.getSnapshot().draft,'继续完成 A2')
+  api.response=()=>response(2)
+  await route.submit(route.getSnapshot().draft)
+  const req=api.requests.at(-1)
+  assert.equal(req.runId,'run1')
+  assert.equal(req.leadVersion,3)
+  assert.equal(req.trial,undefined)
+  assert.equal(req.text,'继续完成 A2')
+  assert.equal(route.getSnapshot().draft,'')
+  assert.deepEqual(seen,['run1','run1','run2'])
+  workspace.sessionIds=[]
+  await assert.rejects(route.submit('再来一次'),/会话/)
+  assert.equal(api.requests.at(-1),req)
+})
+
+test('tab recovery restores only this lead draft and retries an uncertain submission with its original id on explicit request',async()=>{
+  const entries=new Map()
+  const storage={getItem:key=>entries.get(key)??null,setItem:(key,v)=>entries.set(key,v),removeItem:key=>entries.delete(key)}
+  const boot=()=>{
+    const {ctx,tools,api}=rig(storage)
+    const route=tools.leadChannel(ctx,'local','here',()=>{})
+    api.response=()=>response(1)
+    return {route,api}
+  }
+  const {route}=boot()
+  await route.refresh()
+  const draft='继续完成 A2  \n下一轮'
+  route.publish({draft})
+  const next=boot()
+  assert.equal(next.route.getSnapshot().draft,draft)
+  const {ctx,tools}=rig(storage)
+  for (const [workspace,id] of [['local','other'],['other','here']])
+    assert.equal(tools.leadChannel(ctx,workspace,id,()=>{}).getSnapshot().draft,'')
+  await next.route.refresh()
+  next.api.timeout=2
+  await assert.rejects(next.route.submit(draft),/timeout/u)
+  const again=boot()
+  assert.equal(again.route.getSnapshot().pending.args.text,draft)
+  await again.route.refresh()
+  assert.deepEqual(again.api.requests.map(r=>r.action),['workflows/lead'])
+  again.api.response=()=>response(2)
+  await again.route.retry()
+  assert.deepEqual(again.api.requests.at(-1),next.api.requests.at(-1))
+  assert.equal(again.route.getSnapshot().draft,'')
+  assert.equal(entries.size,0)
+  again.route.publish({draft:'下一条草稿'})
+  again.api.timeout=2
+  await assert.rejects(again.route.submit('暂停',false,true),/timeout/u)
+  const control=boot()
+  await control.route.refresh()
+  await control.route.retry()
+  assert.equal(control.route.getSnapshot().draft,'下一条草稿')
+  assert.equal(control.route.getSnapshot().pending,null)
 })

@@ -15,6 +15,18 @@ const text=value=>({kind:'text',text:value})
 const visible=blocks=>blocks.filter(b=>b.kind==='text').map(b=>b.text).join('')
 const run=mode=>makeRun({draft:normalize({mode,text:'实现 A1 的导出功能'}),plan:'A1',execution:'native'})
 
+test('the first and subsequent user instructions are visible in full, including the dispatcher and double spaces',()=>{
+  for (const mode of ['architect','dispatcher']) {
+    for (const rawInput of ['/workflow 总师模式，完成 A1\n'+ '长行'.repeat(160), '继续完成 A2，A3  两项\n保持默认']) {
+      const r=Object.assign(run(mode),{leadId:'lead',round:1,rawInput})
+      const task=taskView(nativePrompt(r))
+      assert.equal(task.rawInput,rawInput)
+      assert.equal(task.round,1)
+      assert.ok(!task.body.includes('导出功能'))
+    }
+  }
+})
+
 test('native task orders identify all roles, including both turns in one shared window',()=>{
   const r=run('architect')
   function check(state,role){

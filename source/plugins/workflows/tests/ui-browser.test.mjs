@@ -185,12 +185,12 @@ test('offline native-session contract • origin, controller, child, interferenc
   await page.route(/^https?:/,r=>r.abort())
   await page.setContent('<body style="margin:0;color:#182836"><div id="pane" style="height:100vh"></div></body>')
   await page.addScriptTag({path:fileURLToPath(new URL('../ui/client.js',import.meta.url))})
-  let run,armRace=false
+  let run,prior,armRace=false
   await page.exposeFunction('visit',(id,runId)=>{opens.push([id,runId])})
   await page.exposeFunction('workflowRpc',(method,p)=>{
     assert.equal(p.workspaceId,'work')
-    if (method==='workflows/list') return {runs:run?[run]:[]}
-    if (method==='workflows/get') return {run}
+    if (method==='workflows/list') return {runs:[prior,run].filter(Boolean)}
+    if (method==='workflows/get') return {run:prior && prior.id===p.runId ? prior : run}
     if (method==='workflows/draft') return {draft:defaultDraft()}
     if (method==='workflows/preview') return {draft:normalize(p.draft),issues:[],execution:'native',ready:true,previewId:'P'}
     if (method==='workflows/start') {
@@ -221,13 +221,13 @@ test('offline native-session contract • origin, controller, child, interferenc
     }
     throw Error('Unexpected request')
   })
-  const mount=id=>page.evaluate(sessionId=>{
+  const mount=(id,current)=>page.evaluate(({sessionId,current})=>{
     window.ui?.destroy()
     window.ui=window.DSHWorkflows.mount(document.querySelector('#pane'),{
-      workspaceId:'work',sessionId,rpc:window.workflowRpc,discover:true,
+      workspaceId:'work',sessionId,rpc:window.workflowRpc,discover:true,current:()=>current,
       openSession:(id,runId)=>window.visit(id,runId),
     })
-  },id)
+  },{sessionId:id,current})
   const button=name=>page.getByRole('button',{name,exact:true}).first()
   const click=name=>button(name).click()
   const snapshot=async name=>{if (process.env.WORKFLOW_SCREENSHOTS) await page.screenshot({path:join(scratch,name+'.png')})}
@@ -305,6 +305,17 @@ test('offline native-session contract • origin, controller, child, interferenc
   await click('运行记录')
   await click('打开草案')
   assert.equal(await page.locator('[name=accept-model]').inputValue(),'GPT-6.3 Astra')
+  prior={...run,leadId:'L',phase:'completed',round:1,rawInput:'/workflow 求和任务 A1'}
+  run={...prior,id:'later',round:2,rawInput:'继续完成 A2  \n验收保持默认',previousRunId:prior.id}
+  await mount('lead',run.id)
+  await button('查看上一轮').waitFor()
+  assert.equal(await page.locator('details[open] .message').first().textContent(),run.rawInput)
+  await click('查看上一轮')
+  await page.getByText(prior.rawInput).waitFor()
+  assert.equal(await button('提交复盘问题').count(),0)
+  await click('返回当前工作流')
+  await page.getByText(/本轮已结束。可在主输入框追问/).waitFor()
+  assert.equal(controls.length,3)
   await page.evaluate(()=>window.ui.destroy())
   assert.deepEqual(errors,[])
 })
