@@ -76,8 +76,11 @@ test('offline Chromium pane • preview, gated launch, read-only role records, c
   await policy.waitFor()
   await page.getByText(/任务在评审通过或修复后停/).waitFor()
   await click('总师模式')
-  assert.equal(await policy.count(),0)
+  await policy.waitFor()
+  await page.getByText(/总师逐项裁决。开发只修复采纳项/).waitFor()
+  await page.getByText(/任务在评审通过、总师裁定放行或修复后停/).waitFor()
   await click('调度模式')
+  assert.equal(await page.getByText(/总师逐项裁决/).count(),0)
   const panel=page.locator('summary').filter({hasText:'调度员'})
   const dispatcher=key=>page.locator('[name=dispatcher-'+key+']')
   const choose=provider=>dispatcher('provider').selectOption(provider)
@@ -359,8 +362,10 @@ test('edited GPT assignments follow the text until a role is manually changed, i
   await input('text').fill(sol)
   assert.equal(await input('review-model').inputValue(),'gpt-6.1-terra')
   assert.equal(await input('accept-model').inputValue(),'GPT-6.2 Sol')
+  await input('stopAfter').fill('A')
   await button('预检并确认').click()
   await button('启动工作流').waitFor()
+  await page.getByText(/总师逐项裁决.*验收退回后，点击“继续”才交给总师裁决/).waitFor()
   await page.getByText('评审按右栏配置执行，与指令中的模型或档位不同。').waitFor()
   assert.equal(previews.length,1)
   assert.deepEqual(previews[0].roles.review,{provider:'codex',model:'gpt-6.1-terra',effort:'low',account:'review-ref'})
@@ -441,6 +446,85 @@ test('dispatcher distinguishes fixes from passes, including stage work in the fi
     ['A · 修复验收意见（A2 开发）','A1 · 修复评审意见'])
   await button('设计开发 · 已完成').click()
   await page.getByText('开发 · 修复验收意见',{exact:true}).waitFor()
+})
+
+test('architect decisions keep the original opinions, separate releases from passes, and survive history replay',{
+  skip:enabled ? false : 'requires WORKFLOW_PLAYWRIGHT and WORKFLOW_CHROME for desktop checks',timeout:45000,
+},async t=>{
+  const {chromium}=await import(playwright)
+  mkdirSync(scratch,{recursive:true})
+  const browser=await chromium.launch({executablePath,headless:true,env:{...process.env,TMPDIR:scratch},args:['--disable-background-networking']})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:315,height:720}})
+  page.setDefaultTimeout(3200)
+  const errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.route(/^https?:/,r=>r.abort())
+  await page.setContent('<div id="pane" style="height:100vh"></div>')
+  await page.addScriptTag({path:fileURLToPath(new URL('../ui/client.js',import.meta.url))})
+  const items=[{id:'R1',text:'处理空输入',reason:'测试返回非零',required:true},
+    {id:'R2',text:'重写接口 <img>',reason:'依据'.repeat(920)+'末项证据',required:false}]
+  const issue={stageId:'A',taskId:'A1',role:'review',returnId:'review-1',items}
+  const task={id:'A1',status:'adjudicating',revision:1}
+  const next={id:'A2',status:'pending'}
+  const stage={id:'A',status:'running',tasks:[task,next]}
+  const run={...defaultDraft(),id:'run',workspaceId:'work',execution:'native',mode:'architect',reworkPolicy:'architect-once',
+    ownerSessionId:'lead',phase:'running',version:1,revision:1,current:{stageId:'',taskId:'',role:'architect'},
+    adjudication:issue,stages:[stage],sessions:[{id:'lead',role:'architect',transcript:[]},
+      {id:'review',role:'review',stageId:'A',taskId:'A1',status:'done',transcript:[{kind:'return',role:'review',text:'两项意见',items}]}]}
+  await page.exposeFunction('workflowRpc',method=>{
+    if (method==='workflows/list') return {runs:[run]}
+    assert.equal(method,'workflows/get')
+    return {run}
+  })
+  await page.evaluate(()=>window.DSHWorkflows.mount(document.querySelector('#pane'),{
+    workspaceId:'work',sessionId:'lead',runId:'run',rpc:window.workflowRpc
+  }))
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const main=page.locator('main')
+  await button('评审 · 已退回').waitFor()
+  assert.equal(await main.locator('[name=target] option[value=A1]').textContent(),'A1 评审通过、总师放行或修复后')
+  assert.equal(await main.locator('[name=target] option[value=A]').textContent(),'A 阶段验收出结果后')
+  assert.deepEqual(await main.locator('.stats b').allTextContents(),['0 / 2','0 / 1'])
+  await main.locator('.task.current').getByText('待总师裁决').waitFor()
+  const review=main.locator('[data-key=ruling-review-1]')
+  await review.locator('summary').click()
+  await review.getByText(/末项证据/).waitFor()
+  assert.equal(await main.locator('img').count(),0)
+  const dismiss={id:'R2',decision:'dismiss',reason:'接口由上游约定'}
+  const adopt={id:'R1',decision:'adopt',reason:'空输入在需求范围内',instruction:'补齐空输入分支并跑测试'}
+  Object.assign(task,{status:'repaired',revision:2,ruling:{...issue,actionId:'decision-1',text:'只修空输入',reason:'保留兼容性',rulings:[dismiss,adopt]}})
+  Object.assign(next,{status:'overruled',revision:1,ruling:{...issue,taskId:'A2',returnId:'review-2',items:[items[1]],
+    actionId:'decision-2',text:'保留原接口',reason:'本次不涉及接口变更',rulings:[dismiss]}})
+  stage.status='adjudicating'
+  run.adjudication={...issue,role:'accept',taskId:'',returnId:'accept-1',items:[items[1]]}
+  run.phase='paused'
+  run.version++
+  await button('刷新').click()
+  await button('继续').waitFor()
+  await main.getByText('继续后由总师裁决验收意见。').waitFor()
+  assert.deepEqual(await main.locator('.stats b').allTextContents(),['2 / 2','0 / 1'])
+  assert.deepEqual(await main.locator('.task > .spread > .row + small').allTextContents(),['已修复、未复审','总师裁定放行'])
+  assert.equal(await main.locator('.task.current').count(),0)
+  assert.equal(await review.locator('summary').innerText(),'总师裁决 · 采纳 1 项 · 驳回 1 项')
+  const rows=review.locator('.log')
+  assert.match(await rows.nth(0).innerText(),/R1 · 硬性要求[\s\S]*采纳[\s\S]*处理空输入[\s\S]*空输入在需求范围内[\s\S]*补齐空输入分支并跑测试/)
+  assert.match(await rows.nth(1).innerText(),/R2[\s\S]*驳回[\s\S]*重写接口 <img>[\s\S]*末项证据[\s\S]*接口由上游约定/)
+  assert.doesNotMatch(await rows.nth(1).innerText(),/修复指令/)
+  stage.status='overruled'
+  stage.ruling={...run.adjudication,actionId:'decision-3',text:'阶段放行',reason:'沿用当前接口',rulings:[dismiss]}
+  Object.assign(run,{phase:'completed',version:3,current:null,adjudication:null})
+  await button('运行记录').click()
+  await page.getByRole('button',{name:/已完成.*未复审.*总师裁定放行 2 项/}).click()
+  await main.locator('.stage').getByText('总师裁定放行').waitFor()
+  assert.deepEqual(await main.locator('.stats b').allTextContents(),['2 / 2','1 / 1'])
+  assert.equal(await main.locator('.bar > div').evaluate(el=>el.style.width),'100%')
+  assert.doesNotMatch(await main.innerText(),/已通过|已验收|待总师裁决|已修复、未复验/)
+  const acceptance=main.locator('[data-key=ruling-accept-1]')
+  await acceptance.locator('summary').click()
+  await acceptance.getByText('沿用当前接口').waitFor()
+  assert.ok(await main.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  assert.deepEqual(errors,[])
 })
 
 test('only the controlling pane can grant one explicit, versioned task or stage rework',{

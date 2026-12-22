@@ -57,6 +57,50 @@ test('repair findings and follow-up questions take precedence over the original 
   assert.match(taskView(nativePrompt(owner)).body,/哪些检查仍需手工复核/)
 })
 
+for(const role of ['review','accept'])test('native '+role+' findings, architect ruling and approved-only repair render in their own turns',()=>{
+  const r=run('architect')
+  advance(r,{kind:'dispatch',text:'按顺序实施'})
+  advance(r,{kind:'plan',text:'导出文件'})
+  const stage=r.stages[0],task=stage.tasks[0]
+  const proof={ok:true,stageId:stage.id,taskId:task.id,snapshotId:'candidate',hash:'digest',
+    projectPlanHash:r.planHash,designHash:task.design.hash,designVersion:task.design.version,summary:'完成导出'}
+  advance(r,{kind:'submit',text:'提交导出'},{...proof,role:'develop',actionId:'candidate'})
+  if(role==='accept')advance(r,{kind:'pass',text:'独立核对完成'},{...proof,role:'review',actionId:'review'})
+  const finding={kind:'return',text:'两项意见',reason:'核对文件',items:[
+    {id:'R1',text:'空行处理错误',reason:'空行测试失败',required:true},
+    {id:'R2',text:'更换文件格式',reason:'个人偏好',required:false}]}
+  assert.match(replyView(role,[text(JSON.stringify(finding))],false).body,/R1（硬性要求）.*空行处理错误[\s\S]*R2.*更换文件格式/)
+  sessionFor(r).lastRequestId='original'
+  advance(r,finding)
+  const prompt=nativePrompt(r),view=taskView(prompt)
+  assert.equal(view.title,role==='review'?'总师 · A1 · 裁决评审意见':'总师 · 阶段 A · 裁决验收意见')
+  assert.match(view.body,/空行处理错误[\s\S]*更换文件格式/)
+  assert.equal(taskView(prompt.replace('"stageId":"A"','"stageId":"B"')),undefined)
+  const raw=JSON.stringify({kind:'adjudicate',returnId:'original',text:'只修空行',reason:'保持接口稳定',
+    rulings:[{id:'R1',decision:'adopt',reason:'承诺行为',instruction:'修复空行并跑回归'},
+      {id:'R2',decision:'dismiss',reason:'格式属于兼容约定'}]})
+  const result=replyView('architect',[text('已核对。\n'+raw)],false)
+  assert.equal(result.raw,raw)
+  assert.match(result.body,/只修空行[\s\S]*保持接口稳定[\s\S]*R1 采纳.*修复空行并跑回归[\s\S]*R2 驳回.*格式属于兼容约定/)
+  assert.equal(replyView('dispatcher',[text(raw)],false),undefined)
+  assert.equal(replyView('architect',[text(raw.replace('dismiss','invalid'))],false),undefined)
+  assert.match(replyView('architect',[text(raw.replace('dismiss','hold'))],false).body,/R2 请求核对/)
+  sessionFor(r).lastRequestId='ruling'
+  advance(r,nativeReply('architect',raw))
+  const order=nativePrompt(r)
+  assert.doesNotMatch(order,/更换文件格式|格式属于兼容约定|个人偏好/)
+  assert.match(taskView(order).body,/总师修复指令　修复空行并跑回归/)
+})
+
+test('architect report distinguishes overruling from unreviewed repairs',()=>{
+  const r=run('architect')
+  r.report='汇报整个项目结果和各阶段决定'
+  r.stages[0].tasks[0].status='repaired'
+  r.stages[0].status='overruled'
+  const report=taskView(nativePrompt(r))
+  assert.match(report.body,/修复后未复查　A1\n总师裁定放行　A$/)
+})
+
 test('0.2.1 orders without length or deletion instructions still render from history',()=>{
   const current=nativePrompt(run('architect'))
   const legacy=current.split('\n仅开发的 kind=submit')[0]+

@@ -14,25 +14,36 @@
   }
   const providers = { agy: 'AGY 订阅', codex: 'Codex 订阅', deepseek: 'DeepSeek', api: '独立 API' }
   const modes = { architect: '总师模式', dispatcher: '调度模式' }
-  const repairPolicy = '每项任务、每个阶段各可返工一次。评审或验收退回时，修复后直接推进，不再复审或复验。'
+  const repairPolicy = mode => (mode==='architect' ?
+    '评审和阶段验收的退回意见由总师逐项裁决。开发只修复采纳项。' : '')+
+    '每项任务、每个阶段各可返工一次。修复后直接推进，不再复审或复验。'
+  const stopPolicy = mode => mode==='architect' ?
+    '任务在评审通过、总师裁定放行或修复后停。阶段在验收出结果时停。验收退回后，点击“继续”才交给总师裁决。' :
+    '任务在评审通过或修复后停，阶段在验收出结果时停。验收退回后，点击“继续”才开始修复。'
   // Existing runs keep the policy recorded when they started.
-  const repairOnce = run => run.mode==='dispatcher' && run.reworkPolicy==='repair-once'
+  const architectOnce = run => run.mode==='architect' && run.reworkPolicy==='architect-once'
+  const repairOnce = run => architectOnce(run) || (run.mode==='dispatcher' && run.reworkPolicy==='repair-once')
   const repairAction = role => role==='accept' ? '修复验收意见' : '修复评审意见'
+  const adjudicationTitle = item => '总师 · '+(item.role==='accept'?'阶段 '+item.stageId:item.taskId)+' · 裁决'+label(item.role)+'意见'
   function actionTitle(item,repairRole) {
     if (repairRole==='accept') return item.stageId+' · '+repairAction(repairRole)+'（'+item.taskId+' 开发）'
     return [item?.taskId||item?.stageId,repairRole ? repairAction(repairRole) : label(item?.role)].filter(Boolean).join(' · ')
   }
   function repairSummary(run) {
     if (!repairOnce(run)) return ''
-    const tasks = run.stages.flatMap(s=>s.tasks).filter(t=>t.status==='repaired').length
+    const allTasks = run.stages.flatMap(s=>s.tasks)
+    const tasks = allTasks.filter(t=>t.status==='repaired').length
     const stages = run.stages.filter(s=>s.status==='repaired').length
-    return [tasks && tasks+' 项任务修复后未复审',stages && stages+' 个阶段修复后未复验'].filter(Boolean).join(' · ')
+    const released = architectOnce(run) && [...allTasks,...run.stages].filter(item=>item.status==='overruled').length
+    return [tasks && tasks+' 项任务修复后未复审',stages && stages+' 个阶段修复后未复验',
+      released && '总师裁定放行 '+released+' 项'].filter(Boolean).join(' · ')
   }
   const status = {
     running:'进行中', paused:'已暂停', blocked:'已阻塞', completed:'已完成', passed:'已通过',
     cancelled:'已结束', waiting:'待处理', stopping:'正在停止', pending:'未开始', queued:'排队中',
     design:'设计中', develop:'开发中', review:'评审中', accept:'验收中', retry:'待重试', failed:'失败',
     returned:'已退回', invalidated:'需重验', planned:'已设计', submitted:'已提交', rework:'返工中', accepted:'已验收', done:'已完成', skipped:'已跳过', active:'进行中', ready:'就绪',
+    adjudicating:'待总师裁决', overruled:'总师裁定放行',
   }
   const label = id => (Object.hasOwn(defaults,id) ? defaults[id][0] : undefined) ?? ({assistant:'回复',user:'本人',system:'系统'}[id] || id || '')
   const phase = state => status[state] || state || '未开始'
@@ -52,7 +63,7 @@
     const title = active ? session.title+' · 当前'+name : session.title || base
     return {role,base,name,title}
   }
-  const inProgress = new Set(['running','active','design','develop','review','accept','rework','queued','waiting','stopping','retry'])
+  const inProgress = new Set(['running','active','design','develop','review','accept','adjudicating','rework','queued','waiting','stopping','retry'])
   const unused = (mode, role) => Object.hasOwn(modes, role) && mode !== role
   const preset = (id,provider=defaults[id][1]) => {
     const source = defaults[id][1]===provider ? defaults[id] : Object.values(defaults).find(role=>role[1]===provider)
@@ -264,6 +275,26 @@
     if (!reason) return null
     if (reason.length<=1600) return box('message',reason)
     return box('message',reason.slice(0,480)+'…',fold('查看完整退回依据',box('inset message',reason),'return-'+id,false))
+  }
+  // Match by finding ID, since the lead can decide the items in a different order.
+  function rulingRecord(record) {
+    if (!record?.items?.length) return null
+    const body = box('inset')
+    const rulings = new Map(record.rulings?.map(r=>[r.id,r]))
+    const adopted = record.rulings?.filter(r=>r.decision==='adopt').length
+    const title = rulings.size ? '总师裁决 · 采纳 '+adopted+' 项 · 驳回 '+(rulings.size-adopted)+' 项' :
+      label(record.role)+'退回意见 · '+record.items.length+' 项'
+    if (rulings.size) body.append(box('message',record.text),box('message muted',record.reason))
+    for (const item of record.items) {
+      const ruling = rulings.get(item.id)
+      const adopt = ruling?.decision==='adopt'
+      body.append(box('log',
+        box('spread',bold(item.id+(item.required?' · 硬性要求':'')),ruling && pill(adopt?'采纳':'驳回',!adopt)),
+        box('message',item.text),box('message muted','退回依据　'+item.reason),
+        ruling && box('message','总师理由　'+ruling.reason),
+        adopt && box('message',bold('修复指令　'),ruling.instruction)))
+    }
+    return fold(title,body,'ruling-'+record.returnId,false)
   }
 
   function mount(container, opts) {
@@ -506,11 +537,10 @@
       Object.assign(budget.lastChild,{type:'number',min:'0',step:'1'})
       const approval = field('计划确认','requirePlan',{'auto':'按已授权的计划推进','ask':'每个任务先由我确认计划'},
         draft.requirePlan ? 'ask':'auto',x=>change('requirePlan',x==='ask'))
-      const dispatcher = draft.mode==='dispatcher'
-      main.append(toggle,small(dispatcher ? '调度员负责派工，执行角色在授权范围内自行决策。'+repairPolicy : '总师统筹架构，负责技术决策。'),
+      const scope = draft.mode==='dispatcher' ? '调度员负责派工，执行角色在授权范围内自行决策。' : '总师统筹架构，负责技术决策。'
+      main.append(toggle,small(scope+repairPolicy(draft.mode)),
         text,invalid ? notice(roleError,true) : small('评审和验收可在指令中指定模型。手工修改的角色配置优先。'),
-        path,stages,approval,box('split',stop,budget),small('0 表示禁止付费 API。设置停点后，'+
-          (dispatcher ? '任务在评审通过或修复后停，阶段在验收出结果时停。验收退回后，点击“继续”才开始修复。' : '任务在评审通过时停，阶段在验收出结果时停。')),
+        path,stages,approval,box('split',stop,budget),small('0 表示禁止付费 API。设置停点后，'+stopPolicy(draft.mode)),
         box('spread',bold('角色与模型'),button(trial ? '恢复日常配置':'本次验收预设',()=>{
           trial = !trial; edit(); render()
         },'plain')),
@@ -559,7 +589,7 @@
         node('h2','',modes[d.mode]),box('message',d.text),d.planPath ? box('bubble',d.planPath) : box('muted','按任务说明执行'),
         node('h3','','阶段与验收'),small(d.requirePlan || execution==='live' ? '每个任务先确认计划，再开始开发。' : '按预授权的计划自动推进。'))
       for (const s of d.stages) main.append(box('log',bold('阶段 '+s.id),box('',s.tasks.join(' → ')+' → 阶段验收')))
-      if (d.mode==='dispatcher') main.append(small(repairPolicy))
+      main.append(small(repairPolicy(d.mode)+(d.stopAfter?'设置停点后，'+stopPolicy(d.mode):'')))
       main.append(node('h3','','本轮角色'))
       const requested = roleRequests(d.text)
       for (const [id,r] of Object.entries(d.roles)) {
@@ -591,7 +621,7 @@
       const log = box('')
       if (!rows?.length) log.append(small('还没有可显示的消息。'))
       for (const message of rows ?? []) {
-        const name = label(message.role || id)
+        const name = label(message.role || id)+(message.kind==='adjudicate'?' · 裁决':'')
         log.append(box('bubble'+(message.role==='user'?' you':''),
           small(message.repairRole ? name+' · '+repairAction(message.repairRole) : name),box('message',String(message.text??'')),
           message.kind==='return' ? returnReason(message.reason,message.actionId) : null))
@@ -639,7 +669,9 @@
     function drawProgress() {
       const tasks = run.stages.flatMap(s=>s.tasks)
       const once = repairOnce(run)
-      const finished = item => passed(item.status) || (once && item.status==='repaired')
+      const lead = architectOnce(run)
+      const pending = lead && run.adjudication
+      const finished = item => passed(item.status) || (once && item.status==='repaired') || (lead && item.status==='overruled')
       const done = tasks.filter(finished).length
       const stagesDone = run.stages.filter(finished).length
       const meter = box('bar',box(''))
@@ -654,22 +686,29 @@
         const repaired = once && stage.status==='repaired'
         const repairing = once && !closed(run) && run.repair?.role==='accept' &&
           run.current?.stageId===stage.id && run.current.role==='develop'
+        const awaiting = pending?.stageId===stage.id ? pending : null
         const stageLabel = repaired ? '已修复、未复验' : progressPhase(stage.status)
         const card = box('card',box('stage spread','阶段 '+stage.id,pill(stageLabel,!passed(stage.status))))
         for (const task of stage.tasks) {
           const active = !closed(run) && !repairing && run.current?.taskId===task.id
+          const pendingReview = awaiting?.role==='review' && awaiting.taskId===task.id ? awaiting : null
           const outcome = once && task.status==='repaired' ? '已修复、未复审' : progressPhase(task.status)
           const sessions = run.sessions.filter(s=>s.taskId===task.id)
-          card.append(box('task'+(active?' current':''),box('spread',box('row',bold(task.id),
+          card.append(box('task'+(active || (pendingReview && run.phase==='running')?' current':''),box('spread',box('row',bold(task.id),
             task.revision ? small('第 '+task.revision+' 版') : null),
             small([active && label(run.current.role),outcome].filter(Boolean).join(' · '))),
-            sessions.length ? sessionLinks(sessions) : null))
+            sessions.length ? sessionLinks(sessions) : null,
+            lead && rulingRecord(task.ruling || pendingReview)))
         }
         const checks = run.sessions.filter(s=>s.stageId===stage.id && !s.taskId && s.role==='accept')
-        const check = box('task'+(repairing && run.phase==='running'?' current':''),box('spread',bold('阶段验收'),small(run.roles.accept?.model)),
+        const pendingAcceptance = awaiting?.role==='accept' ? awaiting : null
+        const check = box('task'+((repairing || pendingAcceptance) && run.phase==='running'?' current':''),box('spread',bold('阶段验收'),small(run.roles.accept?.model)),
           checks.length ? sessionLinks(checks) : small(closed(run) ? '无验收会话记录' : once ? '等待阶段内任务完成' : '等待阶段内任务通过'))
-        if (repairing) check.append(small((run.phase==='paused'?'继续后':'')+'由 '+run.current.taskId+' 开发会话修复验收意见。'))
+        if (pendingAcceptance && run.phase==='paused') check.append(small('继续后由总师裁决验收意见。'))
+        if (repairing) check.append(small((run.phase==='paused'?'继续后':'')+'由 '+run.current.taskId+' 开发会话修复'+(lead?'总师采纳的':'')+'验收意见。'))
         if (repaired && stage.repair?.taskId) check.append(small('修复记录见 '+stage.repair.taskId+' 开发会话。'))
+        const record = lead && rulingRecord(stage.ruling || pendingAcceptance)
+        if (record) check.append(record)
         card.append(check)
         main.append(card)
       }
@@ -711,7 +750,8 @@
             notice((stage?'整个阶段将从首项设计开始，逐项重新开发和评审。':'当前任务将重新开发并独立评审。')+
               '仍须通过阶段验收。本次可能修改文件并消耗额度。',true),
             note,node('label','',ack,'我已核对退回依据和文件，接受风险，仅授权本次返工。'),send)
-        } else main.append(node('h3','','核对'+actionTitle(current,current?.role==='develop' && run.repair?.role)),
+        } else main.append(node('h3','','核对'+(run.adjudication ? adjudicationTitle(run.adjudication) :
+            actionTitle(current,current?.role==='develop' && run.repair?.role))),
           notice('请先检查任务窗口、文件和回执。重试可能重复执行、写入文件并消耗额度。确认前不会重新派发。',true),
           note,node('label','',ack,'我已核对，接受本次重试可能重复执行。'),send)
         return
@@ -735,8 +775,9 @@
             button('退回修改',()=>control('reject',{...current,text:revision.trim()})),confirmPlan)) : null))
       }
       const choices = {'':'不设停点'}
+      const taskStop = architectOnce(run) ? ' 评审通过、总师放行或修复后' : repairOnce(run) ? ' 评审通过或修复后' : ' 评审通过后'
       for (const s of run.stages) {
-        for (const t of s.tasks) choices[t.id] = t.id+(repairOnce(run)?' 评审通过或修复后':' 评审通过后')
+        for (const t of s.tasks) choices[t.id] = t.id+taskStop
         choices[s.id] = s.id+(repairOnce(run)?' 阶段验收出结果后':' 阶段验收后')
       }
       const stop = field('设置停点','target',choices,target ?? run.stopAfter,v=>{target=v})
@@ -930,13 +971,17 @@
   // Presentation only. Both 0.2.1 and 0.2.2 carry a self-contained task order.
   // Never infer a role from a session title, the last visible bubble or a cached run.
   const operations = {
-    architect:['dispatch','answer','report'], dispatcher:['dispatch','report'],
+    architect:['dispatch','answer','adjudicate','report'], dispatcher:['dispatch','report'],
     design:['plan'], develop:['submit'], review:['pass'], accept:['pass'],
   }
   function excerpt(value) {
     const s=typeof value==='string' ? value.trim() : ''
     return s.length>240 ? s.slice(0,240)+'…' : s
   }
+  const hasFindings = items => Array.isArray(items) && items.length && items.every(item=>excerpt(item?.id) && excerpt(item.text))
+  const findingText = item => item.id+(item.required?'（硬性要求）':'')+'　'+item.text
+  const rulingText = row => row.id+(row.decision==='adopt' ? ' 采纳　'+row.instruction :
+    (row.decision==='hold'?' 请求核对　':' 驳回　')+row.reason)
   function taskView(text) {
     if (typeof text!=='string' || !text.startsWith('工作流 ')) return
     const lines=text.trimEnd().split(/\r?\n/)
@@ -953,6 +998,13 @@
     const {operation,task,stage,repair}=order
     const group=order.order.find(row=>row[0]===stage)
     if (Object.hasOwn(modes,role) ? stage || task : !group || (role==='accept' ? task : !group[1].includes(task))) return
+    if (operation==='adjudicate') {
+      const source=order.adjudication
+      const tasks=order.order.find(row=>row[0]===source?.stageId)?.[1]
+      if (!tasks || !hasFindings(source.items) || !(source.role==='accept' ? !source.taskId :
+          source.role==='review' && tasks.includes(source.taskId))) return
+      return {role,title:adjudicationTitle(source),body:excerpt(source.items.map(findingText).join('\n'))}
+    }
     const rows=[]
     function add(title,text) {
       const value=excerpt(text)
@@ -966,6 +1018,7 @@
       add('',excerpt(order.report).startsWith('汇报整个项目结果和各阶段决定') ?
         '汇总各阶段的结果、验证范围和遗留问题。' : order.report)
       if (Array.isArray(order.repairedWithoutRecheck)) add('修复后未复查　',order.repairedWithoutRecheck.filter(x=>typeof x==='string').join('、'))
+      if (Array.isArray(order.overruled)) add('总师裁定放行　',order.overruled.filter(x=>typeof x==='string').join('、'))
     } else if (operation==='answer') {
       add('',order.question?.text)
       add('建议　',order.question?.recommendation)
@@ -976,7 +1029,7 @@
       if (operation==='dispatch') add('顺序　',order.order.map(([id,tasks])=>id+'（'+tasks.join('、')+'）').join(' → '))
       if (role==='accept') add('验收范围　',group?.[1].join('、'))
       const feedback=repair?.role==='accept'?order.stageFeedback:order.feedback
-      add('退回意见　',feedback)
+      add(repair?.rulingId?'总师修复指令　':'退回意见　',feedback)
       if (!feedback && role==='develop') add('方案　',order.design?.text)
       if (role==='review') add('交付　',order.implementation)
       add('决定　',order.answer?.decision?.text)
@@ -1001,7 +1054,9 @@
     const decision=result.kind==='return'?'退回':result.kind==='pass' && excerpt(result.reason)?'通过':''
     if (decision && !(prose+result.text).includes(decision)) lines.push(label(role)+'意见　'+decision)
     add('',result.text)
-    if (!prose || result.kind==='return') add('依据　',result.reason)
+    if (!prose || result.kind==='return' || result.kind==='adjudicate') add('依据　',result.reason)
+    if (result.kind==='return' && hasFindings(result.items)) add('',excerpt(result.items.map(findingText).join('\n')))
+    if (result.kind==='adjudicate') add('',excerpt(result.rulings.map(rulingText).join('\n')))
     add('建议　',result.recommendation)
     if (!prose && result.kind==='submit') {
       for (const [title,paths] of [['交付　',result.paths],['删除　',result.deletedPaths]]) {
@@ -1025,13 +1080,16 @@
       let result
       try { result=JSON.parse(json) } catch {
         if (!streaming || /\}\s*\n/u.test(json) ||
-            !/^\{\s*(?:"(?:kind|text|reason|recommendation|paths|deletedPaths)"\s*:|"?\w*"?\s*$)/u.test(json)) continue
+            !/^\{\s*(?:"(?:kind|text|reason|recommendation|paths|deletedPaths|items|rulings|returnId)"\s*:|"?\w*"?\s*$)/u.test(json)) continue
       }
       if (result) {
         const allowed=operations[role].includes(result.kind) ||
           result.kind==='question' && !Object.hasOwn(modes,role) ||
           result.kind==='return' && ['review','accept'].includes(role)
         if (!allowed || !excerpt(result.text)) return
+        if (result.kind==='adjudicate' && (!Array.isArray(result.rulings) || !result.rulings.length ||
+            !result.rulings.every(r=>excerpt(r?.id) && excerpt(r.reason) &&
+              (['dismiss','hold'].includes(r.decision) || r.decision==='adopt' && excerpt(r.instruction))))) return
       }
       const prefix=text.slice(0,index)
       const fence=/(?:^|\n)[ \t]*```(?:json)?[ \t]*\r?\n\s*$/iu.exec(prefix)
