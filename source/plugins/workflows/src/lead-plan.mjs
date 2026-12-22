@@ -49,6 +49,34 @@ function carryRoles(text,previous){
   return roles
 }
 
+// Only the first two columns of an explicit stage table grant scope. A blank
+// parent continues the current group within this table, never across tables.
+function tableTask(table,cells,groups,section,ambiguous){
+  const [label,child='']=cells
+  if(label){
+    const match=/^(?:\*\*([A-Z]\d{1,3})\*\*|\x60([A-Z]\d{1,3})\x60|([A-Z]\d{1,3}))(?:\s+.*)?$/u.exec(label)
+    const id=match?.slice(1).find(Boolean)
+    check(id===table.parent||!groups.get(id)?.length,ambiguous)
+    table.parent=id
+  }
+  const {parent}=table
+  const tasks=groups.get(parent)
+  if(!tasks){
+    // Other stages may have their own numbering rules (e.g. L6A-1).
+    check(!taskIds(child).some(id=>groups.has(id.replace(/[a-zA-Z]$/u,''))),ambiguous)
+    return
+  }
+  check(cells.length===table.width&&(!section||section.id===parent),ambiguous)
+  const match=/^(?:\x60([A-Z]\d{1,3}[a-zA-Z])\x60|([A-Z]\d{1,3}[a-zA-Z]))$/u.exec(child)
+  const task=match?.[1]??match?.[2]
+  check(task?.slice(0,-1)===parent,ambiguous)
+  // Reject gaps, duplicate rows and partial groups starting midway through.
+  const first=tasks[0]??task
+  const alphabet=/[A-Z]$/u.test(first)?'ABCDEFGHIJKLMNOPQRSTUVWXYZ':'abcdefghijklmnopqrstuvwxyz'
+  check(task.at(-1)===alphabet[tasks.length],ambiguous)
+  tasks.push(task)
+}
+
 // Resolve bare numbered milestones only from structural task declarations.
 // Plain references, code examples, path components and other stages confer no scope.
 function milestones(text,root,planPath,previous){
@@ -63,7 +91,7 @@ function milestones(text,root,planPath,previous){
   const groups=new Map(ids.map(id=>[id,[]]))
   // Preserve the older convention where A1 is itself a task of stage A.
   if(!needed&&!plan.matchAll(/\b([A-Z]\d{1,3})[a-zA-Z]\b/gu).some(hit=>groups.has(hit[1])))return
-  let fence='',section
+  let fence='',section,table,declared
   const add=task=>{
     const parent=task.slice(0,-1)
     if(!section||section.id===parent)groups.get(parent)?.push(task)
@@ -71,17 +99,38 @@ function milestones(text,root,planPath,previous){
   for(const line of plan.replace(/<!--[\s\S]*?(?:-->|$)/gu,'').split(/\r?\n/u)){
     const block=/^ {0,3}(\x60{3,}|~{3,})/u.exec(line)?.[1]
     if(block){
+      table=undefined
       if(!fence)fence=block
       else if(block.startsWith(fence)&&line.trim()===block)fence=''
       continue
     }
     if(fence)continue
-    const heading=/^ {0,3}(#{1,6})\s+(?:(?:阶段\s*)?[*_\x60]*([A-Z]\d{1,3})\b)?/u.exec(line)
+    const heading=/^ {0,3}(#{1,6})\s+(?:(?:阶段\s*)?[*_\x60]*([A-Z]\d{1,3})\b(?!\s*[-–—~～至到]\s*[A-Z]\d))?/u.exec(line)
     if(heading){
       const level=heading[1].length
       if(level<=section?.level)section=undefined
       if(heading[2])section={id:heading[2],level}
     }
+    const row=/^ {0,3}\|(.*)\|\s*$/u.exec(line)
+    const cells=row?.[1].split(/(?<!\\)\|/u).map(cell=>cell.trim())
+    if(table?.separator){
+      check(cells?.length===table.width&&cells.every(cell=>/^:?-{3,}:?$/u.test(cell)),ambiguous)
+      table.separator=false
+      continue
+    }
+    if(cells?.[0]==='阶段'&&/^子阶段\s+ID$/u.test(cells[1])){
+      check(!cells.slice(2).some(cell=>/^(?:阶段|子阶段\s+ID)$/u.test(cell)),ambiguous)
+      declared??=new Map(ids.map(id=>[id,[]]))
+      table={width:cells.length,separator:true}
+      continue
+    }
+    if(table&&line.includes('|')){
+      check(cells,ambiguous)
+      tableTask(table,cells,declared,section,ambiguous)
+      continue
+    }
+    table=undefined
+    if(declared)continue
     const roster=/^ {0,3}(?:([A-Z]\d{1,3})\s*[:：]\s*)?([A-Z]\d{1,3}[a-zA-Z](?:[\s,，、]+[A-Z]\d{1,3}[a-zA-Z])*)\s*$/u.exec(line)
     if(roster){
       for(const task of taskIds(roster[2])){
@@ -93,7 +142,8 @@ function milestones(text,root,planPath,previous){
     const header=/^ {0,3}(?:#{1,6}\s+|(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?|\|\s*)(?:任务\s*)?[*_\x60]*([A-Z]\d{1,3}[a-zA-Z])(?=$|[\s|:：、，。)\x60*])/u.exec(line)
     if(header)add(header[1])
   }
-  const stages=ids.map(id=>({id,tasks:groups.get(id)}))
+  check(!table?.separator,ambiguous)
+  const stages=ids.map(id=>({id,tasks:(declared??groups).get(id)}))
   check(stages.every(s=>s.tasks.length),ambiguous)
   checkCounts(text,stages)
   return stages

@@ -141,6 +141,49 @@ test('stage-only follow-up reads declared children from one project plan in the 
   assert.deepEqual(run('继续执行 A1 A2').stages,[{id:'A',tasks:['A1','A2']}])
 })
 
+test('continuing L2 L3 uses only the declared stage and substage columns of the inherited plan',t=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'lead-table-')))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const previous=previousRun(leadPlan({text:second.replace('examples/atlas/L0-L6/','')}))
+  const run=(plan,text='继续完成 L2 L3')=>{
+    writeFileSync(join(root,'plan.md'),plan)
+    return leadPlan({text,root,previous}).stages
+  }
+  const header='| 阶段 | 子阶段 ID | 类型 | 依赖 |\n| --- | --- | :---: | ---: |'
+  const rows=[
+    '| **L2** 绘制插图 P1/P2 | `L2a` | C | L1b |',
+    '| | `L2b` | C | L2a、L2z |',
+    '| | `L2c` | C | L2b |',
+    '| | `L2d` | C | L2c |',
+    '| **L3** 校对图注 T1 | `L3a` | C | L2d |',
+    '| | `L3b` | C | L3a |',
+    '| | `L3c` | C | L3b |',
+    '| | `L3d` | C | L3c |',
+    '| **L6** 其他 | `L6A-1` | C | L3z |',
+    '| | `L6A-2` | C | L2z |',
+  ]
+  const plan=[header,...rows].join('\n')
+  const expected=[{id:'L2',tasks:['L2a','L2b','L2c','L2d']},{id:'L3',tasks:['L3a','L3b','L3c','L3d']}]
+  const extras=['~~~md',plan,'~~~','<!--',plan,'-->','| 依赖 | 说明 |','| --- | --- |','| L2z | L3z |'].join('\n')
+  assert.deepEqual(run('# L0–L6\n'+extras+'\n\n'+plan),expected)
+  assert.deepEqual(run(plan,'继续完成 L3、L2 两个阶段，共八个任务'),[...expected].reverse())
+  assert.deepEqual(run(plan,'继续完成 L2'),expected.slice(0,1))
+  assert.deepEqual(run(plan,'继续完成 L2b'),[{id:'L2',tasks:['L2b']}])
+  assert.throws(()=>run(plan,'继续完成 L6'))
+  for(const invalid of [
+    rows.join('\n'),plan.replace('子阶段 ID','依赖'),plan.replace('---','...'),
+    plan.replace('类型','子阶段 ID'),plan+'\n\n'+header+'\n| L2 | L2e | C | L2d |',
+    plan.replace('**L2** 绘制插图 P1/P2',''),plan.replace('**L2**','**L4**'),
+    plan.replace('**L3** 校对图注 T1',''),plan.replace('`L2b`','`L3b`'),
+    plan.replace('`L2b`',''),plan.replace('`L2b`','`L2b`、`L2z`'),
+    plan.replace('`L2b`','`L2b-1`'),plan.replace('`L2b`','`L2a`'),
+    plan.replace(rows[1]+'\n',''),plan.replace(rows[3],'| | `L2d` | C |'),
+    plan.replace(rows[7],'L3 | `L3d` | C | L3c |'),
+    plan.replace(rows[4],'\n'+rows[4]),plan+'\n\n'+plan,
+    '## L4\n'+plan,'```md\n'+plan+'\n```',
+  ])assert.throws(()=>run(invalid),undefined,invalid)
+})
+
 test('a request to preserve the previous delivery never adds that task to a new round',()=>{
   const text='继续完成 B1。隔离演练，保留 A1 的交付。开发只创建 second.txt。'
   const d=leadPlan({text})
