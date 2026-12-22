@@ -208,6 +208,44 @@ test('rc.4 empty end-seed records on a remote owner survive binding, receipt rep
   assert.equal(second.ownerState.nativeHash,pinned.nativeHash)
 })
 
+test('rc.4 can initialize the standard preset between the first admission and turn start',async()=>{
+  const f=ownerWindow(codex)
+  f.emit('session/end-seed',{})
+  const first=await f.bind()
+  await f.send(first)
+  f.emit('agent-preset/selected',{agentPreset:'standard'})
+  f.complete()
+  const receipt=await f.inspect(first)
+  assert.equal(receipt.status,'completed')
+  assert.equal((await f.inspect(first)).ownerState.nativeHash,receipt.ownerState.nativeHash)
+  await f.send(receipt.ownerState,'next')
+  f.emit('agent-preset/selected',{agentPreset:'standard'})
+  f.complete('next',2)
+  assert.equal((await f.inspect(receipt.ownerState,'next')).code,'OWNER_STATE_CHANGED')
+})
+
+test('a preset change, an ambiguous event or an out-of-order initialization cannot seal a receipt',async()=>{
+  const preset='agent-preset/selected', standard={agentPreset:'standard'}
+  for(const [original,before,after] of [
+    ['plan',[],[standard]],
+    [null,[standard],[]],
+    [null,[],[standard,standard]],
+    [null,[],[{agentPreset:'plan'}]],
+    [null,[],[{...standard,other:true}]],
+    [null,[],[null]],
+  ]){
+    const f=ownerWindow()
+    if(original)f.emit(preset,{agentPreset:original})
+    const first=await f.bind()
+    for(const data of before)f.emit(preset,data)
+    // Use the native admission directly to exercise recovery after a crash.
+    await f.ctl.prompt({sessionId,requestId,mode:'queue',content:content(prompt)},AbortSignal.timeout(1000))
+    for(const data of after)f.emit(preset,data)
+    f.complete()
+    assert.equal((await f.inspect(first)).code,'OWNER_STATE_CHANGED')
+  }
+})
+
 test('end-seed records cannot hide inheritance, an unknown payload or a prior user turn',async()=>{
   for (const payload of [{inherited:true},{unknown:false},[],null,undefined,'']) {
     const f=ownerWindow()

@@ -153,14 +153,24 @@ function checkpoint(expected) {
 async function ownerPrefix(ctl,sessionId,view,expected,requestId,prompt) {
   const start = view.events[0].seq
   must(start > expected.cursor && requestId !== expected.lastRequestId, 'OWNER_STATE_CHANGED')
-  let found = false
+  let found = false, initialized = false
   for await (const e of history(ctl,sessionId,view.state.cursor,start)) {
     if (emptySeedEnd(e)) continue
     if (e.seq > expected.cursor) {
       if (titles.has(e.type)) continue
+      // On a restored empty window rc.4 initializes the default preset
+      // after queuing the first message, immediately before turn 1.
+      if (e.seq === start - 1 && expected.lastRequestId === null &&
+          view.events[0].data.turn === 1 && e.type === 'agent-preset/selected' &&
+          e.data?.agentPreset === 'standard' && Object.getPrototypeOf(e.data) === Object.prototype &&
+          Reflect.ownKeys(e.data).length === 1) {
+        initialized = true
+        continue
+      }
       must(!found && admission(e,requestId,prompt), 'OWNER_STATE_CHANGED')
       found = true
     } else if (expected.lastRequestId === null) {
+      must(!initialized || e.type !== 'agent-preset/selected', 'OWNER_STATE_CHANGED')
       must(initial.has(e.type), 'OWNER_NOT_EMPTY')
     } else if (e.type === 'user/message' && person(e.data)) {
       must(found && e.data.source.rpcId === expected.lastRequestId, 'OWNER_STATE_CHANGED')
