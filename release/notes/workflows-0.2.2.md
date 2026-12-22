@@ -1,6 +1,6 @@
 # Workflows 0.2.2
 
-本次只替换 Workflows。桌面与 Web 共用同一归档，其他八个安装包的 SHA-256 未变。固定源提交为 `fce54ac8adb5646c99045481453f3888c05791dd`。两个干净构建产物一致。版本与摘要见[组合清单](../manifest.json)和[验收数据](../acceptance.json)。
+本次只替换 Workflows。桌面与 Web 共用同一归档，其他八个安装包的 SHA-256 未变。固定源提交为 `fce54ac8adb5646c99045481453f3888c05791dd`。两个干净构建产物一致。当时的版本和摘要见[验收数据](workflows-0.2.2.json)。
 
 ## 调度模式
 
