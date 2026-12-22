@@ -270,7 +270,8 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
     if(['unknown','interference'].includes(receipt.status)||receipt.interference){
       return safeEdit(r,(next,tx)=>{
         tx.mark('sent','unknown',{status:receipt.status})
-        return block(next,names[a.role]+' 回执不明或收到意外操作，禁止自动重发。'+(receipt.code||''))
+        const detail=receipt.code==='NATIVE_RECEIPT_UNCONFIRMED'&&receipt.detail?'。'+receipt.detail:''
+        return block(next,names[a.role]+' 回执不明或收到意外操作，禁止自动重发。'+(receipt.code||'')+detail)
       })
     }
     const stopping=r.phase==='stopping'||r.revision!==a.controlVersion
