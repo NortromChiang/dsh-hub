@@ -15,15 +15,21 @@ import time
 import urllib.request
 import uuid
 
+if __package__:
+    from .active_releases import manifest
+else:
+    from active_releases import manifest
+
 hub = Path(__file__).resolve().parents[2]
-root = hub.parent / '_tmp' / 'dsh-workflows-demo-mono-01'
+package = '@local/dsh-workflows'
+spec = manifest()['profiles']['mac'][package]
+expected = spec['sha256']
+archive = hub / 'release/latest' / spec['file']
+root = hub.parent / '_tmp' / ('dsh-workflows-demo-' + expected[:12])
 home = root / 'home'
 project = root / 'demo'
 app = Path('/Applications/DeepSeek Harness.app')
 cli = app / 'Contents/Resources/runtime/cli/bin/dsh'
-archive = hub / 'release/latest/local-dsh-workflows-0.2.1.tgz'
-expected = '5de79c4a57592735556898c4ce2b347a46d7007fc3d8ad90111d29817092595e'
-package = '@local/dsh-workflows'
 
 
 def require(value, reason):
