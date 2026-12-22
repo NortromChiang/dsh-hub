@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-workflows",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "DSH project workflow orchestration with a private execution journal.",
   "type": "module",
   "main": "./src/host.mjs",
