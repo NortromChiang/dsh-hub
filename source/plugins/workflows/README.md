@@ -1,4 +1,4 @@
-# DSH Workflows 0.2.3
+# DSH Workflows 0.2.4
 
 适用于 DSH 0.3.0-rc.4 与 Codingns4DSH UX29。工作流作为独立插件运行，复用 DSH 的普通任务窗口。角色说明随包发布在 `skills/workflow-roles`。工作流不修改左侧项目树，也不依赖页面保持打开。
 
