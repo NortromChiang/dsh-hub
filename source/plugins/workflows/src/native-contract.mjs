@@ -49,9 +49,22 @@ function renderPrompt(r,compact) {
       }):undefined})
   }
   if(lead){
-    context.progress=r.stages.flatMap(s=>s.tasks.filter(t=>['passed','repaired'].includes(t.status)).map(t=>[t.id,t.candidate?.summary?.slice(0,480)]))
+    const limit=compact?120:480
+    context.progress=r.stages.flatMap(s=>s.tasks.filter(t=>['passed','repaired'].includes(t.status)).map(t=>[t.id,t.candidate?.summary?.slice(0,limit)]))
     if(r.reworkPolicy==='repair-once')context.repairedWithoutRecheck=r.stages.flatMap(s=>[...s.tasks,s]
       .filter(item=>item.status==='repaired').map(item=>item.id))
+    if(role==='dispatcher'&&r.report&&r.reworkPolicy==='repair-once'){
+      // A dispatch decision is not a review. Only cite independently passed gates
+      // and identify the later integration repair separately from its task.
+      context.independentPasses={
+        review:r.stages.flatMap(s=>s.tasks.filter(t=>t.status==='passed'&&t.review).map(t=>t.id)),
+        accept:r.stages.filter(s=>s.status==='passed'&&s.accept).map(s=>s.id)
+      }
+      context.stageRepairs=r.stages.filter(s=>s.status==='repaired').map(s=>{
+        const proof=r.evidence.find(p=>p.actionId===s.repair.submissionId&&p.repairRole==='accept')
+        return [s.id,proof?.summary.slice(0,limit)]
+      })
+    }
   }
   const sample={kind:operation,text:'本轮实际结论',reason:'可复核的事实及依据'}
   if(role==='develop')Object.assign(sample,{paths:['相对工作区根目录的实际交付文件'],deletedPaths:[]})

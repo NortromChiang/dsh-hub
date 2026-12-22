@@ -318,7 +318,7 @@ export function nativeEngine({directory,workspaceId,root,hostId,driver,workspace
           next.finalSummary=true
           const repairs=next.stages.some(s=>s.repair||s.tasks.some(t=>t.repair))
           next.report='汇报整个项目结果和各阶段决定，标注验证范围、遗留问题。'+(next.mode==='architect'?'逐项解释关键决定的依据。':'不补充原因。')+
-            (repairs?'逐项注明 repairedWithoutRecheck 中的任务已修复、未复审，阶段已修复、未复验，不得写成独立通过。':'')
+            (repairs?'依据 independentPasses 列明实际通过的评审和验收。逐项注明 repairedWithoutRecheck 中的任务已修复、未复审，阶段已修复、未复验。阶段修复结果以 stageRepairs 为准。':'')
           next.current={role:next.mode,stageId:'',taskId:''}
           if(next.phase==='paused')return result
           next.phase='running';next.reason=''

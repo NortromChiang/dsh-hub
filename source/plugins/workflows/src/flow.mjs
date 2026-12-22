@@ -171,18 +171,18 @@ function nextTask(r,s,t){
   const index=s.tasks.indexOf(t)+1
   return index<s.tasks.length?taskAt(s,index):state(r,'accept',s.id)
 }
-function checkpoint(r,id,text){
+function checkpoint(r,id,text,outcome='passed'){
   if(r.stopAfter===id){
     r.stopAfter=''
     return hold(r,text+'，已到停点 '+id,'paused')
   }
   if(!r.current)return hold(r,r.stages.some(stage=>stage.status==='repaired')?'全部阶段已完成，验收退回项已修复、未复验':'全部阶段已验收','completed')
-  return ev('passed',text)
+  return ev(outcome,text)
 }
 function afterStage(r,s,text){
   const next=r.stages[r.stages.indexOf(s)+1]
   r.current=next?taskAt(next):null
-  return checkpoint(r,s.id,text)
+  return checkpoint(r,s.id,text,s.status)
 }
 // A returned stage is one integration change, not another pass through every
 // task. The final developer owns the cumulative snapshot for the stage.
@@ -212,7 +212,7 @@ function finishRepair(r,s,t,proof,entry){
   }
   t.revision++;t.candidate=proof;t.repair=repair;t.status='repaired'
   r.current=nextTask(r,s,t)
-  return checkpoint(r,t.id,t.id+' 已修复、未复审')
+  return checkpoint(r,t.id,t.id+' 已修复、未复审',t.status)
 }
 function rework(r,s,t,text){
   if(t){
