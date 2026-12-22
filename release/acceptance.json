@@ -2,7 +2,7 @@
   "host": "0.3.0-rc.4",
   "runtimeSha256": "5e0ca30a34548a01a9c8cbb0203a957ffd1d36269a93996251d4c2aecaca2a54",
   "macSha256": "f471d98b2b1568e134fe593510e8d3cbec0d26621ceae6a47c7ccdd09ecdfef2",
-  "status": "verified-with-limitations",
+  "status": "candidate",
   "mac": {
     "cli": {
       "codex": {
@@ -12,17 +12,6 @@
       "agy": {
         "version": "1.6.0"
       }
-    },
-    "desktop": {
-      "localWorkspaces": 2,
-      "packages": 6,
-      "normalRestarts": 1,
-      "journalsVerified": 2,
-      "coldReversal": [
-        "candidate",
-        "previous",
-        "candidate"
-      ]
     }
   },
   "linux": {
@@ -35,15 +24,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaces": 3,
-        "verifiedPackages": 5,
-        "nativeChecked": 3,
-        "commandTests": 14,
-        "sameHostAndPackages": true,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true
       }
     },
     "r2": {
@@ -55,15 +35,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaces": 3,
-        "verifiedPackages": 5,
-        "nativeChecked": 3,
-        "commandTests": 14,
-        "sameHostAndPackages": true,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true
       }
     },
     "r3": {
@@ -75,15 +46,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaces": 3,
-        "verifiedPackages": 5,
-        "nativeChecked": 3,
-        "commandTests": 14,
-        "sameHostAndPackages": true,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true
       }
     },
     "r4": {
@@ -95,15 +57,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaces": 3,
-        "verifiedPackages": 5,
-        "nativeChecked": 3,
-        "commandTests": 14,
-        "sameHostAndPackages": true,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true
       }
     },
     "r5": {
@@ -115,15 +68,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaces": 3,
-        "verifiedPackages": 5,
-        "nativeChecked": 3,
-        "commandTests": 14,
-        "sameHostAndPackages": true,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true
       }
     },
     "r6": {
@@ -135,15 +79,6 @@
         "agy": {
           "version": "1.6.0"
         }
-      },
-      "validation": {
-        "workspaces": 3,
-        "verifiedPackages": 5,
-        "nativeChecked": 3,
-        "commandTests": 14,
-        "sameHostAndPackages": true,
-        "workspaceListDraftVerified": 3,
-        "workspaceLedgerUnchanged": true
       }
     }
   },
@@ -174,84 +109,12 @@
         "todo": 0
       }
     },
-    "codingns": {
-      "selectedFiles": 51,
-      "passed": 1038,
-      "failed": 0,
-      "skipped": 0
-    },
     "workflows": {
-      "passed": 83
-    },
-    "linuxInstalled": {
-      "targets": 6,
-      "passedEach": 8
-    },
-    "desktopComputerUse": {
-      "expandedLocal": 2,
-      "expandedRemote": 6,
-      "nativeRolesOpened": 18,
-      "isolatedStagesPassed": 2,
-      "isolatedReceipts": 6,
-      "roleDefaults": 6,
-      "planRevisionPreview": true
-    },
-    "remoteLive": {
-      "target": "r1",
-      "workflows": 3,
-      "windows": [
-        4,
-        7,
-        7
-      ],
-      "settled": true,
-      "outputs": 6,
-      "architectManualEvidence": true,
-      "dispatcherUnattended": true,
-      "requests": {
-        "terraLow": 34,
-        "hydrogenLow": 12,
-        "includedCancellation": 1
-      }
-    },
-    "resumeFixture": {
-      "stages": 3,
-      "tasks": 8,
-      "roleRecords": 20,
-      "checks": 19
-    },
-    "notifications": {
-      "issued": 4,
-      "displayed": 2,
-      "displayShared": 2,
-      "unconfirmed": 0,
-      "events": [
-        {
-          "event": "done",
-          "style": "banner",
-          "result": "displayed"
-        },
-        {
-          "event": "done",
-          "style": "banner",
-          "result": "displayed"
-        },
-        {
-          "event": "plan",
-          "style": "banner",
-          "result": "displayShared"
-        },
-        {
-          "event": "done",
-          "style": "banner",
-          "result": "displayShared"
-        }
-      ]
+      "passed": 144
     }
   },
-  "release": "mono-01",
+  "release": "workflows-0.2.2",
   "dates": [
-    "2026-12-21",
     "2026-12-22"
   ],
   "platform": {
@@ -264,15 +127,11 @@
     "codex": "0.179.0",
     "agy": "1.6.0"
   },
-  "sourceCommit": "207b07cfc96faa3b9fad382494e6dd359ee38f1f",
-  "manifestSha256": "c54928bfa8bbcea302fc47947daccb2764537c5fe4395c29b6e6b179fb2f8529",
+  "sourceCommit": "fce54ac8adb5646c99045481453f3888c05791dd",
+  "manifestSha256": "fda9c6804f4dcf961e8d79fd3ada4a2e993b7fa6e1d1973c5e3de6b583545eb8",
   "runtimeLockSha256": "31100435f87bc399ee9d62f313d317f0eec3cee68893b83c227c030503937cda",
-  "packageSetSha256": "468f8524475d032156594e1bcba5274fbd6a218de67bb0f87b430717821e0752",
+  "packageSetSha256": "9330a4819c91cf3368ab74cfbafc3de4ff7359809f90e816f40c0f75bfcc33c5",
   "limitations": [
-    "Manual transfer of prior rejection evidence during one architect run",
-    "Only two of four macOS notifications have display evidence",
-    "No phone hardware or relay session",
-    "No premium models or independent API billing tested",
-    "Other desktop configurations and multi-week operation untested"
+    "Production verification pending. Prior release measurements are in notes/mono-01.json."
   ]
 }

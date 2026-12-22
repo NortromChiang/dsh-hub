@@ -10,6 +10,7 @@
 
 - 总师负责架构与取舍。调度员按授权顺序派工。两者每次只启用一个。
 - 设计和开发默认共用任务窗口。评审按任务独立，验收按阶段独立。日常通过总师或调度员下达指令。子窗口保留原生输入和停止控件，外部干预后应核对在途回执。
+- 调度模式下，任务评审和阶段验收默认各允许返工一次。修复完成后直接推进，记录“已修复、未复验”。
 - 需要历史退回依据时，见[已知限制及恢复步骤](docs/acceptance.md)。独立付费 API 当前没有可验证的硬限额与对账服务。默认上限为零，预检会拒绝不可满足的配置。
 
 [工作流说明](source/plugins/workflows/README.md) · [接口边界](source/common/README.md) · [手机工作台](scripts/dsh_mobile/README.md)
@@ -23,7 +24,7 @@
 | [用量账本](source/plugins/usage-ledger/) | 0.2.16 | 0.2.15 |
 | [手机流](source/plugins/mobile-stream/) | 0.3.4 | — |
 | [Codingns4DSH](source/plugins/codingns4dsh/BUILD.md) | UX29 | UX29 |
-| [Workflows](source/plugins/workflows/) | 0.2.1 | 0.2.1 |
+| [Workflows](source/plugins/workflows/) | 0.2.2 | 0.2.2 |
 
 共六个工程、七个插件身份、九个不同安装包。最后两项跨端共用同一份包。桌面六个、远端五个。历史和用量按角色分别构建。
 

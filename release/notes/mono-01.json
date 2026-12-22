@@ -1,0 +1,278 @@
+{
+  "host": "0.3.0-rc.4",
+  "runtimeSha256": "5e0ca30a34548a01a9c8cbb0203a957ffd1d36269a93996251d4c2aecaca2a54",
+  "macSha256": "f471d98b2b1568e134fe593510e8d3cbec0d26621ceae6a47c7ccdd09ecdfef2",
+  "status": "verified-with-limitations",
+  "mac": {
+    "cli": {
+      "codex": {
+        "version": "0.179.0",
+        "resumable": true
+      },
+      "agy": {
+        "version": "1.6.0"
+      }
+    },
+    "desktop": {
+      "localWorkspaces": 2,
+      "packages": 6,
+      "normalRestarts": 1,
+      "journalsVerified": 2,
+      "coldReversal": [
+        "candidate",
+        "previous",
+        "candidate"
+      ]
+    }
+  },
+  "linux": {
+    "r1": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      },
+      "validation": {
+        "workspaces": 3,
+        "verifiedPackages": 5,
+        "nativeChecked": 3,
+        "commandTests": 14,
+        "sameHostAndPackages": true,
+        "workspaceListDraftVerified": 3,
+        "workspaceLedgerUnchanged": true
+      }
+    },
+    "r2": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      },
+      "validation": {
+        "workspaces": 3,
+        "verifiedPackages": 5,
+        "nativeChecked": 3,
+        "commandTests": 14,
+        "sameHostAndPackages": true,
+        "workspaceListDraftVerified": 3,
+        "workspaceLedgerUnchanged": true
+      }
+    },
+    "r3": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      },
+      "validation": {
+        "workspaces": 3,
+        "verifiedPackages": 5,
+        "nativeChecked": 3,
+        "commandTests": 14,
+        "sameHostAndPackages": true,
+        "workspaceListDraftVerified": 3,
+        "workspaceLedgerUnchanged": true
+      }
+    },
+    "r4": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      },
+      "validation": {
+        "workspaces": 3,
+        "verifiedPackages": 5,
+        "nativeChecked": 3,
+        "commandTests": 14,
+        "sameHostAndPackages": true,
+        "workspaceListDraftVerified": 3,
+        "workspaceLedgerUnchanged": true
+      }
+    },
+    "r5": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      },
+      "validation": {
+        "workspaces": 3,
+        "verifiedPackages": 5,
+        "nativeChecked": 3,
+        "commandTests": 14,
+        "sameHostAndPackages": true,
+        "workspaceListDraftVerified": 3,
+        "workspaceLedgerUnchanged": true
+      }
+    },
+    "r6": {
+      "cli": {
+        "codex": {
+          "version": "0.179.0",
+          "resumable": true
+        },
+        "agy": {
+          "version": "1.6.0"
+        }
+      },
+      "validation": {
+        "workspaces": 3,
+        "verifiedPackages": 5,
+        "nativeChecked": 3,
+        "commandTests": 14,
+        "sameHostAndPackages": true,
+        "workspaceListDraftVerified": 3,
+        "workspaceLedgerUnchanged": true
+      }
+    }
+  },
+  "tests": {
+    "runtime": {
+      "linuxRuntime": {
+        "tests": 272,
+        "pass": 271,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 1,
+        "todo": 0
+      },
+      "macRuntime": {
+        "tests": 4,
+        "pass": 4,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "ordinaryGoal": {
+        "tests": 43,
+        "pass": 43,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      }
+    },
+    "codingns": {
+      "selectedFiles": 51,
+      "passed": 1038,
+      "failed": 0,
+      "skipped": 0
+    },
+    "workflows": {
+      "passed": 83
+    },
+    "linuxInstalled": {
+      "targets": 6,
+      "passedEach": 8
+    },
+    "desktopComputerUse": {
+      "expandedLocal": 2,
+      "expandedRemote": 6,
+      "nativeRolesOpened": 18,
+      "isolatedStagesPassed": 2,
+      "isolatedReceipts": 6,
+      "roleDefaults": 6,
+      "planRevisionPreview": true
+    },
+    "remoteLive": {
+      "target": "r1",
+      "workflows": 3,
+      "windows": [
+        4,
+        7,
+        7
+      ],
+      "settled": true,
+      "outputs": 6,
+      "architectManualEvidence": true,
+      "dispatcherUnattended": true,
+      "requests": {
+        "terraLow": 34,
+        "hydrogenLow": 12,
+        "includedCancellation": 1
+      }
+    },
+    "resumeFixture": {
+      "stages": 3,
+      "tasks": 8,
+      "roleRecords": 20,
+      "checks": 19
+    },
+    "notifications": {
+      "issued": 4,
+      "displayed": 2,
+      "displayShared": 2,
+      "unconfirmed": 0,
+      "events": [
+        {
+          "event": "done",
+          "style": "banner",
+          "result": "displayed"
+        },
+        {
+          "event": "done",
+          "style": "banner",
+          "result": "displayed"
+        },
+        {
+          "event": "plan",
+          "style": "banner",
+          "result": "displayShared"
+        },
+        {
+          "event": "done",
+          "style": "banner",
+          "result": "displayShared"
+        }
+      ]
+    }
+  },
+  "release": "mono-01",
+  "dates": [
+    "2026-12-21",
+    "2026-12-22"
+  ],
+  "platform": {
+    "platform": "darwin-arm64",
+    "macOS": "27.0.1 (26A434)",
+    "deepseekHarness": "0.3.0-rc.4",
+    "node": "24.22.3",
+    "npm": "11.19.1",
+    "python": ">=3.9",
+    "codex": "0.179.0",
+    "agy": "1.6.0"
+  },
+  "sourceCommit": "207b07cfc96faa3b9fad382494e6dd359ee38f1f",
+  "manifestSha256": "c54928bfa8bbcea302fc47947daccb2764537c5fe4395c29b6e6b179fb2f8529",
+  "runtimeLockSha256": "31100435f87bc399ee9d62f313d317f0eec3cee68893b83c227c030503937cda",
+  "packageSetSha256": "468f8524475d032156594e1bcba5274fbd6a218de67bb0f87b430717821e0752",
+  "limitations": [
+    "Manual transfer of prior rejection evidence during one architect run",
+    "Only two of four macOS notifications have display evidence",
+    "No phone hardware or relay session",
+    "No premium models or independent API billing tested",
+    "Other desktop configurations and multi-week operation untested"
+  ]
+}

@@ -1,6 +1,6 @@
 # mono-01 · 单仓迁移
 
-本地 develop 的首次组合发布。主机范围和实操证据见[实操记录](../../docs/acceptance.md)与[结构化验收](../acceptance.json)。
+本地 develop 的首次组合发布。主机范围和实操证据见[实操记录](../../docs/acceptance.md)与[结构化验收](mono-01.json)。
 
 | 变更 | 此次结果 |
 | --- | --- |
