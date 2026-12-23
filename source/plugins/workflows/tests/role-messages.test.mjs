@@ -9,7 +9,7 @@ import {names,normalize} from '../src/plan.mjs'
 const source=readFileSync(new URL('../ui/client.js',import.meta.url),'utf8')
 const window={}
 runInNewContext(source.replace('if (window.__ModuleLoader__)',
-  'Object.assign(window,{taskView,replyView}); if (window.__ModuleLoader__)'),{window})
+  'Object.assign(window,{taskView,replyView,projectedBlocks}); if (window.__ModuleLoader__)'),{window})
 const {taskView,replyView}=window
 const text=value=>({kind:'text',text:value})
 const visible=blocks=>blocks.filter(b=>b.kind==='text').map(b=>b.text).join('')
@@ -221,4 +221,31 @@ test('partial receipts fold only while streaming and never replace a malformed f
     assert.equal(replyView('design',[text(value)],false),undefined)
   }
   assert.equal(replyView('design',[{kind:'reasoning',text:partial}],true),undefined)
+})
+
+test('long archived review and acceptance text returns to native Markdown with the unmodified raw receipt',()=>{
+  const md='**结论**\n\n`git status` · [文件](file.md)\n\n|项|结果|\n|---|---|\n|内容|通过|\n\n'+'核查证据 '.repeat(340)
+  const raw=JSON.stringify({kind:'return',text:'需处理一项',reason:md})
+  for(const role of ['review','accept']){
+    const data=replyView(role,[text('核对完成\n'+raw)],false)
+    assert.equal(data.raw,raw)
+    const blocks=window.projectedBlocks(data)
+    assert.equal(blocks.length,2)
+    assert.equal(blocks[1].kind,'text')
+    assert.ok(blocks[1].text.includes(md.trim()))
+    assert.equal(blocks[0].text,'核对完成')
+    assert.ok(!visible(blocks).includes('"kind":'))
+  }
+})
+
+test('new assignment and mailbox projections never parse an ordinary assistant body as a receipt',()=>{
+  const id='4ff530ce-2d29-4dff-a2b7-cfc7c8d0d36c'
+  const data={run:id,dispatch:id,worker:'inspector',title:'比对',goal:'核查材料',plan:'plan.md',rights:'只读'}
+  const order='本次任务说明 · 比对\n\n核查材料\n\n按下列任务说明执行。\n'+JSON.stringify(data)+'\n\n完成时请实际调用 dsh_collaborate 的 complete'
+  const task=taskView(order)
+  assert.match(task.body,/核查材料[\s\S]*plan.md/u)
+  assert.equal(task.role,undefined)
+  assert.equal(replyView(task.role,[text('{"kind":"pass","text":"示例"}')],false),undefined)
+  const note='工作流消息 · 请处理以下进展并决定下一步\n以下为同一轮的引用数据。\n'+JSON.stringify({id,text:'问题'})+'\n收到'
+  assert.equal(taskView(note).body,'问题')
 })

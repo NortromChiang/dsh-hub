@@ -66,7 +66,7 @@ test('rc.4 chat • late renderer, history backfill, streamed receipt and native
       ({node,renderFactorySlot,renderSlot})=>h('section',null,
         renderFactorySlot('conversation.chat.user.content',{content:{text:node.data.content[0].text}}),renderSlot(action)))
     slots.register({name:action,id:'edit'},()=>h('button',null,'编辑消息'))
-    const assistant=({node,renderSlot})=>h('article',null,renderSlot(body),h('span',null,node.data.blocks.map(b=>b.text)))
+    const assistant=({node,renderSlot})=>h('article',null,renderSlot(body),h('span',null,node.data.blocks.map((b,i)=>h('span',{key:i,'data-native-block':i},b.text))))
     slots.register({name,key:'assistant-step',children:{[body]:{kind:'single',scope:'session'}}},assistant)
     slots.register({name:body},()=>h('button',null,'过程'))
     const source={kind:'user'},user={source,content:[{type:'text',text:prompt}]}
@@ -92,7 +92,7 @@ test('rc.4 chat • late renderer, history backfill, streamed receipt and native
           useChat:select=>select({nodes}),useTurnData:()=>closing && {closing:{finalNode:{seq:closing}}}})))
     }
     window.override=()=>{window.restore=slots.register({name,key:'assistant-step',priority:-100},
-      ({node})=>h('article',null,'翻译 ',node.data.blocks.map(b=>b.text)))}
+      ({node})=>h('article',null,h('button',null,'翻译'),node.data.blocks.map((b,i)=>h('span',{key:i,'data-native-block':i},b.text))))}
     window.dispose=()=>{root.unmount();for (const off of clean) off();return slots.entries(name).length}
   },prompt)
   const show=(...args)=>page.evaluate(args=>window.render(...args),args)
@@ -121,7 +121,12 @@ test('rc.4 chat • late renderer, history backfill, streamed receipt and native
   await page.evaluate(()=>window.override())
   await show(raw)
   await main.getByText('翻译',{exact:true}).waitFor()
-  assert.match(await main.innerText(),/安排 A1/)
+  assert.equal(await main.locator('article [data-native-block]').innerText(),'安排 A1')
+  const md='**结论** '+String.fromCharCode(96)+'git status'+String.fromCharCode(96)+'\n\n|检查|结论|\n|---|---|\n|文件|正确|'
+  await show('进展\n'+JSON.stringify({kind:'dispatch',text:md}))
+  await main.locator('article [data-native-block="1"]').waitFor()
+  assert.equal(await main.locator('article [data-native-block="1"]').textContent(),md)
+  await show(raw)
   await page.evaluate(()=>window.restore())
   await show(raw,'settled','reasoning')
   await main.getByText('过程',{exact:true}).waitFor()

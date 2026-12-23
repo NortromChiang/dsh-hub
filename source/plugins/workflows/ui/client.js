@@ -1167,7 +1167,30 @@
   const findingText = item => item.id+(item.required?'（硬性要求）':'')+'　'+item.text
   const rulingText = row => row.id+(row.decision==='adopt' ? ' 采纳　'+row.instruction :
     (row.decision==='hold'?' 请求核对　':' 驳回　')+row.reason)
+  // Recognize structured task descriptions for display only. A role in an ordinary
+  // conversation title is never sufficient to rewrite a message.
+  function briefView(value) {
+    if (typeof value!=='string') return
+    const lines=value.split('\n')
+    const uuid=id=>typeof id==='string' && /^[a-f0-9-]{36}$/u.test(id)
+    if (value.startsWith('本次任务说明 · ') && lines.at(-1).startsWith('完成时请实际调用 dsh_collaborate')) {
+      let order
+      try {order=JSON.parse(lines.at(-3))} catch {return}
+      if (!uuid(order?.run) || !uuid(order.dispatch) || typeof order.worker!=='string' ||
+          typeof order.goal!=='string' || lines[0]!=='本次任务说明 · '+order.title) return
+      return {title:lines[0],body:[order.goal,order.scope,order.plan&&'计划文件　'+order.plan,
+        ...(order.repair||[]).map(row=>row.id+'　'+row.text),order.rights].filter(Boolean).join('\n')}
+    }
+    if (value.startsWith('工作流消息 · ') && lines[1]?.startsWith('以下为同一轮的引用数据。')) {
+      let rows
+      try {rows=lines.slice(2,-1).map(line=>JSON.parse(line))} catch {return}
+      if (!rows.length || rows.some(row=>!uuid(row?.id)||typeof row.text!=='string')) return
+      return {title:lines[0],body:rows.map(row=>[row.task,row.worker,row.text].filter(Boolean).join(' · ')).join('\n')}
+    }
+  }
   function taskView(text) {
+    const brief=briefView(text)
+    if (brief) return brief
     if (typeof text!=='string' || !text.startsWith('工作流 ')) return
     const lines=text.trimEnd().split(/\r?\n/)
     const heading=/^工作流 ([a-f0-9]{6}) · (\S+) · (\S+)$/.exec(lines[0])
@@ -1235,7 +1258,7 @@
       if (typeof text!=='string' || !text.trim()) return
       const value=text.trim()
       if (plain(prose+lines.join('\n')).includes(plain(value))) return
-      lines.push(title+(prose?excerpt(value):value))
+      lines.push(title+value)
     }
     const decision=result.kind==='return'?'退回':result.kind==='pass' && excerpt(result.reason)?'通过':''
     if (decision && !(prose+result.text).includes(decision)) lines.push(label(role)+'意见　'+decision)
@@ -1305,6 +1328,12 @@
     }
   }
 
+  // A receipt's readable text belongs to the winning Markdown renderer.
+  // Retain the original step, actions and text source for raw copy/expansion.
+  function projectedBlocks(reply) {
+    return reply.body ? [...reply.blocks,{kind:'text',text:reply.body}] : reply.blocks
+  }
+
   function factory(require) {
     const {createElement:h,Fragment,useState,useEffect,useRef,useMemo,useSyncExternalStore} = require('react')
     const protocolStyle={fontSize:'var(--dsh-content-font-size-secondary, 13px)',lineHeight:1.6,
@@ -1354,10 +1383,9 @@
       const reply=role && groupPart!=='reasoning' && data.status!=='interrupted' &&
         (!tail || tail.closing?.finalNode?.seq===data.finalNode?.seq) &&
         replyView(role,data.blocks,data.status==='running')
-      const projected=reply ? {...node,data:{...data,blocks:reply.blocks}} : node
+      const projected=reply ? {...node,data:{...data,blocks:projectedBlocks(reply)}} : node
       return h(Fragment,null,
         h(renderer,{...original,node:projected}),
-        reply?.body && h('div',{'data-text-interaction-source':'',style:{...bodyStyle,fontSize:'var(--dsh-content-font-size, 14px)',lineHeight:1.65}},reply.body),
         reply && h(Protocol,{key:node.key,summary:'工作流回执'},reply.raw))
     }
     // rc.4 only grants a component access to its declared child slots. Mirror
