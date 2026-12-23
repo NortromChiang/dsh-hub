@@ -352,3 +352,38 @@ test('cancelling a Codex handshake closes the backend and permits another handsh
     assert.deepEqual(backends.map(backend => backend.calls), [['initialize', '$/cancelRequest'], ['initialize', 'initialized', 'skills/list']])
   } finally { driver.dispose() }
 })
+
+test('workflow grants are scoped to one subscription thread and never reopen ambient tools on a read-only turn', async () => {
+  const calls: any[] = []
+  JsonRpcProcess.prototype.request = async function(method, params) {
+    if (method === 'account/read') return { account: { type: 'chatgpt' }, requiresOpenaiAuth: true }
+    if (method === 'config/read') return { config: { mcp_servers: { ambient: { command: 'other' } } } }
+    if (method === 'thread/start' || method === 'thread/resume') {
+      calls.push(params)
+      return { thread: { id: 'bound', modelProvider: 'openai' } }
+    }
+    return {}
+  }
+  for (const reader of [true, false]) {
+    const d = new CodexAppServerDriver({ subscriptionOnly: true, planReadonlyAvailable: () => reader })
+    const workflowServer = { entry: '/pkg/src/collaboration-stdio.mjs', token: 'test-only', id: 'first', port: 12001 }
+    const input = { ...base, workflowServer, plan: false,
+      permission: { nativeApprovalMode: 'read-only', sandboxMode: 'read-only', approvalPolicy: 'never' } }
+    const s = await d.getSession(input, 'codex')
+    await d.prepareTurnThread(s, input)
+    const thread = calls.at(-1)
+    assert.equal(thread.sandbox, 'read-only')
+    assert.equal(thread.approvalPolicy, 'never')
+    const servers = thread.config.mcp_servers
+    assert.deepEqual(servers.ambient, { enabled: false })
+    assert.equal(!!servers.dsh_plan_readonly, reader)
+    assert.deepEqual(servers.dsh_collaboration.enabled_tools, ['dsh_collaborate'])
+    assert.equal(servers.dsh_collaboration.env.DSH_COLLAB_TOKEN, 'test-only')
+    assert.ok(s.rpc.options.args.includes('shell_tool'))
+    assert.equal(s.rpc.options.args.includes('test-only'), false)
+    assert.equal(await d.getSession(input, 'codex'), s)
+    const replacement = await d.getSession({ ...input, workflowServer: { ...workflowServer, id: 'second' } }, 'codex')
+    assert.notEqual(replacement, s)
+    d.dispose()
+  }
+})

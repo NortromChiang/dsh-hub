@@ -1217,3 +1217,34 @@ test('AGY rechecks the worktree after ACP setup and before session/prompt',async
   assert.equal(checked,1)
   assert.ok(!requests.some(r=>r.method==='session/prompt'))
 })
+
+test('subscription workflow exposes only bound MCP actions in addition to any scoped project reader', async () => {
+  const workflowServer = { id: 'test', entry: '/pkg/src/collaboration-stdio.mjs', token: 'test-grant', port: 12001 }
+  for (const reader of [true, false]) {
+    const { driver, calls, requests, replies } = acpDriver({ serverRequests: () => {
+      const mcp = (id: number, name: string, tool: string) => ({
+        jsonrpc: '2.0', id, method: 'session/request_permission', params: {
+          sessionId: 'agy-acp-session', options: commandApproval.params.options,
+          toolCall: { kind: 'execute', name: 'call_mcp_tool', toolCallId: 'call-' + id,
+            rawInput: { ServerName: name, ToolName: tool, Arguments: { action: 'inspect' } } },
+        },
+      })
+      return [mcp(51, 'dsh_collab_test', 'dsh_collaborate'), mcp(52, 'other', 'dsh_collaborate'),
+        mcp(53, 'dsh_collab_test', 'write_file'), { ...commandApproval, id: 54 }]
+    } }, { subscriptionOnly: true, planReadonlyAvailable: () => reader, planReadonlyEntry: fileURLToPath(import.meta.url),
+      planIsolationFactory: async () => ({ geminiDir: '/isolated', async dispose() {} }) })
+    try {
+      const turn = { sessionId: 'scoped', plan: false, permission: { sandboxMode: 'read-only' as const },
+        messages: [], cwd: process.cwd(), workflowServer, prompt: 'review' }
+      for await (const _ of driver.executeTurn(turn)) { /* drain */ }
+      const open = requests.find(request => request.method === 'session/new')!
+      assert.equal(open.params.mcpServers.length, reader ? 2 : 1)
+      assert.equal(open.params.mcpServers[0].name, 'dsh_collab_test')
+      const prompt = requests.find(request => request.method === 'session/prompt')!.params.prompt[0].text
+      assert.ok(prompt.includes('dsh_collab_test') && !prompt.includes('test-grant'))
+      assert.ok(calls[0]!.includes('--sandbox'))
+      assert.equal(replies.get(51)?.result.outcome.optionId, 'approve-this-command')
+      for (const id of [52,53,54]) assert.equal(replies.get(id)?.result.outcome.optionId, 'deny-this-command')
+    } finally { driver.dispose() }
+  }
+})

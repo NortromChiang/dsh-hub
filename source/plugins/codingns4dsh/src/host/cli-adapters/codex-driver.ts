@@ -1326,12 +1326,23 @@ export class CodexAppServerDriver implements CodingNsCliDriver {
     if (session.threadId !== '') return
     const threadParams = codexThreadParams(input)
     if (originalProvider === 'openai-long-stream') threadParams.modelProvider = originalProvider
-    if (codexReadOnlyTurn(input)) {
+    if (codexReadOnlyTurn(input) || input.workflowServer) {
       const config = await session.rpc.request('config/read', { cwd: input.cwd ?? process.cwd(), includeLayers: false }, options)
       if (!isRecord(config) || !isRecord(config.config)) throw new Error('Codex 只读回合无法核对外部工具。')
       const servers = config.config.mcp_servers
       if (servers != null && !isRecord(servers)) throw new Error('Codex 只读回合无法核对外部工具。')
-      const scopedServers: Record<string, unknown> = Object.fromEntries(Object.keys(servers ?? {}).map(name => [name, { enabled: false }]))
+      const scopedServers: Record<string, unknown> = codexReadOnlyTurn(input)
+        ? Object.fromEntries(Object.keys(servers ?? {}).map(name => [name, { enabled: false }])) : {}
+      const workflow = input.workflowServer
+      if (workflow) {
+        if (input.plan || input.sideSnapshot || !this.subscriptionOnly || !input.cwd ||
+            (servers && Object.hasOwn(servers, 'dsh_collaboration'))) throw new Error('Codex 工作流工具冲突。')
+        scopedServers.dsh_collaboration = {
+          command: process.execPath, args: [workflow.entry],
+          env: { DSH_COLLAB_PORT: String(workflow.port), DSH_COLLAB_TOKEN: workflow.token },
+          enabled_tools: ['dsh_collaborate'], default_tools_approval_mode: 'approve', required: true,
+        }
+      }
       if (session.planReadonly) {
         if (Object.hasOwn(scopedServers, CODEX_PLAN_READONLY_SERVER)) throw new Error('Codex 计划只读工具名称与现有 MCP 配置冲突。')
         scopedServers[CODEX_PLAN_READONLY_SERVER] = {
@@ -1472,7 +1483,7 @@ export class CodexAppServerDriver implements CodingNsCliDriver {
     const planReadonly = this.subscriptionOnly && codexReadOnlyTurn(input) && (!input.sideSnapshot || input.sideProjectRead === true) && Boolean(input.cwd)
       && (this.planReadonlySupported ??= this.planReadonlyAvailable())
     if (input.sideProjectRead && !planReadonly) throw new Error('当前平台无法启动限定的项目读取器。')
-    const launchFingerprint = JSON.stringify([command, this.binaryFingerprint, permission ?? null, codexReadOnlyTurn(input), planReadonly])
+    const launchFingerprint = JSON.stringify([command, this.binaryFingerprint, permission ?? null, codexReadOnlyTurn(input), planReadonly, input.workflowServer?.id])
     const canDrainClosedSegment = input.splitToolSteps === true && input.resumeSegmentedTurn === true
       && previous?.segmentedTurn !== undefined && previous.segmentedTurn.terminalReason !== null
     if (sameWorkspace
@@ -1519,7 +1530,7 @@ export class CodexAppServerDriver implements CodingNsCliDriver {
     const readOnlyArgs = readOnly
       ? ['--disable', 'hooks', '--disable', 'apps', '--disable', 'plugins', '--disable', 'skill_mcp_dependency_install']
       : []
-    const planReadonlyArgs = launch.planReadonly
+    const planReadonlyArgs = launch.planReadonly || (readOnly && input.workflowServer)
       ? ['--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'shell_snapshot', '--disable', 'multi_agent', '--disable', 'multi_agent_v2']
       : []
     const rpc = new JsonRpcProcess({

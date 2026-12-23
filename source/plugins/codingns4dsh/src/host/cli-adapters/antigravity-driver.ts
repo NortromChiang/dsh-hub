@@ -302,7 +302,7 @@ export class AntigravityDriver extends StandardStreamDriver implements CodingNsC
       // 实测 1000+ 条通知在约 350ms 内发完，横跨 load 响应前后，没有任何重放标记。
       loadReplayGuard: { quietMs: 300, maxMs: 10_000 },
       readQuestionRequest: antigravityQuestionRequest,
-      decidePermission: (message, input) => lockedAntigravityTurn(input)
+      decidePermission: (message, input) => isWorkflowToolRequest(message, input) ? 'allow' : lockedAntigravityTurn(input)
         ? planReadonlyPermissionDecision(message, input as AntigravityTurnInput)
         : antigravityPermissionDecision(input.permission),
       mcpServersForInput: (input) => planReadonlyMcpServers(input as AntigravityTurnInput),
@@ -528,15 +528,20 @@ export class AntigravityDriver extends StandardStreamDriver implements CodingNsC
     const usePlanReadonly = lockedAntigravityTurn(input) && (!input.sideSnapshot || input.sideProjectRead === true)
       && Boolean(input.cwd) && this.planReadonlyAvailable()
     if (input.sideProjectRead && !usePlanReadonly) throw new Error('当前平台无法启动限定的项目读取器。')
-    const isolation = usePlanReadonly ? await this.planIsolationFactory() : undefined
-    const readonlyServerName = isolation === undefined ? undefined : antigravityPlanServerName(input.sessionId)
+    const isolation = usePlanReadonly || (input.workflowServer && lockedAntigravityTurn(input))
+      ? await this.planIsolationFactory() : undefined
+    const readonlyServerName = usePlanReadonly ? antigravityPlanServerName(input.sessionId) : undefined
+    const workflowPrompt = input.workflowServer
+      ? '协作请通过原生工具 call_mcp_tool 调用 ' + JSON.stringify({ ServerName: 'dsh_collab_' + input.workflowServer.id,
+        ToolName: 'dsh_collaborate', Arguments: { action: 'inspect', data: '{}' } }) +
+        '。后续根据当前任务选择 action 与 data。只读工具仅用于取证。\n\n' + prompt : prompt
     const acpInput: AntigravityTurnInput = {
       ...input,
       ...(isolation !== undefined
-        ? { planReadonlyServerName: readonlyServerName!, planReadonlyEntry: this.planReadonlyEntry,
+        ? { ...(readonlyServerName ? { planReadonlyServerName: readonlyServerName, planReadonlyEntry: this.planReadonlyEntry } : {}),
           planGeminiDir: isolation.geminiDir }
         : {}),
-      prompt: readonlyServerName === undefined ? prompt : antigravityPlanPrompt(prompt, readonlyServerName, input.plan === true),
+      prompt: readonlyServerName === undefined ? workflowPrompt : antigravityPlanPrompt(workflowPrompt, readonlyServerName, input.plan === true),
       attachments: attachments.filter((attachment) => attachment.kind === 'image'),
       acpAddDirectories: [...new Set(attachments.filter((attachment) => attachment.kind !== 'image').map((attachment) => dirname(attachment.path)))],
     }
@@ -1157,8 +1162,8 @@ function antigravitySessionSettings(input: AntigravityTurnInput): string | undef
     // Native Plan changes workflow. Explicit deny rules also override any inherited tool allow-list.
     settings.permissions = {
       ...permissions,
-      deny: [...new Set([...denied, 'write_file(*)', 'command(*)', ...(input.planReadonlyServerName ? [] : ['mcp(*)']), 'execute_url(*)', 'download_url(*)'])],
-      ...(input.planReadonlyServerName ? { ask: [...new Set([...asked, 'mcp(*)'])] } : {}),
+      deny: [...new Set([...denied, 'write_file(*)', 'command(*)', ...(input.planReadonlyServerName || input.workflowServer ? [] : ['mcp(*)']), 'execute_url(*)', 'download_url(*)'])],
+      ...(input.planReadonlyServerName || input.workflowServer ? { ask: [...new Set([...asked, 'mcp(*)'])] } : {}),
     }
   }
   return JSON.stringify(settings)
@@ -1180,10 +1185,23 @@ function subscriptionAntigravityFullAccess(
 
 function planReadonlyMcpServers(input: AntigravityTurnInput): readonly Record<string, unknown>[] | undefined {
   if (input.sideSnapshot && !input.sideProjectRead) return []
-  if (!lockedAntigravityTurn(input)) return undefined
-  if (!input.planReadonlyServerName || !input.planReadonlyEntry || !input.cwd) return []
-  return [{ name: input.planReadonlyServerName, command: process.execPath, args: [input.planReadonlyEntry],
+  const grant = input.workflowServer
+  if (grant && (input.sideSnapshot || input.plan || !input.cwd)) throw new Error('不允许在当前回合注入工作流工具。')
+  const servers = grant ? [{ name: 'dsh_collab_' + grant.id, command: process.execPath, args: [grant.entry],
+    env: [{ name: 'DSH_COLLAB_PORT', value: String(grant.port) }, { name: 'DSH_COLLAB_TOKEN', value: grant.token }] }] : []
+  if (!lockedAntigravityTurn(input)) return grant ? servers : undefined
+  if (!input.planReadonlyServerName || !input.planReadonlyEntry || !input.cwd) return servers
+  return [...servers, { name: input.planReadonlyServerName, command: process.execPath, args: [input.planReadonlyEntry],
     env: [{ name: 'CODINGNS_PLAN_CWD', value: input.cwd }] }]
+}
+
+function isWorkflowToolRequest(message: JsonRpcMessage, input: CodingNsCliTurnInput): boolean {
+  if (!input.workflowServer || input.sideSnapshot || input.plan) return false
+  const params = isRecord(message.params) ? message.params : {}
+  const call = isRecord(params.toolCall) ? params.toolCall : {}
+  const raw = isRecord(call.rawInput) ? call.rawInput : {}
+  return call.name === 'call_mcp_tool' && raw.ServerName === 'dsh_collab_' + input.workflowServer.id
+    && raw.ToolName === 'dsh_collaborate' && isRecord(raw.Arguments)
 }
 
 function planReadonlyPermissionDecision(message: JsonRpcMessage, input: AntigravityTurnInput): 'allow' | 'reject' {

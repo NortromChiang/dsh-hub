@@ -635,6 +635,7 @@ export function createCliAdaptersFeature(options: {
           // Consumed only inside the authenticated Host. The caller pins its
           // project generation; recheck exact native workspace membership here.
           version: 1,
+          workflowTools: 1,
           track: (sessionId: string) => registry.trackScopedSelection(sessionId),
           async select({ workspaceId, workspacePath, sessionId, adapterId, modelId, effortId }: OwnerSessionModelChoice,
             authorize?: () => void) {
@@ -1173,7 +1174,7 @@ export function createCliAdaptersFeature(options: {
           // 权限状态必须与 DSH 会话当前生效值同源。驱动不能自行假设“完全权限”，
           // 也不能把缺省当成“已确认无限制”：解析失败时留空，由驱动沿用保守默认。
           const inheritedPermission = resolveSessionPermission(context.services.dshContext, sessionId)
-          const permission = subscriptionOnly && isSubscriptionNativeApprovalAdapter(config.adapterId)
+          let permission = subscriptionOnly && isSubscriptionNativeApprovalAdapter(config.adapterId)
             ? resolveSubscriptionNativeApprovalPermission(config, inheritedPermission, activePlan)
             : resolveNativeApprovalPermission(config, inheritedPermission)
           if (!subscriptionOnly && config.adapterId === 'antigravity' && permission?.approvalPolicy === 'ask' && inheritedPermission?.preset === 'danger-full-access' && inheritedPermission.approvalPolicy === 'never') {
@@ -1271,8 +1272,27 @@ export function createCliAdaptersFeature(options: {
           // Command Code、Codex 自己维护 assistant 消息边界；OpenCode 由 Registry
           // 挂起并续读同一条 SSE。其他驱动仍把整轮保持在一个 step，避免 token-meter
           // 在下一条 usage 到达前失去投影。
+          // Ask only the Host for a workflow binding. Neither prompt text nor
+          // public model selection can provide a tool launch command.
+          const workflow = subscriptionOnly && !externalTurn
+            ? asRecord(readOptionalContextService(context.services.dshContext, 'dshWorkflowTools'))
+            : null
+          const grant = workflow?.version === 1 ? await workflow.open({
+            sessionId, cwd, adapterId: config.adapterId, modelId: config.modelId, effortId: config.effortId,
+            plan: activePlan === true, automatic: !!automaticBatch,
+          }) as { readOnly: boolean; instructions: string; server: NonNullable<import('../../shared/contracts/cli-adapter.js').CodingNsCliTurnInput['workflowServer']> } | undefined : undefined
+          if (grant) {
+            const { entry, id, port, token } = grant.server
+            if (!['codex', 'antigravity'].includes(config.adapterId) || activePlan === true || automaticBatch ||
+                !entry.startsWith('/') || !entry.endsWith('/src/collaboration-stdio.mjs') ||
+                !/^[0-9a-f]{16}$/u.test(id) || !/^[0-9a-f]{64}$/u.test(token) ||
+                !Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('工作流工具通道无效。')
+            if (grant.readOnly) permission = { nativeApprovalMode: 'read-only', sandboxMode: 'read-only', approvalPolicy: 'never' }
+            if (grant.instructions) prompt = grant.instructions + '\n\n' + prompt
+          }
           const input = {
             sessionId,
+            ...(grant ? { workflowServer: grant.server } : {}),
             ...(externalTurn ? { externalTurnId: externalTurn.turnId } : {}),
             messages: turnInput.messages,
             prompt,
