@@ -63,3 +63,22 @@ test('read-only project queries are bounded and never execute caller commands',t
   symlinkSync('old',join(root,'link'))
   assert.throws(()=>readProject(root,{path:'link'}))
 })
+test('one Gerrit hook trailer is verified separately and other edits to the message fail',t=>{
+  const {root,put,d}=fixture(t)
+  const trailer='Change-Id: I'+'a'.repeat(40)
+  const hook=extra=>writeFileSync(join(root,'.git/hooks/commit-msg'),
+    '#!/bin/sh\nprintf "\\n'+extra+'\\n" >> "$1"\n',{mode:0o700})
+  hook(trailer)
+  put('a')
+  const msg='Part one\n\nTested with fixtures.'
+  const c=candidate(root,d,['a'],msg)
+  const proof=submitPatch(root,c)
+  assert.equal(proof.message,msg)
+  assert.equal(proof.changeId,'I'+'a'.repeat(40))
+  assert.equal(proof.actualMessage,msg+'\n\n'+trailer)
+  assert.deepEqual(submitPatch(root,c),proof)
+  d.head=proof.commit
+  hook('Changed author text\\n'+trailer)
+  put('b')
+  assert.throws(()=>submitPatch(root,candidate(root,d,['b'],'Part two')),/提交信息不匹配/u)
+})

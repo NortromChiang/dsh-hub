@@ -122,11 +122,17 @@ export function verifyPatch(root,c,expected) {
   const head=branchHead(root,c.branch)
   check(head!==c.head&&(!expected||head===expected),'未确认目标提交')
   const history=git(root,['show','--no-patch','--format=%P%x00%B',head]).split('\0')
-  check(history[0]===c.head&&history[1]?.trim()===c.commitMessage,'父提交或提交信息不匹配')
+  const actualMessage=history[1]?.trim()
+  // Gerrit's commit-msg hook appends one trailer to a message without a
+  // Change-Id. Keep the original message separately for end-to-end auditing.
+  const trailer=actualMessage?.startsWith(c.commitMessage)&&!/^Change-Id:/imu.test(c.commitMessage)?
+    /^\n\n?Change-Id: (I[0-9a-f]{40})$/u.exec(actualMessage.slice(c.commitMessage.length)):null
+  check(history[0]===c.head&&(actualMessage===c.commitMessage||trailer),'父提交或提交信息不匹配')
   const actual=split(git(root,['diff-tree','--no-renames','--name-only','-r','-z',c.head,head])).sort(compare)
   check(same(actual,c.files)&&treeHash(root,head,c.files)===c.hash,'实际补丁与候选内容不一致')
   check(!changed(root).length,'提交后仍有未处理的工作区改动')
-  return {commit:head,parent:c.head,branch:c.branch,files:actual,message:c.commitMessage}
+  return {commit:head,parent:c.head,branch:c.branch,files:actual,message:c.commitMessage,
+    ...(trailer?{changeId:trailer[1],actualMessage}:{})}
 }
 
 // The worker can invoke this only for a previously authorized, exact candidate.
