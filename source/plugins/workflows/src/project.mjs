@@ -78,8 +78,12 @@ export function readProject(root,{path='.',git:kind,offset=0,limit=16000,commit,
   } finally {closeSync(fd)}
 }
 
+export function validBranchName(branch){
+  return typeof branch==='string'&&/^\w[\w+./-]{0,126}$/u.test(branch)&&
+    !branch.includes('..')&&!branch.endsWith('.')&&branch.split('/').every(s=>s&&!s.startsWith('.')&&!s.endsWith('.lock'))
+}
 export function branchHead(root,branch){
-  check(typeof branch==='string'&&/^[\w][\w./-]{0,126}$/u.test(branch)&&!branch.includes('..'),'分支名称无效')
+  check(validBranchName(branch),'分支名称无效')
   check(git(root,['rev-parse','--show-toplevel']).trim()===root&&
     git(root,['symbolic-ref','--short','HEAD']).trim()===branch,'工作区或当前分支不匹配')
   const gitDir=git(root,['rev-parse','--absolute-git-dir']).trim()

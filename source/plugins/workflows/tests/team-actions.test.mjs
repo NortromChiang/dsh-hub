@@ -191,6 +191,26 @@ test('a late independent observation cannot clear an outstanding repair',t=>{
   assert.throws(()=>h.call('update_task',{task:'work',status:'completed'}),/检查/u)
 })
 
+test('a local grant uses the entire branch and distinguishes sentence punctuation from a version',()=>{
+  assert.equal(deliveryGrant('commit patch to local develop. One patch per task.'),'develop')
+  assert.equal(deliveryGrant('commit to local feature/v1.2.'),'feature/v1.2')
+  assert.equal(deliveryGrant('提交补丁到本地 “release/v2.1”（不推送）'),'release/v2.1')
+  assert.equal(deliveryGrant('提交到本地 `develop`。提交到本地 develop'),'develop')
+  assert.equal(deliveryGrant('提交到本地 develop+feat'),'develop+feat')
+})
+
+test('incomplete, conflicting or ambiguous branch names cannot arm a commit on a matching prefix',t=>{
+  for(const target of ['develop@work','develop_分支','develop..x','develop...','develop/','develop//x',
+    '“develop', '"develop."', 'develop 或 release','develop 或提交到本地 release','a'.repeat(128)])
+    assert.equal(deliveryGrant('提交到本地 '+target),null,target)
+  assert.equal(deliveryGrant('commit to local development or release'),null)
+  assert.equal(deliveryGrant('commit to locality'),null)
+  assert.equal(deliveryGrant('do not commit to local develop.'),null)
+  const h=fixture(t,{text:'提交到本地 develop+feat'})
+  assert.throws(()=>h.call('create_run',{workflow:'standard-development',tasks:[{id:'A1'}],delivery:{branch:'develop'}}),/目标分支/u)
+  assert.equal(h.read().delivery,undefined)
+})
+
 test('five real commits correspond to five goals, stage gates and the requested model effort',t=>{
   const h=fixture(t,{text:'评审与验收均用 GPT-6.2 Sol ultra。图册的每个任务单独提交补丁到本地 develop，采用开发者写的提交说明。'})
   const git=(...args)=>execFileSync('/usr/bin/git',args,{cwd:h.root,encoding:'utf8'}).trim()

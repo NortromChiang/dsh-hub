@@ -38,6 +38,18 @@ test('five ordered local patches preserve author messages and retry without dupl
   assert.equal(git('status','--porcelain'),'')
   assert.equal(git('branch','--show-current'),'develop')
 })
+test('a versioned branch is checked literally even when its prefix is the current branch',t=>{
+  const {root,git,put,d}=fixture(t)
+  const branch='develop+v1.2'
+  assert.throws(()=>baseline(root,branch),/当前分支/u)
+  git('switch','-q','-c',branch)
+  const start=baseline(root,branch)
+  put('part')
+  const patch=submitPatch(root,candidate(root,start,['part'],'Deliver one part'))
+  assert.equal(patch.branch,branch)
+  assert.equal(git('rev-parse',branch),patch.commit)
+  assert.equal(git('rev-parse','develop'),d.head)
+})
 test('reject foreign paths, index drift, changed bytes and wrong branches before creating a patch',t=>{
   const {root,git,put,d}=fixture(t)
   put('own')

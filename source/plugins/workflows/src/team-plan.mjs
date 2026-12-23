@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import {check,defaultDraft,roleRequests} from './plan.mjs'
+import {validBranchName} from './project.mjs'
 import {resolveSkill} from './skills.mjs'
 import {pending} from './team-journal.mjs'
 
@@ -37,8 +38,21 @@ export function explicitMode(input,fallback='architect'){
 // wording, IDs, stage order and arbitrary extensions are interpreted by Skills.
 export function deliveryGrant(input){
   if(/(?:禁止|不得|不要|不允许|不用|无需|不可|别|仅建议|不执行|do not|don't|never)[^。\n]{0,30}(?:提交|commit)|[?？]/iu.test(input))return null
-  const match=/(?:提交|commit)\s*(?:patch|补丁)?\s*(?:到|至|to)?\s*(?:本地|local)\s*[`"“]?([a-z0-9][a-z0-9_./-]{0,126})/iu.exec(input)
-  return match?.[1]??null
+  // Consume the whole token before validation. An unsupported suffix must
+  // never turn permission for some other branch into permission for a prefix.
+  const command=/(?:提交|\bcommit\b)(?:\s*(?:patch\b|补丁))?(?:\s*(?:到|至|to\b))?\s*(?:本地|local\b)\s*/giu
+  let granted=null
+  for(const directive of input.matchAll(command)){
+    const tail=input.slice(directive.index+directive[0].length)
+    const token=/^[^\s，。、；：！？（）()!,;]+/u.exec(tail)?.[0]
+    if(!token||/^\s*(?:或|or\b)/iu.test(tail.slice(token.length)))return null
+    let branch=token.replace(/\.$/u,'')
+    const close={'`':'`','"':'"','“':'”',"'":"'"}[branch[0]]
+    if(close&&branch.endsWith(close))branch=branch.slice(1,-1)
+    if(!validBranchName(branch)||(granted&&granted!==branch))return null
+    granted=branch
+  }
+  return granted
 }
 export function round({owner,workspaceId,mode,text:input,round=1,skills,selection,roles={},authority,previous,stopAfter}){
   const role=resolveSkill(skills,'coordinators',mode)
