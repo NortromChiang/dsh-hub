@@ -1,0 +1,298 @@
+import {check,digest} from './plan.mjs'
+import {describeSkills,resolveSkill} from './skills.mjs'
+import {assignment} from './briefing.mjs'
+import {baseline,candidate,checkCandidate,readProject,submitPatch,verifyPatch} from './project.mjs'
+import {terminal,pending} from './team-journal.mjs'
+import {applicable,checkFor,dispatchById,freshId,identity,inactive,mail,makeDelivery,readyChecks,
+  safeToFinish,taskById,taskSpec,text,verifyGraph,workerBinding,workReady} from './team-plan.mjs'
+
+const decisionStates=['released','passed','repaired']
+const see=d=>({id:d.id,task:d.task,worker:d.worker,phase:d.phase,session:d.sessionId,
+  binding:d.binding,check:d.check,repairOf:d.repairOf,commit:!!d.commit,result:d.result})
+const progress=t=>({id:t.id,title:t.title,group:t.group,status:t.status,checks:t.checks,
+  dependsOn:t.dependsOn,revision:t.revision,summary:t.summary,patch:t.patch?.commit})
+function readResult(r,data,member){
+  const d=dispatchById(r,data.dispatch??member.dispatch)
+  check(d,'派工不存在')
+  if(member.kind!=='owner'){
+    const own=dispatchById(r,member.dispatch)
+    check(own && (d.id===own.id || (d.phase==='completed'&&d.result?.verdict!=='return'&&
+      (own.candidate?.dispatch===d.id || own.groupTasks?.includes(d.task)||
+        taskById(r,own.task).dependsOn.includes(d.task)))),'无权读取该结果')
+  }
+  return see(d)
+}
+function query(r,{action,data},member,root){
+  switch(action){
+    case 'read_project':return readProject(root,data)
+    case 'read_result':return readResult(r,data,member)
+    case 'list_tasks':return {tasks:r.tasks.map(progress)}
+    case 'list_workers':return {workers:r.dispatches.map(d=>({...see(d),result:undefined}))}
+    case 'inspect':{
+      const lead=member.kind==='owner'
+      const d=dispatchById(r,member.dispatch)
+      const flow=r.workflow&&r.skills.workflows[r.workflow]
+      return {run:r.id,phase:r.phase,round:r.round,actor:lead?r.mode:d?.worker,dispatch:d?.id,
+        workflow:flow?.name,instructions:flow?.text,readOnly:lead?!r.authority.coordinatorWrites:d?.readOnly,
+        ...(lead?{skills:describeSkills(r.skills),roles:r.roles,delivery:r.delivery||r.authority.delivery,
+          tasks:r.tasks.map(progress),workers:r.dispatches.map(x=>({...see(x),result:undefined})),patches:r.patches}:
+          {task:d&&progress(taskById(r,d.task)),repair:d?.repair,commit:d?.commit}),
+        messages:r.messages.filter(m=>m.to===member.session&&!m.answeredBy).slice(-10)}
+    }
+  }
+}
+
+function resultOf(d,data){
+  const value={summary:text(data.summary,'交付摘要',16000)}
+  if(data.evidence!==undefined){
+    check(Array.isArray(data.evidence)&&data.evidence.length<=128,'evidence 需要为字符串数组')
+    value.evidence=data.evidence.map(item=>text(item,'证据',4000))
+  }
+  if(d.check||data.verdict){
+    check(['pass','return'].includes(data.verdict),'独立检查需要 pass 或 return')
+    value.verdict=data.verdict
+    const findings=data.findings??[]
+    check(Array.isArray(findings)&&findings.length<=120&&
+      ((data.verdict==='pass'&&!findings.length)||(data.verdict==='return'&&findings.length)),'退回时逐条提交 findings，通过时 findings 为空')
+    value.findings=findings.map(f=>({id:identity(f.id),text:text(f.text,'检查意见',6000),hard:f.hard===true}))
+    check(new Set(value.findings.map(f=>f.id)).size===findings.length,'意见编号重复')
+  }
+  return value
+}
+function decide(r,data){
+  const reviewed=dispatchById(r,data.dispatch)
+  check(reviewed?.phase==='completed'&&reviewed.result?.verdict==='return','没有可裁决的退回')
+  const gate=checkFor(r,reviewed)
+  check(gate?.state==='returned','已处理或无效的检查')
+  const order=reviewed.result.findings
+  const items=r.mode==='dispatcher'?order.map(f=>({id:f.id,adopt:true,reason:'调度原样转交'})):data.items
+  check(Array.isArray(items)&&items.length===order.length,'须逐条裁决全部意见')
+  const votes=order.map(f=>{
+    const item=items.find(x=>x.id===f.id)
+    check(typeof item?.adopt==='boolean'&&(item.adopt||!f.hard),'缺少裁决或硬条件未满足')
+    return {id:f.id,adopt:item.adopt,reason:text(item.reason,'裁决依据',2000)}
+  })
+  const accepted=votes.filter(v=>v.adopt)
+  const decision={dispatch:reviewed.id,items:votes,accepted:accepted.length,rejected:votes.length-accepted.length}
+  r.decisions.push(decision)
+  gate.state=accepted.length?'repair-required':'released'
+  return {...decision,state:gate.state}
+}
+
+function planDispatch(r,data,root){
+  const t=taskById(r,data.task)
+  workReady(r,t)
+  const flow=resolveSkill(r.skills,'workflows',r.workflow)
+  const role=resolveSkill(r.skills,'workers',data.worker)
+  const rule=flow.checks.find(c=>c.worker===role.name)
+  const chosen=workerBinding(r,role,data.binding)
+  const readOnly=role.access==='read'||data.readOnly===true
+  check(readOnly||r.authority.write,'用户或当前工作区未授权写入')
+  check(!r.requestFinish&&!t.patch,'任务已经交付')
+  const prior=r.dispatches.filter(d=>d.task===t.id)
+  const active=r.dispatches.filter(d=>!inactive(d)&&d.phase!=='waiting')
+  check(active.length<4,'最多同时安排四个协作者')
+  check(!active.some(d=>!readOnly||!d.readOnly),'写入需要独占工作树，请先等待在途任务')
+  check(!active.some(d=>d.task===t.id&&d.worker===role.name&&!role.independent),'同一协作者已有任务在途')
+  check(!t.checks.some(c=>c.state==='returned'),'请先逐条裁决退回意见')
+  const required=t.checks.find(c=>c.state==='repair-required')
+  check(!required||data.repairOf===required.dispatch,'只允许派发已采纳的修复项')
+  const d={id:freshId(),task:t.id,worker:role.name,title:role.title,goal:text(data.goal,'任务说明',16000),
+    binding:chosen,readOnly,phase:'queued',createdAt:Date.now(),independent:role.independent}
+  if(data.commit===true){
+    check(!readOnly&&!data.repairOf&&r.delivery&&t.candidate&&t.producer===role.name&&readyChecks(r,t),
+      '未满足逐任务提交的授权、执行者或质量条件')
+    checkCandidate(root,t.candidate)
+    d.commit=t.candidate
+    d.goal='调用 submit_patch 提交指定候选，返回真实提交号。无需手工暂存。禁止推送、改写历史或附带其他文件。'
+  }else if(data.repairOf){
+    const original=dispatchById(r,data.repairOf)
+    check(!readOnly&&required?.dispatch===original?.id&&required?.repairsLeft>0&&t.producer===role.name,
+      '修复归属无效、执行者不匹配或已达返工上限')
+    const decision=r.decisions.find(o=>o.dispatch===original.id)
+    const adopted=decision.items.filter(o=>o.adopt)
+    d.repairOf=original.id
+    d.repair=adopted.map(o=>({...original.result.findings.find(f=>f.id===o.id),reason:o.reason}))
+    // No raw reviewer output, comments or user-supplied routing prose enters
+    // the repair handoff. Deliver only the accepted findings and their evidence.
+    d.goal='仅处理本次采纳的修复项。自测后提交完整候选路径和更新后的提交信息。'
+    required.repairsLeft--
+    required.state='repairing'
+    d.candidate=t.candidate
+  }else if(rule){
+    const checks=applicable(r,t)
+    const index=checks.findIndex(c=>c.id===rule.id)
+    check(index>=0&&t.producer&&t.candidate,'检查需要已交付的候选和正确的任务或组')
+    check(!t.checks.some(c=>c.rule===rule.id),'已有检查结果或检查在途，默认不重复复核')
+    check(checks.slice(0,index).every(c=>t.checks.some(g=>g.rule===c.id&&decisionStates.includes(g.state))),
+      '前一检查尚未处理')
+    if(rule.level==='group'){
+      const group=r.tasks.filter(x=>x.group===t.group)
+      check(group.every(x=>x.id===t.id||x.status==='completed'),'组内任务尚未全部交付')
+      d.groupTasks=group.map(x=>x.id)
+    }
+    if(r.delivery)checkCandidate(root,t.candidate)
+    d.check=rule.id
+    d.candidate=t.candidate
+    t.checks.push({rule:rule.id,level:rule.level,dispatch:d.id,state:'running',repairsLeft:rule.repairs})
+  }else if(!readOnly){
+    check(!t.checks.length,'已有检查，请依据裁决派发修复')
+    check(!t.producer||!flow.checks.length,'已形成候选，请先按流程检查')
+  }
+  if(!role.independent&&data.fresh!==true){
+    const existing=prior.findLast(prev=>prev.sessionId&&prev.worker===d.worker&&
+      prev.phase==='completed'&&prev.readOnly===readOnly&&digest(prev.binding)===digest(d.binding))
+    if(existing)d.sessionId=existing.sessionId
+  }
+  if(!readOnly&&r.delivery&&t.producer)check(d.sessionId,'提交和返工须回原开发者窗口')
+  r.dispatches.push(d)
+  t.status='running'
+  const prompt=assignment(r,d)
+  check(prompt.length<=120000,'任务说明过长，请分解目标')
+  makeDelivery(r,{kind:'assignment',sessionId:d.sessionId,dispatchId:d.id,prompt,binding:d.binding})
+  return {dispatch:d.id,task:t.id,worker:d.worker,queued:true}
+}
+
+function workerAction(r,member,entry,action,data,root){
+  const d=dispatchById(r,member.dispatch)
+  check(d&&d.id===entry.dispatchId&&d.sessionId===member.session&&d.phase==='running'&&!d.proposed&&!d.question,
+    '该派工无法再提交结果')
+  if(action==='send')return {message:mail(r,'progress',member.session,r.owner,data.text,{wake:false,dispatch:d.id}).id}
+  if(action==='ask'||action==='report_blocker'){
+    const msg=mail(r,action,member.session,r.owner,data.text,{dispatch:d.id})
+    msg.state='waiting'
+    d.question=msg.id
+    return {question:msg.id,wait:true}
+  }
+  if(action==='submit_patch'){
+    check(d.commit&&r.authority.delivery===d.commit.branch&&!d.readOnly,'无权提交补丁')
+    d.proof=submitPatch(root,d.commit)
+    return d.proof
+  }
+  check(action==='complete','协作者无权执行该操作')
+  const result=resultOf(d,data)
+  if(d.commit){
+    check(d.proof&&data.commit===d.proof.commit,'先用 submit_patch 并回报实际提交号')
+    result.patch=verifyPatch(root,d.commit,data.commit)
+  }else if(!d.readOnly){
+    const files=data.files??[]
+    check(Array.isArray(files)&&files.every(f=>typeof f==='string'&&f.length<4096),'files 须为文件路径数组')
+    const snap=r.delivery?candidate(root,r.delivery,files,data.commitMessage):
+      {files,commitMessage:data.commitMessage?text(data.commitMessage,'提交信息',16000):undefined}
+    result.candidate={...snap,dispatch:d.id}
+  }else if(d.check&&r.delivery)checkCandidate(root,d.candidate)
+  d.proposed=result
+  return {received:true,dispatch:d.id,awaitingNativeEnd:true}
+}
+
+function coordinatorAction(r,action,data,root){
+  switch(action){
+    case 'create_run':{
+      check(!r.workflow,'当前轮已建立流程，可追加任务')
+      const flow=resolveSkill(r.skills,'workflows',data.workflow)
+      r.workflow=flow.name
+      if(r.authority.delivery||data.delivery){
+        const branch=r.authority.delivery
+        check(branch&&(!data.delivery||data.delivery.branch===branch),'需要用户明确授权本地提交和目标分支')
+        r.delivery=baseline(root,branch)
+      }
+      check(!data.tasks||Array.isArray(data.tasks),'tasks 需要数组')
+      r.tasks=(data.tasks||[]).map(taskSpec)
+      verifyGraph(r)
+      return {id:r.id,instructions:flow.text,checks:flow.checks,delivery:r.delivery}
+    }
+    case 'create_task':{
+      check(r.workflow&&!r.requestFinish,'请先创建流程')
+      const t=taskSpec(data)
+      check(!t.group||!r.tasks.some(x=>x.group===t.group&&x.checks.some(c=>c.level==='group')),
+        '该组已进入独立检查')
+      r.tasks.push(t)
+      verifyGraph(r)
+      return progress(t)
+    }
+    case 'update_task':{
+      const t=taskById(r,data.task)
+      check(!r.dispatches.some(d=>d.task===t.id&&!inactive(d)),'该任务仍在执行')
+      if(data.status==='completed'){
+        workReady(r,t)
+        check(readyChecks(r,t)&&(!r.delivery||t.patch),'检查或本地提交尚未完成')
+        const evidence=r.dispatches.findLast(d=>d.task===t.id&&d.phase==='completed')
+        check(evidence||(r.authority.coordinatorWrites&&data.summary),'没有完成证据')
+        t.summary=text(data.summary||t.summary||evidence?.result?.summary,'完成说明',16000)
+        t.status='completed'
+        if([t.id,t.group].includes(r.stopAfter)&&r.stopAfter&&
+          (r.stopAfter===t.id||r.tasks.every(x=>x.group!==t.group||x.status==='completed'))){
+          r.phase='paused'
+          r.reason='已到达用户指定停点'
+        }
+      }else{
+        check(t.status==='pending','只有待执行目标可以更改依赖')
+        Object.assign(t,taskSpec({...t,...data,id:t.id}))
+        verifyGraph(r)
+      }
+      return progress(t)
+    }
+    case 'dispatch':return planDispatch(r,data,root)
+    case 'record_decision':return decide(r,data)
+    case 'reply':{
+      const q=r.messages.find(m=>m.id===data.question&&m.to===r.owner)
+      const d=dispatchById(r,q?.dispatch)
+      check(q&&!q.answeredBy&&d?.question===q.id&&d.phase==='waiting','没有对应的未决问题')
+      const answer=mail(r,'reply',r.owner,d.sessionId,data.text,{question:q.id,dispatch:d.id})
+      q.answeredBy=answer.id
+      q.state='answered'
+      d.question=null
+      d.phase='queued'
+      return {message:answer.id,queued:true}
+    }
+    case 'send':{
+      const d=dispatchById(r,data.dispatch)
+      check(d?.sessionId&&!inactive(d)&&!d.question,'请选择尚在执行的协作者，问题请用 reply 答复')
+      return {message:mail(r,'note',r.owner,d.sessionId,data.text,{dispatch:d.id}).id}
+    }
+    case 'finish':{
+      safeToFinish(r)
+      if(r.delivery){
+        const now=baseline(root,r.delivery.branch)
+        check(now.head===r.delivery.head&&r.patches.every((p,i)=>p.parent===(i?r.patches[i-1].commit:r.delivery.base)),
+          '交付后的提交链已变化')
+      }
+      r.summary=text(data.summary,'总结',16000)
+      r.requestFinish=true
+      return {accepted:true,patches:r.patches}
+    }
+    default:throw Error('无权执行该协作操作')
+  }
+}
+
+export function invokeAction(book,root,session,expected,{action,data}) {
+  const member=book.binding(session)
+  check(member&&member.runId===expected,'工作流身份已过期')
+  const run=book.read(expected)
+  check(run&&!terminal(run),'当前轮已结束')
+  const entry=run.outbox.findLast(item=>item.sessionId===session&&['sending','sent'].includes(item.phase))
+  check(entry,'本次原生请求已结束')
+  const result=query(run,{action,data},member,root)
+  if(result!==undefined)return result
+  const key=digest([session,entry.id,action,data.key??data])
+  const known=run.requests.find(x=>x.key===key)
+  if(known){check(known.hash===digest(data),'同一请求标识的参数已变化');return known.value}
+  const event={type:action,session,task:data.task??data.id,dispatch:member.dispatch}
+  return book.edit(expected,run.version,event,r=>{
+    check(!r.requestFinish,'已在等待本轮原生回复结束')
+    let value
+    if(member.kind==='owner'&&['pause','resume','stop'].includes(action)){
+      check(action!=='stop','停止需由用户通过工作台操作')
+      check(action==='pause'?r.phase==='running':r.phase==='paused','不能切换到该状态')
+      r.phase=action==='pause'?'paused':'running'
+      r.reason=action==='pause'?text(data.reason||'等待确认','暂停理由'):''
+      value={phase:r.phase}
+    }else{
+      check(r.phase==='running'||(r.phase==='paused'&&member.kind==='worker'),'当前运行已暂停或需要核对')
+      value=member.kind==='owner'?coordinatorAction(r,action,data,root):workerAction(r,member,entry,action,data,root)
+    }
+    if(value.dispatch)event.dispatch=value.dispatch
+    r.requests.push({key,hash:digest(data),value})
+    return value
+  })
+}

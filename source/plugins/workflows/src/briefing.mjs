@@ -17,7 +17,7 @@ const coordinatorGuide=[
 ].join('\n')
 const workerGuide=[
   '只执行本次派工。需要定夺时调用 ask {"text":"具体问题、选项与建议"}，遇到阻塞调用 report_blocker {"text":"原因"}。然后结束回复，收到答复再继续。进度可用 send {"text":"进展"}。',
-  '交付必须实际调用 complete，data 包含 summary 和 evidence（字符串数组）。开发候选另含 files（相对路径数组）、commitMessage。仅明确获准的提交派工返回 commit（完整实际提交号）。',
+  '交付必须实际调用 complete，data 包含 summary 和 evidence（字符串数组）。开发候选另含 files（相对路径数组）、commitMessage。仅明确获准的提交派工先调用 submit_patch（空对象），再以 complete 返回 commit（完整实际提交号）。',
   '独立检查另含 verdict（pass 或 return）及 findings（每项含 id、text，可用 hard:true 标记未满足的硬条件）。退回时必须逐条列出，禁止仅在正文给出结果。成功后用 Markdown 概述即结束。'
 ].join('\n')
 function summary(items){

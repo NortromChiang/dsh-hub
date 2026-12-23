@@ -1,0 +1,212 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,mkdirSync,realpathSync,rmSync,writeFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {execFileSync} from 'node:child_process'
+import {snapshotSkills} from '../src/skills.mjs'
+import {openJournal} from '../src/journal.mjs'
+import {invokeAction} from '../src/team-actions.mjs'
+import {acknowledge,batch,control,settle} from '../src/team-mailbox.mjs'
+import {deliveryGrant,dispatchById,makeDelivery,round,mail} from '../src/team-plan.mjs'
+
+function fixture(t,{mode='architect',write=true,text='调查材料',skills=snapshotSkills()}={}){
+  const dir=realpathSync(mkdtempSync(join(tmpdir(),'team-actions-')))
+  const root=join(dir,'repo')
+  mkdirSync(root)
+  const store=openJournal(join(dir,'journal'))
+  t.after(()=>{store.close();rmSync(dir,{recursive:true,force:true})})
+  const book=store.team
+  const r=round({owner:'boss',workspaceId:'w',mode,text,authority:{write},skills,
+    selection:{provider:'agy',model:'example',effort:'low'}})
+  makeDelivery(r,{kind:'owner',sessionId:'boss',phase:'sent',prompt:r.text,binding:r.selection})
+  book.create(r,'first')
+  const read=()=>book.read(r.id)
+  const edit=fn=>book.edit(r.id,null,{type:'test'},fn)
+  const call=(action,data={},s='boss')=>invokeAction(book,root,s,r.id,{action,data})
+  const done=(s='boss',status='completed')=>edit(run=>settle(run,run.outbox.find(o=>o.sessionId===s&&o.phase==='sent'),{status,text:'done'}))
+  function enter(id){
+    return edit(run=>{
+      const d=id&&dispatchById(run,id)
+      const sessionId=id?d.sessionId||'window-'+d.id:'boss'
+      const o=run.outbox.find(o=>o.dispatchId===id&&o.phase==='queued')||batch(run,sessionId)
+      assert.ok(o,'one queued request for '+sessionId)
+      o.phase='sent'
+      o.sessionId=sessionId
+      if(id){
+        d.sessionId=sessionId
+        d.phase='running'
+        book.bindingFor(run,sessionId,{kind:'worker',dispatch:d.id})
+      }
+      acknowledge(run,o)
+      return sessionId
+    })
+  }
+  const give=(task,worker,params={})=>call('dispatch',{worker,task,goal:'check',...params}).dispatch
+  const report=(id,extra={})=>{
+    const session=enter(id)
+    call('complete',{summary:'OK',...extra},session)
+    assert.notEqual(dispatchById(read(),id).phase,'completed')
+    done(session)
+    enter()
+    return session
+  }
+  return {book,root,read,edit,call,done,enter,give,report}
+}
+
+test('natural language runs, dependency cycles, role restrictions and repeated commands',t=>{
+  const h=fixture(t,{write:false})
+  h.call('create_run',{workflow:'investigation',tasks:[{id:'材料'}]})
+  h.call('create_task',{id:'对照',dependsOn:['材料']})
+  assert.throws(()=>h.call('update_task',{task:'材料',dependsOn:['对照']}),/循环/u)
+  assert.throws(()=>h.give('材料','developer'),/未授权/u)
+  assert.throws(()=>h.give('对照','investigator'),/前置/u)
+  const one=h.give('材料','investigator')
+  assert.equal(h.give('材料','investigator'),one)
+  assert.equal(h.read().dispatches.length,1)
+  h.done()
+  const s=h.enter(one)
+  assert.throws(()=>h.call('create_task',{id:'extra'},s),/无权/u)
+  assert.throws(()=>h.call('submit_patch',{},s),/无权/u)
+  h.call('send',{text:'进度'},s)
+  assert.equal(h.edit(r=>batch(r,'boss')),undefined)
+  h.call('ask',{text:'取样范围？'},s)
+  h.done(s)
+  assert.equal(h.read().dispatches[0].phase,'waiting')
+  h.enter()
+  const q=h.call('inspect').messages.find(m=>m.kind==='ask')
+  h.call('reply',{question:q.id,text:'取前十项'})
+  assert.throws(()=>h.call('reply',{question:q.id,text:'第二个答复'}))
+  h.done()
+  assert.equal(h.enter(one),s)
+  h.call('complete',{summary:'交付'},s)
+  h.done(s)
+  h.enter()
+  h.call('update_task',{task:'材料',status:'completed'})
+  assert.ok(h.give('对照','investigator'))
+})
+
+test('two distinct reviewers, a single merged notification, late input and cancellation',t=>{
+  const h=fixture(t)
+  h.call('create_run',{workflow:'independent-review',tasks:[{id:'evidence'}]})
+  const first=h.give('evidence','reviewer')
+  const second=h.give('evidence','reviewer',{binding:{provider:'agy',model:'another',effort:'low'}})
+  h.done()
+  const sessions=[h.enter(first),h.enter(second)]
+  assert.notEqual(...sessions)
+  for(const s of sessions){
+    h.call('complete',{summary:'独立检查',verdict:'pass'},s)
+    h.done(s)
+  }
+  assert.equal(h.edit(r=>batch(r,'boss')).messages.length,2)
+  h.edit(r=>mail(r,'issue','host','boss','late'))
+  assert.equal(h.edit(r=>batch(r,'boss')),undefined)
+  h.enter()
+  h.done()
+  assert.equal(h.edit(r=>batch(r,'boss')).messages.length,1)
+  h.edit(r=>control(r,'stop'))
+  assert.equal(h.read().phase,'cancelled')
+  assert.throws(()=>h.call('complete',{summary:'late'},sessions[0]))
+})
+
+for(const mode of ['architect','dispatcher'])test(mode+' gates feedback, limits repairs and preserves producer context',t=>{
+  const h=fixture(t,{mode})
+  h.call('create_run',{workflow:'standard-development',tasks:[{id:'work',group:'phase'}]})
+  const producer=h.give('work','developer')
+  h.done()
+  const dev=h.report(producer)
+  for(const role of ['reviewer','acceptor']){
+    const gate=h.give('work',role)
+    h.done()
+    const other=h.report(gate,{verdict:'return',findings:[{id:'a',text:'fix this',hard:true},{id:'b',text:'DO_NOT_SEND'}]})
+    assert.notEqual(other,dev)
+    assert.throws(()=>h.give('work','developer'),/裁决/u)
+    const items=[{id:'a',adopt:true,reason:'required'},{id:'b',adopt:false,reason:'not applicable'}]
+    if(mode==='architect'){
+      assert.throws(()=>h.call('record_decision',{dispatch:gate,items:items.slice(1)}),/全部/u)
+      assert.throws(()=>h.call('record_decision',{dispatch:gate,items:[{...items[0],adopt:false},items[1]]}),/硬条件/u)
+    }
+    const decision=h.call('record_decision',{dispatch:gate,items})
+    assert.equal(decision.accepted,mode==='architect'?1:2)
+    const repair=h.give('work','developer',{repairOf:gate,goal:'DO_NOT_SEND'})
+    const prompt=h.read().outbox.at(-1).prompt
+    assert.ok(prompt.includes('fix this'))
+    assert.equal(prompt.includes('DO_NOT_SEND'),mode==='dispatcher')
+    h.done()
+    assert.equal(h.report(repair),dev)
+    assert.throws(()=>h.give('work','developer',{repairOf:gate}),/修复/u)
+    assert.throws(()=>h.give('work',role),/重复/u)
+  }
+  h.call('update_task',{task:'work',status:'completed'})
+  h.call('finish',{summary:'complete'})
+  h.done()
+  const run=h.read()
+  assert.equal(run.phase,'completed')
+  assert.deepEqual(run.tasks[0].checks.map(x=>x.state),['repaired','repaired'])
+  assert.equal(run.tasks[0].revision,3)
+})
+
+test('five real commits correspond to five goals, stage gates and the requested model effort',t=>{
+  const h=fixture(t,{text:'评审与验收均用 GPT-6.2 Sol ultra。图册的每个任务单独提交补丁到本地 develop，采用开发者写的提交说明。'})
+  const git=(...args)=>execFileSync('/usr/bin/git',args,{cwd:h.root,encoding:'utf8'}).trim()
+  git('init','-q','-b','develop')
+  git('config','user.name','Demo')
+  git('config','user.email','demo@example.invalid')
+  git('config','commit.gpgsign','false')
+  git('commit','--allow-empty','-qm','Start')
+  const ids=['L0a','L0b','L0c','L1a','L1b']
+  const tasks=ids.map((id,i)=>({id,group:id.slice(0,2),dependsOn:i?[ids[i-1]]:[]}))
+  h.call('create_run',{workflow:'standard-development',tasks})
+  for(const id of ids){
+    const dev=h.give(id,'developer')
+    h.done()
+    writeFileSync(join(h.root,id),id)
+    const worker=h.report(dev,{files:[id],commitMessage:'Deliver '+id})
+    for(const role of ['reviewer',...(['L0c','L1b'].includes(id)?['acceptor']:[])]){
+      assert.throws(()=>h.give(id,'developer',{commit:true}))
+      assert.throws(()=>h.give(id,role,{binding:{provider:'agy',model:'other',effort:'low'}}))
+      const gate=h.give(id,role)
+      assert.equal(dispatchById(h.read(),gate).binding.model,'GPT-6.2 Sol')
+      h.done()
+      h.report(gate,{verdict:'pass'})
+    }
+    const commit=h.give(id,'developer',{commit:true})
+    h.done()
+    assert.equal(h.enter(commit),worker)
+    const receipt=h.call('submit_patch',{},worker)
+    assert.equal(h.call('submit_patch',{},worker).commit,receipt.commit)
+    h.call('complete',{summary:'submitted',commit:receipt.commit},worker)
+    h.done(worker)
+    h.enter()
+    h.call('update_task',{task:id,status:'completed'})
+  }
+  h.call('finish',{summary:'OK'})
+  h.done()
+  assert.deepEqual(h.read().patches.map(p=>p.task),ids)
+  assert.equal(git('rev-list','--count',h.read().delivery.base+'..HEAD'),'5')
+  assert.equal(git('status','--porcelain'),'')
+  assert.equal(h.read().phase,'completed')
+  assert.equal(deliveryGrant('不要提交到本地 develop'),null)
+})
+
+test('non-development skill and two new roles install after runtime import',t=>{
+  const dir=realpathSync(mkdtempSync(join(tmpdir(),'drop-in-')))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  for(const [kind,name] of [['workflows','print'],['workers','editor'],['workers','indexer']]){
+    const folder=join(dir,kind,name)
+    mkdirSync(folder,{recursive:true})
+    writeFileSync(join(folder,'SKILL.md'),['---','name: '+name,'title: '+name,'version: 1.0.0','description: proof',
+      ...(kind==='workers'?['access: read']:[]),'---','check notes'].join('\n'))
+  }
+  const h=fixture(t,{skills:snapshotSkills({user:dir})})
+  h.call('create_run',{workflow:'print',tasks:[{id:'pamphlet'}]})
+  for(const worker of ['editor','indexer']){
+    const d=h.give('pamphlet',worker)
+    h.done()
+    h.report(d)
+  }
+  h.call('update_task',{task:'pamphlet',status:'completed'})
+  h.call('finish',{summary:'checked'})
+  h.done()
+  assert.equal(h.read().phase,'completed')
+})
