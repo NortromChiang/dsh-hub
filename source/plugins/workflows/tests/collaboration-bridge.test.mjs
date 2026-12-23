@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
+import manifest from '../package.json' with {type:'json'}
 import {collaborationBridge} from '../src/collaboration-bridge.mjs'
 import {attachNative,parseCall,toolName} from '../src/collaboration-tool.mjs'
 
@@ -20,6 +21,7 @@ async function child(t,server) {
   }
   const init=await rpc('initialize',{protocolVersion:'2025-03-26'})
   assert.equal(init.result.protocolVersion,'2025-03-26')
+  assert.deepEqual(init.result.serverInfo,{name:'dsh-collaboration',version:manifest.version})
   assert.deepEqual((await rpc('tools/list')).result.tools.map(x=>x.name),[toolName])
   assert.equal((await rpc('tools/call',{name:'shell'})).error.code,-32602)
   return async (args={action:'inspect'})=>(await rpc('tools/call',{name:toolName,arguments:args})).result

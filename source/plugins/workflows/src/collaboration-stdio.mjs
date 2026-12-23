@@ -1,5 +1,6 @@
 // Dedicated stdio MCP child. No cwd-based imports, shell or filesystem RPC.
 import {createConnection} from 'node:net'
+import manifest from '../package.json' with {type:'json'}
 import {toolName,description,parameters} from './collaboration-tool.mjs'
 const port = Number(process.env.DSH_COLLAB_PORT), token = process.env.DSH_COLLAB_TOKEN
 delete process.env.DSH_COLLAB_TOKEN
@@ -32,7 +33,7 @@ async function reply(line) {
   switch (method) {
     case 'initialize':
       result = {protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(params?.protocolVersion)
-        ? params.protocolVersion : '2025-06-18',capabilities:{tools:{}},serverInfo:{name:'dsh-collaboration',version:'1.0.0'}}
+        ? params.protocolVersion : '2025-06-18',capabilities:{tools:{}},serverInfo:{name:'dsh-collaboration',version:manifest.version}}
       break
     case 'ping': result = {}; break
     case 'tools/list': result = {tools:[{name:toolName,description,inputSchema:parameters}]}; break
