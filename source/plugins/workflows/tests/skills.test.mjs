@@ -60,3 +60,10 @@ test('reject linked files, invalid gate workers and reserved lookups',t=>{
   assert.throws(()=>snapshotSkills({user:f.user}),/独立只读/u)
   assert.throws(()=>resolveSkill(snapshotSkills(),'workers','constructor'))
 })
+
+test('the last developer turn receives instructions for a single cumulative patch',()=>{
+  const skills=snapshotSkills()
+  const prompt=workerInstructions({skills,workflow:'standard-development'},{worker:'developer',id:'r',repairOf:'check'})
+  assert.match(prompt,/commitMessage 和 files 必须覆盖本任务自基线以来的全部改动/u)
+  assert.match(prompt,/不得将整项交付缩写成最后一次修复/u)
+})
