@@ -1157,7 +1157,20 @@
       try {order=JSON.parse(lines.at(-3))} catch {return}
       if (!uuid(order?.run) || !uuid(order.dispatch) || typeof order.worker!=='string' ||
           typeof order.goal!=='string' || lines[0]!=='本次任务说明 · '+order.title) return
-      return {title:lines[0],body:[order.goal,order.scope,order.plan&&'计划文件　'+order.plan,
+      let title=lines[0],coverage,scope=order.scope
+      // Archived group checks also have an explicit list. Their old heading
+      // was the final task's title, even when checking the whole group.
+      const ids=order.groupTasks
+      if (ids!==undefined) {
+        if (typeof order.group!=='string' || !order.group.trim() ||
+            !Array.isArray(ids) || ids.length>256 || !ids.includes(order.task) ||
+            new Set(ids).size!==ids.length ||
+            !ids.every(id=>typeof id==='string' && /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,79}$/u.test(id))) return
+        title='本次任务说明 · '+order.group.replace(/\s+/gu,' ')+' · '+ids.length+' 项任务'
+        coverage='覆盖任务　'+ids.join('、')
+        if (scope) scope=order.task+' 范围　'+scope
+      }
+      return {title,body:[coverage,order.goal,scope,order.plan&&'计划文件　'+order.plan,
         ...(order.repair||[]).map(row=>row.id+'　'+row.text),order.rights].filter(Boolean).join('\n')}
     }
     if (value.startsWith('工作流消息 · ') && lines[1]?.startsWith('以下为同一轮的引用数据。')) {

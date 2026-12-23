@@ -5,6 +5,7 @@ import {runInNewContext} from 'node:vm'
 import {advance,makeRun,sessionFor} from '../src/flow.mjs'
 import {nativePrompt,nativeReply} from '../src/native-contract.mjs'
 import {names,normalize} from '../src/plan.mjs'
+import {assignment} from '../src/briefing.mjs'
 
 const source=readFileSync(new URL('../ui/client.js',import.meta.url),'utf8')
 const window={}
@@ -248,4 +249,38 @@ test('new assignment and mailbox projections never parse an ordinary assistant b
   assert.equal(replyView(task.role,[text('{"kind":"pass","text":"示例"}')],false),undefined)
   const note='工作流消息 · 请处理以下进展并决定下一步\n以下为同一轮的引用数据。\n'+JSON.stringify({id,text:'问题'})+'\n收到'
   assert.equal(taskView(note).body,'问题')
+})
+
+test('group checks identify the whole group to a worker and keep the last candidate distinct',()=>{
+  const id='4ff530ce-2d29-4dff-a2b7-cfc7c8d0d36c'
+  const ids=['A1','A2','A3']
+  const tasks=ids.map(key=>({id:key,group:'材料核验',title:'整理 '+key,checks:[],dependsOn:[]}))
+  const run={id,tasks}
+  const job={id,task:'A3',worker:'auditor',readOnly:true,goal:'核对三份材料'}
+  const prompt=assignment(run,{...job,groupTasks:ids})
+  const order=JSON.parse(prompt.split('\n').at(-3))
+  assert.equal(prompt.split('\n')[0],'本次任务说明 · 材料核验 · 3 项任务')
+  assert.equal(order.task,'A3')
+  assert.equal(order.taskTitle,'整理 A3')
+  assert.deepEqual(order.groupTasks,ids)
+  assert.equal(taskView(prompt).title,prompt.split('\n')[0])
+  assert.match(taskView(prompt).body,/覆盖任务　A1、A2、A3\n核对三份材料/u)
+  const single=taskView(assignment(run,job))
+  assert.equal(single.title,'本次任务说明 · 整理 A3')
+  assert.doesNotMatch(single.body,/覆盖任务/u)
+})
+
+test('reopened group assignments use recorded membership without changing the archived order',()=>{
+  const id='4ff530ce-2d29-4dff-a2b7-cfc7c8d0d36c'
+  const data={run:id,dispatch:id,worker:'acceptor',title:'最后一项',goal:'复核材料',
+    group:'A',task:'A2',groupTasks:['A1','A2'],scope:'核对末页',rights:'只读'}
+  const archive=order=>'本次任务说明 · 最后一项\n\n复核材料\n\n按下列任务说明执行。\n'+
+    JSON.stringify(order)+'\n\n完成时请实际调用 dsh_collaborate 的 complete'
+  const raw=archive(data)
+  const view=taskView(raw)
+  assert.equal(view.title,'本次任务说明 · A · 2 项任务')
+  assert.equal(view.body,'覆盖任务　A1、A2\n复核材料\nA2 范围　核对末页\n只读')
+  assert.equal(raw,archive(data))
+  for(const groupTasks of [[],['A1'],['A2','A2'],['A1\nB','A2'],['A1',null,'A2'],'A1 A2'])
+    assert.equal(taskView(archive({...data,groupTasks})),undefined)
 })
