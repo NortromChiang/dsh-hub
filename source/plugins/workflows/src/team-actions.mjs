@@ -85,7 +85,10 @@ function planDispatch(r,data,root){
   const flow=resolveSkill(r.skills,'workflows',r.workflow)
   const role=resolveSkill(r.skills,'workers',data.worker)
   const rule=flow.checks.find(c=>c.worker===role.name)
-  const chosen=workerBinding(r,role,data.binding)
+  // Reuse the concrete selected model ID, including provider-specific aliases.
+  // In particular, a repair or a commit must have the same author and thread.
+  const original=(data.commit||data.repairOf)&&dispatchById(r,t.candidate?.dispatch)
+  const chosen=workerBinding(r,role,data.binding??(original?.worker===role.name?original.binding:undefined))
   const readOnly=role.access==='read'||data.readOnly===true
   check(readOnly||r.authority.write,'用户或当前工作区未授权写入')
   check(!r.requestFinish&&!t.patch,'任务已经交付')
@@ -294,7 +297,20 @@ export function invokeAction(book,root,session,expected,{action,data}) {
   const entry=run.outbox.findLast(item=>item.sessionId===session&&['sending','sent'].includes(item.phase))
   check(entry,'本次原生请求已结束')
   const result=query(run,{action,data},member,root)
-  if(result!==undefined)return result
+  if(result!==undefined){
+    // Another result can arrive during the owner's current turn, before its
+    // notification is claimed. A direct read of that exact result consumes
+    // just that pending notification. Never clear questions or other work.
+    if(member.kind==='owner'&&action==='read_result'&&run.messages.some(m=>
+      m.to===session&&m.state==='pending'&&m.kind==='result'&&m.dispatch===data.dispatch)){
+      book.edit(expected,run.version,{type:'result_read',session,dispatch:data.dispatch},next=>{
+        for(const m of next.messages)if(m.to===session&&m.state==='pending'&&m.kind==='result'&&
+          m.dispatch===data.dispatch)Object.assign(m,{state:'delivered',delivery:entry.id})
+      })
+    }
+    if(action==='inspect'&&entry.write!==undefined)result.readOnly=!entry.write||!!dispatchById(run,member.dispatch)?.commit
+    return result
+  }
   const key=digest([session,entry.id,action,data.key??data])
   const known=run.requests.find(x=>x.key===key)
   if(known){check(known.hash===digest(data),'同一请求标识的参数已变化');return known.value}
