@@ -220,6 +220,17 @@ test('rc.4 submit machine and composer chain • native input ownership, draft r
         messages:[],decisions:[],patches:[],dispatches:[{id:'a',title:'校对',phase:'completed',sessionId:'other',task:'fact'}],
         tasks:[{id:'fact',title:'核查材料',checks:[],counted:true,group:'调研',status:'completed'}]}
       bound={binding:{session:'here',workspaceId:'project',mode:'architect',runId:run.id,kind:'owner'},run}
+      window.workerResult=(verdict,input)=>{
+        const checking=!!verdict
+        const job={id:'check',sessionId,task:'fact',title:checking?'评审':'校对',
+          phase:input?'running':'completed',result:input?undefined:{verdict}}
+        const outbox=input?[{id:'in',phase:'sent',dispatchId:job.id,sessionId,input}]:[]
+        const next={...run,id:'session-team',version:run.version+1,owner:'other',phase:'running',
+          dispatches:[job],outbox}
+        bound={binding:{session:sessionId,workspaceId:'project',runId:next.id,kind:'worker',dispatch:job.id},run:next}
+        root.render(h('section',null,h(View,{}),h(component('sidebar.right.pane.tab'),{sessionId})))
+        window.dispatchEvent(new Event('focus'))
+      }
       return json(run)
     }
     window.workbench=()=>{
@@ -282,5 +293,16 @@ test('rc.4 submit machine and composer chain • native input ownership, draft r
   await page.getByRole('button',{name:'退出工作流模式'}).click()
   await page.getByText('从主对话开始').waitFor()
   assert.equal(await page.evaluate(()=>window.composers()),0)
+  // The worker turn can finish while its review still requires a decision.
+  // The native composer and the corresponding job in the workbench must agree.
+  for(const [verdict,input,label] of [
+    ['return','approval','评审 · 待审批'],['return',null,'评审 · 已退回'],
+    ['pass',null,'评审 · 通过'],[null,null,'校对 · 已完成']
+  ]){
+    await page.evaluate(args=>window.workerResult(...args),[verdict,input])
+    await page.getByText('1. '+label,{exact:true}).waitFor()
+    assert.equal(await page.getByRole('button',{name:/^(评审|校对) · /}).innerText(),label)
+    assert.equal(await native.isVisible(),true)
+  }
   assert.deepEqual(errors,[])
 })

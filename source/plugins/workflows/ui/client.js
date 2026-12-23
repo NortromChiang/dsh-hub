@@ -1436,6 +1436,7 @@
           claimed:'投递中',stale:'已失效',completed:'已完成',cancelled:'已取消',paused:'已暂停',blocked:'受阻',
           failed:'失败',queued:'已排队',stopping:'停止中'}
         const phaseOf=s=>states[s]||s
+        const workerState=d=>d.result?.verdict==='return'?'已退回':d.result?.verdict==='pass'?'通过':phaseOf(d.phase)
         const events={native_wait:'等待原生输入',native_resume:'原生执行已恢复',created:'开始本轮',worker_created:'建立协作者会话',native_end:'原生回合结束',dispatch:'派工',
           open_worker:'准备协作者',claim:'领取请求',accepted:'原生会话已接收',observed:'原生会话已接收',
           reconciled:'已核对原生回执',delivery_issue:'投递异常',create_run:'选定流程',create_task:'增加任务',
@@ -1514,7 +1515,7 @@
           if(!binding||!run)return null
           const worker=run.dispatches?.find(d=>d.id===binding.dispatch)
           const name=worker?.title||run.title||modes[run.mode]
-          const state=offline?'未同步':nativeWaitLabel(run,sessionId)||phaseOf(worker?.phase||run.phase)
+          const state=offline?'未同步':nativeWaitLabel(run,sessionId)||(worker?workerState(worker):phaseOf(run.phase))
           return h('button',{type:'button',title:'打开工作流 · 第 '+run.round+' 轮 · '+state,
             onClick:()=>show(sessionId),style:{...actionStyle,border:0,whiteSpace:'nowrap',color:accent}},
             name+' · '+state)
@@ -1557,8 +1558,7 @@
               const decision=r.decisions.find(v=>v.dispatch===d.id)
               const result=d.result
               const label=d.title+(d.commit?' · 提交':d.repairOf?' · 修复':'')
-              const state=nativeWaitLabel(r,d.sessionId,d.id)||
-                (result?.verdict==='return'?'已退回':result?.verdict==='pass'?'通过':phaseOf(d.phase))
+              const state=nativeWaitLabel(r,d.sessionId,d.id)||workerState(d)
               return h('div',{key:d.id,style:{borderTop:line,paddingTop:8,marginTop:8}},
                 h('div',{style:spread},h('span',null,(i+1)+'. '+label+' · '+state),
                   d.sessionId&&d.sessionId!==route.params.sessionId&&tool('打开任务',()=>jump(route,d.sessionId),false,true)),
