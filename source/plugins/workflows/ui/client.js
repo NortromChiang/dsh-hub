@@ -151,7 +151,7 @@
   }
   async function post(action, params) {
     const response = await fetch('/api/dsh-workflows', {
-      method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(['workflows/preview','workflows/start','workflows/submit'].includes(action)?120000:20000),
+      method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(['workflows/preview','workflows/start','workflows/activate'].includes(action)?120000:20000),
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...params, action }),
     })
     const data = await response.json().catch(() => null)
@@ -956,13 +956,13 @@
   function source(ctx, channel) {
     function checked(id,input=inputOf(ctx,id)) {
       if (!workspace(ctx,id)) throw Error('未确认会话所属项目，请稍后重试。')
-      if (input.state.attachmentIds?.length || input.state.occurrences?.length || input.shell.draftSnapshot?.quotes?.length)
-        throw Error('请先移除附件与引用，工作流使用项目内的计划文件。')
+      if (input.state.occurrences?.length || input.shell.draftSnapshot?.quotes?.length)
+        throw Error('请用项目相对路径写明引用内容，或在启动后通过原生会话引用。')
       return input
     }
     function claim(id,token='/'+command) {
       const workspaceId=workspace(ctx,id)
-      return {name:command,token:token+' ',hint:'输入任务、范围和要求，回车启动工作流',attachments:false,
+      return {name:command,token:token+' ',hint:'输入任务、范围和要求，回车启动工作流',attachments:true,
         async submit(args,_ctx,attachments) {
           let route, draftRev
           try {
@@ -971,7 +971,7 @@
             draftRev=input.state.draftRev
             route=channel(id)
             const {state,shell}=checked(id,input)
-            if (attachments?.length) throw Error('请先移除附件。')
+            if ((state.attachmentIds?.length||0)!==(attachments?.length||0)) throw Error('附件尚未就绪，请稍后重试。')
             if (!args.trim()) throw Error('请在 /workflow 后输入任务，或打开工作台。')
             // rc.4 trims matchEnter and removes a separator for args. Keep the
             // native draft itself, including line breaks and repeated spaces.
@@ -980,7 +980,7 @@
                 text.trimStart().slice(token.length).replace(/^\s/u,'')!==args)
               throw Error('草稿已变化，请核对后重试。')
             shell.actions.persistDraft()
-            const result=await route.submit(text,true)
+            const result=await route.submit(text,attachments)
             return {kind:'success',text:result.message}
           } catch (error) {
             // The native notice is transient. Keep this attempt's reason in
@@ -1026,7 +1026,6 @@
         const token=tokenOf(line)
         if (!token) return
         signal.throwIfAborted()
-        if (envelope?.attachments) throw Error('请先移除附件，再创建工作流。')
         const {state}=checked(session.sessionId)
         if (state.draft.trim()!==line.trim()) throw Error('草稿已变化，请核对后重试。')
         return {claim:claim(session.sessionId,token)}
@@ -1042,117 +1041,90 @@
     bytes[8]=(bytes[8]&63)|128
     return [...bytes].map((n,i)=>([4,6,8,10].includes(i)?'-':'')+n.toString(16).padStart(2,'0')).join('')
   }
-  // Per-renderer, per-session state. Selecting a historical run in the pane
-  // must never change the route of an input. Only the Host owns this binding.
-  function leadChannel(ctx, workspaceId, sessionId, onRun) {
+  const fromText=value=>{
+    const raw=value.replace(/^\s*\/workflow\s*/iu,'')
+    if (/^(?:调度员?|dispatcher)(?:模式|\b|\s|[，,。])/iu.test(raw)) return 'dispatcher'
+    if (/^(?:总师|architect)(?:模式|\b|\s|[，,。])/iu.test(raw)) return 'architect'
+  }
+  function teamChannel(ctx,workspaceId,sessionId){
     const params={workspaceId,sessionId}
-    const key=JSON.stringify([kind,'lead',workspaceId,sessionId])
-    const listeners=new Set()
-    let snapshot={draft:'',trial:false}, seq=0, reading
-    try { snapshot.restoring=!!localStorage.getItem(key) } catch {}
-    // A tab can reload between submitting and receiving the Host receipt.
-    // Restore local text and the original request id, never replay a write
-    // just because the view mounted. Only opaque run ids use localStorage.
-    try {
-      const saved=JSON.parse(sessionStorage.getItem(key))
-      if (typeof saved?.draft==='string') snapshot.draft=saved.draft
-      const args=saved?.pending?.args
-      if (args?.workspaceId===workspaceId && args.sessionId===sessionId &&
-          typeof args.text==='string' && /^[\da-f-]{36}$/iu.test(args.submissionId) &&
-          Number.isSafeInteger(args.leadVersion) && (args.runId===null || typeof args.runId==='string') &&
-          [undefined,true,'terra'].includes(args.trial)) {
-        const {text,submissionId,leadVersion,runId,trial}=args
-        snapshot.pending={args:{...params,text,submissionId,leadVersion,runId,trial},control:!!saved.pending.control}
-        snapshot.trial=trial || false
-      }
-      if (snapshot.draft || snapshot.pending) snapshot.restoring=true
-    } catch {}
     const valid=()=>workspace(ctx,sessionId)===workspaceId
-    function publish(patch) {
+    const storageKey=JSON.stringify([kind,'activation',workspaceId,sessionId])
+    const listeners=new Set()
+    let snapshot={mode:'architect'},revision=0,reading
+    // Only the pending command and its request ID survive a lost response.
+    // The native editor owns every draft. Do not persist image bytes here.
+    try {
+      const p=JSON.parse(sessionStorage.getItem(storageKey))
+      if(typeof p?.text==='string'&&/^[a-f0-9-]{36}$/iu.test(p.requestId))snapshot.pending=p
+    }catch{}
+    function publish(patch){
       snapshot={...snapshot,...patch}
-      if (Object.hasOwn(patch,'pending') || Object.hasOwn(patch,'draft')) {
-        const {draft,pending}=snapshot
-        try {
-          if (draft || pending) sessionStorage.setItem(key,JSON.stringify({draft,pending}))
-          else sessionStorage.removeItem(key)
-        } catch {}
+      if(Object.hasOwn(patch,'pending')){
+        try{
+          if(patch.pending)sessionStorage.setItem(storageKey,JSON.stringify(patch.pending))
+          else sessionStorage.removeItem(storageKey)
+        }catch{}
       }
-      for (const fn of listeners) fn()
+      for(const fn of listeners)fn()
     }
-    function receive({lead,run},patch={}) {
-      if (!valid() || (lead!==null && (!lead || lead.sessionId!==sessionId || !Object.hasOwn(modes,lead.mode) ||
-          !Number.isSafeInteger(lead.version) || !Number.isSafeInteger(lead.round) || lead.round!==run?.round ||
-          run.execution!=='native' || !run.leadId || !Array.isArray(run.sessions) ||
-          lead.runId!==run.id || run.workspaceId!==workspaceId ||
-          run.ownerSessionId!==sessionId || run.mode!==lead.mode))) throw Error('工作流与当前会话不匹配，请重新核对。')
-      if (lead?.archived) lead=null
-      try {
-        if (lead) localStorage.setItem(key,lead.runId)
-        else localStorage.removeItem(key)
-      } catch {}
-      const exited=!lead && snapshot.pending?.args.runId!==null
-      publish({lead,run:lead ? run : null,restoring:false,warning:'',
-        ...(exited ? {draft:'',pending:null} : {}),...patch})
-      if (lead) onRun(run)
+    function refresh(force=false){
+      if(!valid())return Promise.resolve()
+      if(reading&&!force)return reading
+      const seq=++revision
+      const after=force?undefined:snapshot.run?.version
+      const job=post('workflows/team',{...params,after}).then(value=>{
+        if(!valid()||seq!==revision)return
+        const {binding}=value
+        if(binding&&(binding.workspaceId!==workspaceId||binding.session!==sessionId))throw Error('会话绑定发生变化。')
+        if(value.unchanged&&binding?.runId!==snapshot.run?.id)return refresh(true)
+        const run=value.unchanged?snapshot.run:value.run
+        if(binding&&(!run||run.id!==binding.runId))throw Error('本轮记录尚未同步。')
+        publish({binding,run,offline:false})
+      }).catch(()=>{
+        if(valid()&&seq===revision)publish({offline:true})
+      }).finally(()=>{if(reading===job)reading=undefined})
+      reading=job
+      return job
     }
-    async function refresh() {
-      if (!valid() || snapshot.busy || reading===seq) return
-      const request=reading=++seq
-      try {
-        const data=await post('workflows/lead',params)
-        if (seq===request) receive(data)
-      } catch (error) {
-        if (seq===request && (snapshot.restoring || snapshot.lead)) publish({warning:'状态未确认。'+error.message})
-      } finally { if (reading===request) reading=undefined }
-    }
-    async function submit(text,first=false,control=false) {
-      const {busy,trial,lead,pending}=snapshot
-      if (!valid() || busy) throw Error('请核对当前会话，等待上一次提交完成。')
-      if (!text.trim()) throw Error('请先输入工作流指令。')
-      if (!first && (!lead || snapshot.warning)) throw Error('请先刷新工作流状态。')
-      const uncertain=pending?.args
-      const request={...params,text,leadVersion:lead?.version??0,runId:lead?.runId??null,...(first && trial ? {trial} : {})}
-      if (uncertain && (text!==uncertain.text || request.trial!==uncertain.trial))
-        throw Error('上次提交尚未确认，请先用原文重试。')
-      const args=uncertain ?? {...request,submissionId:submissionId()}
-      seq++
-      publish({busy:true,pending:pending??{args,control},error:'',message:'',commandError:null})
-      try {
-        let result
-        try { result=await post('workflows/submit',args) }
-        catch (error) {
-          if (error.name!=='TimeoutError' || !valid()) throw error
-          result=await post('workflows/submit',args)
-        }
-        if (result.kind!=='exit' && !result.lead) throw Error('工作流尚未确认。')
-        receive(result,{message:result.message,pending:null,trial:false,...(control ? {} : {draft:''})})
-        return result
-      } catch (error) {
-        publish({error:error.message,...(error.rejected ? {pending:null} : {})})
-        if (error.rejected && lead) queueMicrotask(refresh)
+    async function submit(text,attachments=[]){
+      if(!valid())throw Error('项目或会话已切换。')
+      const {busy,pending}=snapshot
+      if(busy)throw Error('正在等待原请求。')
+      if(pending&&pending.text!==text)throw Error('上次发送结果未知。请先核对原会话，或用原文重试。')
+      const ticket=pending||{text,requestId:submissionId(),mode:fromText(text)||snapshot.mode}
+      const seq=++revision
+      publish({busy:true,commandError:null,pending:ticket})
+      try{
+        const result=await post('workflows/activate',{...params,...ticket,attachments})
+        if(!result.id||result.owner!==sessionId||!Number.isSafeInteger(result.round))throw Error('主控绑定尚未确认。')
+        publish({pending:null,mode:'architect'})
+        if(valid())await refresh(true)
+        return {message:'已接收第 '+result.round+' 轮任务'}
+      }catch(error){
+        if(error.rejected&&!pending)publish({pending:null})
+        if(seq===revision&&valid())void refresh(true)
         throw error
-      } finally { publish({busy:false}) }
+      }finally{publish({busy:false})}
     }
-    async function retry() {
-      const {pending,draft}=snapshot
-      if (!pending || !snapshot.lead) return
-      const {args,control}=pending
-      const first=args.runId===null
-      const result=await submit(args.text,first,control || draft!==args.text)
-      // If the first response was lost and a reload restored its native chip,
-      // only remove the exact draft whose receipt the Host just confirmed.
-      if (first && valid()) {
-        const {scope,shell,state}=inputOf(ctx,sessionId)
-        if (state.draft===args.text && ['plain','claimed'].includes(state.phase) &&
-            !state.attachmentIds?.length && !state.occurrences?.length && !shell.draftSnapshot?.quotes?.length &&
-            scope.bail(scope,'slash/input-consume-token',{guard:{kind:'bare-token',token:args.text.trim()}}))
-          shell.actions.persistDraft()
-      }
-      return result
+    async function control(command,extra={}){
+      const {run,busy}=snapshot
+      if(!run||busy||!valid()||run.owner!==sessionId)throw Error('请在本轮主控会话操作。')
+      const args={...params,command,runId:run.id,version:run.version,...extra}
+      ++revision
+      publish({busy:true,error:''})
+      try{
+        await post(command==='exit'?'workflows/exit':'workflows/control',args)
+        if(valid())await refresh(true)
+      }catch(error){
+        publish({error:error.message})
+        await refresh(true)
+      }finally{publish({busy:false})}
     }
     return {getSnapshot:()=>snapshot,subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn)},
-      refresh,submit,retry,publish,key}
+      refresh,submit,publish,control,valid,params}
   }
+
   // Presentation only. Both 0.2.1 and 0.2.2 carry a self-contained task order.
   // Never infer a role from a session title, the last visible bubble or a cached run.
   const operations = {
@@ -1442,282 +1414,245 @@
         installMessages(ctx.slots,'assistant-step',Assistant)
       }
       ctx.inject(['sidebarRight','sidebarRightTabs','workspaces','sessions','inputTriggers'],scope=>{
-        const inputs = new Map(), opened = new Map(), caches = new Map(), monitors = new Map(), channels = new Map()
-        function channel(id) {
-          const workspaceId=workspace(scope,id)
-          if (!workspaceId) throw Error('未确认会话所属项目。')
-          const key=JSON.stringify([workspaceId,id])
-          if (!channels.has(key)) channels.set(key,leadChannel(scope,workspaceId,id,run=>update(id,run)))
+        const channels=new Map()
+        const accent='light-dark(#087a6a,#70d9c4)'
+        const line='1px solid color-mix(in srgb,currentColor 14%,transparent)'
+        const strip={display:'flex',flexWrap:'wrap',alignItems:'center',gap:6,minWidth:0}
+        const spread={...strip,justifyContent:'space-between'}
+        const muted={fontSize:12,opacity:.72}
+        const messageStyle={whiteSpace:'pre-wrap',overflowWrap:'anywhere',margin:'5px 0'}
+        const actionStyle={border:line,borderRadius:8,color:'inherit',background:'transparent',
+          cursor:'pointer',font:'inherit',fontSize:12,lineHeight:1.5,padding:'4px 8px'}
+        const states={...status,pending:'待执行',running:'进行中',waiting:'待答复',decision:'待裁决',
+          'repair-required':'待修复',repairing:'修复中',released:'裁定放行',reported:'已回报',
+          delivered:'已送达',answered:'已答复',passed:'通过',returned:'已退回',unknown:'待核对',
+          claimed:'投递中',stale:'已失效',completed:'已完成',cancelled:'已取消',paused:'已暂停',blocked:'受阻',
+          failed:'失败',queued:'已排队',stopping:'停止中'}
+        const phaseOf=s=>states[s]||s
+        const events={created:'开始本轮',worker_created:'建立协作者会话',native_end:'原生回合结束',dispatch:'派工',
+          open_worker:'准备协作者',claim:'领取请求',accepted:'原生会话已接收',observed:'原生会话已接收',
+          reconciled:'已核对原生回执',delivery_issue:'投递异常',create_run:'选定流程',create_task:'增加任务',
+          update_task:'更新任务',ask:'请示',reply:'答复',report_blocker:'阻塞',complete:'协作者回报',
+          send:'消息',record_decision:'裁决',submit_patch:'提交补丁',finish:'结清本轮',result_read:'已读取结果',
+          messages_claimed:'收件箱派送',control:'运行控制',recover_worker:'恢复协作者',user_input:'用户介入'}
+        const labelRole=b=>b?[b.model,b.effort].filter(Boolean).join(' · '):''
+        const block=(value,key)=>value&&h('div',{style:messageStyle,key},value)
+        const tool=(label,fn,disabled=false,highlight=false)=>h('button',{type:'button',key:label,
+          style:{...actionStyle,color:highlight?accent:'inherit',opacity:disabled?.55:1},disabled,onClick:fn},label)
+        const fold=(label,body,key=label)=>h('details',{key,style:{padding:'7px 0'}},
+          h('summary',{style:{cursor:'pointer',fontSize:13}},label),body)
+        const buttonGroup=(...children)=>h('div',{style:strip},...children)
+        function channel(sessionId){
+          const workspaceId=workspace(scope,sessionId)
+          if(!workspaceId)throw Error('请先打开所属项目会话。')
+          const key=JSON.stringify([workspaceId,sessionId])
+          if(!channels.has(key))channels.set(key,teamChannel(scope,workspaceId,sessionId))
           return channels.get(key)
         }
-        function show(id,text='',runId='') {
-          const pending = {text,runId}
-          inputs.set(id,pending)
-          scope.sidebarRight.openTabIn(id,kind)
-          opened.get(id)?.()
-        }
-        function update(id,run) {
-          if (!belongs(run,id)) return
-          const targets = new Set([id])
-          if (run.execution==='native') {
-            targets.add(run.ownerSessionId)
-            for (const session of run.sessions) targets.add(session.id)
-          }
-          // Only opaque hints are cached. Looking up or controlling any task still
-          // requires the original workspace, Host membership and a fresh version.
-          for (const target of targets) {
-            if (!target) continue
-            // A shared lead window can belong to multiple historical runs.
-            if (target===run.ownerSessionId && run.leadId &&
-                channels.get(JSON.stringify([run.workspaceId,target]))?.getSnapshot().lead?.runId!==run.id) continue
-            try {
-              const key=JSON.stringify([kind,run.workspaceId,target])
-              if (!closed(run) || assigned(run,target)) localStorage.setItem(key,run.id)
-              else if (localStorage.getItem(key)===run.id) localStorage.removeItem(key)
-            } catch {}
-            monitors.get(target)?.(run)
-          }
-        }
-        const active = id=>[...document.querySelectorAll('[data-conversation-session]')].some(
-          node=>node.dataset.conversationSession===id && node.getClientRects().length)
+        function show(id){scope.sidebarRight.openTabIn(id,kind)}
+        const active=id=>[...document.querySelectorAll('[data-conversation-session]')].some(
+          node=>node.dataset.conversationSession===id&&node.getClientRects().length)
         let navigation=0
-        async function jump(from,to,runId,valid) {
-          const sequence=++navigation
-          const current=()=>sequence===navigation && valid() && active(from)
-          await openTask(scope,from,to,current)
-          // rc.4 adopts a per-session right panel after navigation. Wait until the
-          // requested conversation is visible. Never force a switch on polling.
-          for (let n=0;n<80 && sequence===navigation;n++) {
-            if (active(to)) {
-              show(to,'',runId)
-              return
-            }
-            await new Promise(resolve=>setTimeout(resolve,100))
-          }
+        async function jump(route,to){
+          const from=route.params.sessionId
+          const n=++navigation
+          try{
+            await openTask(scope,from,to,()=>n===navigation&&route.valid()&&active(from))
+          }catch(e){route.publish({error:e.message})}
         }
-        function Pane({sessionId}) {
-          const ref = useRef(null)
+        function useRoute(route){
+          const view=useSyncExternalStore(route.subscribe,route.getSnapshot)
+          const live=view.run&&!closed(view.run)
           useEffect(()=>{
-            const workspaceId = workspace(scope,sessionId)
-            if (!workspaceId) {
-              ref.current.textContent='工作区未就绪，请重新打开工作流。'
-              return
+            let mounted=true,handle
+            const sync=()=>{
+              if(!mounted||!route.valid())return
+              clearTimeout(handle)
+              if(!document.hidden)void route.refresh()
+              if(view.binding)handle=setTimeout(sync,live?1600:4300)
             }
-            const key = JSON.stringify([workspaceId,sessionId])
-            if (!caches.has(key)) caches.set(key,{})
-            const valid = () => workspace(scope,sessionId)===workspaceId
-            const pending = inputs.get(sessionId)
-            inputs.delete(sessionId)
-            const pane = mount(ref.current,{
-              workspaceId,sessionId,valid,cache:caches.get(key),discover:true,...pending,
-              current:()=>channels.get(key)?.getSnapshot().lead?.runId,
-              onRun:run=>update(sessionId,run),
-              openSession:(id,runId,stillHere)=>jump(sessionId,id,runId,()=>valid() && stillHere())
-            })
-            opened.set(sessionId,()=>{
-              const next = inputs.get(sessionId)
-              if (!next) {
-                void pane.refresh(true)
-                return
-              }
-              inputs.delete(sessionId)
-              void pane.open(next.text,next.runId)
-            })
-            return ()=>{opened.delete(sessionId);pane.destroy()}
-          },[sessionId])
-          return h('div',{ref,style:{height:'100%',width:'100%',minHeight:0,minWidth:0}})
+            sync()
+            document.addEventListener('visibilitychange',sync)
+            window.addEventListener('focus',sync)
+            return ()=>{mounted=false;clearTimeout(handle)
+              document.removeEventListener('visibilitychange',sync);window.removeEventListener('focus',sync)}
+          },[route,!!view.binding,!!live])
+          return view
         }
-        const toolsStyle={display:'flex',alignItems:'center',flexWrap:'wrap',gap:6,fontSize:12,lineHeight:1.5}
-        const actionStyle={border:'1px solid color-mix(in srgb,currentColor 16%,transparent)',borderRadius:9,
-          color:'inherit',background:'transparent',cursor:'pointer',font:'inherit',padding:'4px 9px'}
-        function Setup({sessionId,input}) {
-          if (input?.claim?.name!==command || !workspace(scope,sessionId)) return null
+        function Setup({sessionId,input}){
+          if(input?.claim?.name!==command||!workspace(scope,sessionId))return null
           return h(Options,{sessionId,route:channel(sessionId),input})
         }
-        function Options({sessionId,route,input}) {
-          const {trial,busy,pending,commandError}=useSyncExternalStore(route.subscribe,route.getSnapshot)
-          useEffect(()=>()=>{if (!route.getSnapshot().pending) route.publish({trial:false,commandError:null})},[route])
-          const dispatcher=/(?:调度员?|经理)模式|dispatcher-led/iu.test(input.draft)
-          return h('div',{style:{...toolsStyle,padding:'6px 10px'}},
-            h('span',{style:{flex:'1 1 160px'}},busy?'正在提交工作流…':pending?'上次提交未确认，请用原文重试。':trial ? '仅本次隔离验收' :
-              dispatcher?'调度模式 · 默认 DeepSeek V4.1 Flash max':'总师模式 · 沿用当前会话模型'),
-            h('button',{type:'button',style:actionStyle,disabled:busy,onClick:()=>show(sessionId,input.draft)},'工作台'),
-            h('select',{'aria-label':'工作流验收预设',value:String(trial),disabled:busy||!!pending,style:{...actionStyle,maxWidth:'100%'},
-              onChange:e=>route.publish({trial:e.target.value==='terra'?'terra':e.target.value==='true',commandError:null})},
-              h('option',{value:'false'},'日常配置'),
-              h('option',{value:'true'},'仅本次 · Hydrogen / Terra low'),
-              h('option',{value:'terra'},'仅本次 · 全角色 Terra low')),
-            !busy && commandError && commandError.draftRev===input.draftRev &&
-              h('div',{role:'alert',style:{flex:'1 1 100%',minWidth:0,maxHeight:'18vh',overflow:'auto',
-                whiteSpace:'pre-wrap',overflowWrap:'anywhere',userSelect:'text',
-                color:'light-dark(#a03915,#ffba9b)'}},commandError.text))
+        function Options({sessionId,route,input}){
+          const {busy,pending,mode,commandError}=useSyncExternalStore(route.subscribe,route.getSnapshot)
+          const explicit=fromText(input.draft)
+          const chosen=explicit||mode
+          useEffect(()=>()=>{if(!route.getSnapshot().pending)route.publish({mode:'architect',commandError:null})},[route])
+          return h('div',{style:{...strip,padding:'6px 9px',fontSize:12}},
+            h('select',{'aria-label':'主控模式',value:chosen,disabled:busy||!!pending||!!explicit,style:actionStyle,
+              onChange:e=>route.publish({mode:e.target.value})},
+              ...Object.entries(modes).map(([id,name])=>h('option',{key:id,value:id},name))),
+            h('span',{style:{flex:'1 1 110px'}},busy?'正在发送…':pending?'上次发送未确认，原文重试可核对。':
+              chosen==='dispatcher'?'只读调度 · 沿用当前模型':'总师 · 沿用当前模型与权限'),
+            tool('工作台',()=>show(sessionId),false,true),
+            !busy&&commandError&&commandError.draftRev===input.draftRev&&
+              h('div',{role:'alert',style:{...messageStyle,flex:'1 1 100%',color:'light-dark(#a03915,#ffba9b)'}},commandError.text))
         }
-        function LeadComposer({sessionId,matched:route}) {
-          const {lead,run,draft,busy,pending,message,error,warning}=useSyncExternalStore(route.subscribe,route.getSnapshot)
-          const [cancelRun,confirmCancel]=useState('')
-          const editor=useRef(null)
-          const waiting=busy || !lead || !!warning || !!pending
-          const fail=e=>route.publish({error:e.message})
-          // The native /btw plugin owns the sidebar and its independent draft.
-          // Focus only that tab, without sending through the hidden composer.
-          const sideChat=()=>{
-            const side='dsh-history-snapshot'
-            if (!workspace(scope,sessionId) || channel(sessionId)!==route ||
-                !scope.slots.entries('sidebar.right.pane.tab').some(e=>e.options.key===side))
-              throw Error('当前窗口尚未加载侧聊。')
-            scope.sidebarRight.openTabIn(sessionId,side)
-            window.dispatchEvent(new CustomEvent('dsh-btw-open',{detail:sessionId}))
-          }
-          const done=result=>{
-            if (result?.kind==='exit') inputOf(scope,sessionId).shell.notify('info',result.message)
-            opened.get(sessionId)?.()
-          }
-          const submit=(text,control=false)=>{
-            if (waiting || !text.trim()) return
-            const line=text.trim()
-            if (/^\/btw(?:\s|$)/iu.test(line)) {
-              try {
-                sideChat()
-                if (line.length===4) route.publish({draft:'',error:''})
-                else route.publish({message:'请在侧聊输入框提问。原文已保留，未发送。'})
-              } catch (e) { fail(e) }
-              return
-            }
-            if (line.startsWith('/') && !tokenOf(line)) return fail(Error('工作流模式下仅支持 /workflow 和 /btw。'))
-            void route.submit(text,false,control).then(done).catch(fail)
-          }
-          const action=(name,click,disabled=busy,style={})=>h('button',{type:'button',disabled,
-            style:{...actionStyle,...style,opacity:disabled ? .6 : 1},onClick:click},name)
-          const chat=lead?.chat, current=run?.current
-          const role=run?.roles?.[lead?.mode]
-          const status=lead ? [lead.trial && '隔离验收','第 '+lead.round+' 轮',phase(run.phase),
-            !closed(run) && current && actionTitle(current),role?.model,role?.effort].filter(Boolean).join(' · ') : '正在恢复工作流…'
-          const showRun=()=>show(sessionId,'',lead.runId)
-          const active=run && ['running','waiting','paused'].includes(run.phase)
-          const supplement=()=>{
-            if (!/^补充要求/u.test(draft)) route.publish({draft:'补充要求　'+draft})
-            editor.current?.focus()
-          }
-          return h('section',{'aria-label':'工作流模式',style:{border:actionStyle.border,borderRadius:18,
-            padding:'10px 14px',minWidth:0,overflowWrap:'anywhere',fontSize:13,lineHeight:1.5}},
-            h('div',{style:toolsStyle},
-              lead && h('strong',{style:{borderRadius:6,padding:'3px 8px',color:'light-dark(#08695f,#71dec8)',
-                background:'light-dark(#dbf4ec,#143d38)'}},modes[lead.mode]),
-              h('span',{style:{flex:'1 1 130px'}},status),
-              lead && action('工作台',showRun,false),
-              lead && action('/btw 侧聊',()=>{try { sideChat() } catch (e) { fail(e) }},false),
-              action('刷新',route.refresh)),
-            pending && !busy && lead && h('div',{style:toolsStyle},
-              h('span',null,'上次提交未确认'),action('按原文重试',()=>void route.retry().then(done).catch(fail),!!warning),
-              h('details',null,h('summary',null,'查看原文'),h('div',{style:{...bodyStyle,maxHeight:'16vh',overflow:'auto'}},pending.args.text))),
-            run?.reason && ['blocked','waiting','paused'].includes(run.phase) && h('div',{role:'status'},run.reason),
-            chat && h('div',{role:'status'},'讨论 · '+({queued:'排队中',sent:'已发送',unknown:'状态未确认'}[chat.phase]||chat.phase),
-              chat.reason && '　'+chat.reason),
-            (error||warning||message) && h('div',{role:error||warning?'alert':'status',style:{
-              paddingTop:4,maxHeight:'18vh',overflow:'auto',whiteSpace:'pre-wrap',userSelect:'text',
-              color:error||warning?'light-dark(#a03915,#ffba9b)':'inherit'}},error||warning||message),
-            h('textarea',{ref:editor,'aria-label':'工作流指令',value:draft,readOnly:busy,rows:2,
-              placeholder:run && closed(run)?'输入下一轮任务，或向'+label(run.mode)+'提问':'发送指令或询问进展，Shift + Enter 换行',
-              style:{boxSizing:'border-box',width:'100%',display:'block',padding:'8px 0',border:0,outlineOffset:2,
-                background:'transparent',color:'inherit',resize:'vertical',font:'inherit',fontSize:15,lineHeight:1.5,
-                fieldSizing:'content',minHeight:60,maxHeight:'34vh'},
-              onChange:e=>route.publish({draft:e.target.value,error:''}),
-              onKeyDown:e=>{
-                e.stopPropagation()
-                if (e.key!=='Enter' || e.shiftKey || e.nativeEvent.isComposing || e.nativeEvent.keyCode===229) return
-                e.preventDefault()
-                if (!e.repeat) submit(e.currentTarget.value)
-              }}),
-            h('div',{style:toolsStyle},
-              active && !run.exhausted &&
-                (run.phase==='paused'?action('继续',()=>submit('继续',true),waiting):
-                  action('立即暂停',()=>submit('暂停',true),waiting)),
-              active && action('补充要求',supplement,waiting),
-              active && (cancelRun===run.id ? h(Fragment,null,
-                action('返回',()=>confirmCancel('')),
-                action('确认停止本轮',()=>{confirmCancel('');submit('停止本轮',true)},waiting))
-                : action('停止本轮',()=>confirmCancel(run.id),waiting)),
-              run && closed(run) && action('退出工作流模式',()=>submit('退出工作流模式',true),waiting || !!draft),
-              h('span',{style:{flex:1}}),
-              action(busy?'提交中…':'发送',()=>submit(draft),waiting || !draft.trim(),
-                {background:'light-dark(#106e63,#65debf)',color:'light-dark(white,#12352f)',padding:'6px 16px'})))
+        function Monitor({sessionId}){
+          if(!workspace(scope,sessionId))return null
+          return h(Indicator,{sessionId,route:channel(sessionId)})
         }
-        function Monitor({sessionId}) {
-          const list=scope.get('workspaces').list
-          const workspaceId=useSyncExternalStore(fn=>list.subscribe(fn),()=>workspace(scope,sessionId))
-          return workspaceId ? h(SessionMonitor,{key:JSON.stringify([workspaceId,sessionId]),sessionId,route:channel(sessionId)}) : null
+        function Indicator({sessionId,route}){
+          const {binding,run,offline}=useRoute(route)
+          if(!binding||!run)return null
+          const worker=run.dispatches?.find(d=>d.id===binding.dispatch)
+          const name=worker?.title||run.title||modes[run.mode]
+          const state=offline?'未同步':phaseOf(worker?.phase||run.phase)
+          return h('button',{type:'button',title:'打开工作流 · 第 '+run.round+' 轮 · '+state,
+            onClick:()=>show(sessionId),style:{...actionStyle,border:0,whiteSpace:'nowrap',color:accent}},
+            name+' · '+state)
         }
-        function SessionMonitor({sessionId,route}) {
-          const state=useSyncExternalStore(route.subscribe,route.getSnapshot)
-          const bound=!!state.lead || !!state.restoring
-          useEffect(()=>{
-            // The chain overlay keeps the native composer mounted, including
-            // approvals, questions, unsent drafts and this session's monitor.
-            if (!bound) return
-            return scope.slots.register({name:'conversation.composer',priority:100,
-              select:owner=>{
-                if (owner.sessionId!==sessionId || owner.pendingInteraction || owner.session?.removed ||
-                    !workspace(scope,sessionId) || channel(sessionId)!==route ||
-                    scope.get('conversation')?.blocks?.storeFor(sessionId)?.getSnapshot()) return null
-                return route
-              }},LeadComposer)
-          },[sessionId,route,bound])
-          useEffect(()=>{
-            void route.refresh()
-            const poll=()=>{
-              const {lead,restoring}=route.getSnapshot()
-              if ((lead || restoring) && !document.hidden && active(sessionId)) void route.refresh()
-            }
-            const storage=e=>{if (e.key===route.key) void route.refresh()}
-            const timer=setInterval(poll,4000)
-            window.addEventListener('storage',storage)
-            document.addEventListener('visibilitychange',poll)
-            return ()=>{
-              clearInterval(timer)
-              window.removeEventListener('storage',storage)
-              document.removeEventListener('visibilitychange',poll)
-            }
-          },[sessionId,route])
-          const [run,setRun] = useState(null)
-          const [message,setMessage] = useState('')
-          const [busy,setBusy] = useState(false)
-          useEffect(()=>{
-            const workspaceId = workspace(scope,sessionId)
-            if (!workspaceId) return
-            let active = true, touched = false
-            monitors.set(sessionId,value=>{touched=true; setRun(value)})
-            // Only a known run hint can trigger a legacy run lookup.
-            let runId
-            try {runId=localStorage.getItem(JSON.stringify([kind,workspaceId,sessionId]))} catch {}
-            if (runId) void post('workflows/get',{sessionId,workspaceId,runId}).then(({run})=>{
-              if (active && !touched && workspace(scope,sessionId)===workspaceId &&
-                  run.workspaceId===workspaceId && run.id===runId && belongs(run,sessionId)) update(sessionId,run)
-            }).catch(()=>{})
-            return ()=>{active=false;monitors.delete(sessionId)}
-          },[sessionId])
-          if (bound || !run || (run.leadId && sessionId===run.ownerSessionId) ||
-              !belongs(run,sessionId) || (closed(run) && !assigned(run,sessionId))) return null
-          const pause = async () => {
-            if (busy || run.workspaceId!==workspace(scope,sessionId)) return
-            setBusy(true);setMessage('')
-            try {
-              const query={workspaceId:run.workspaceId,sessionId,runId:run.id}
-              const {run:latest}=await post('workflows/get',query)
-              if (workspace(scope,sessionId)!==run.workspaceId || latest.id!==run.id ||
-                  !manages(latest,sessionId) || latest.workspaceId!==run.workspaceId) throw Error('会话已切换')
-              const {run:next}=await post('workflows/control',{
-                ...query,command:'pause',version:latest.version,
-              })
-              if (run.workspaceId!==workspace(scope,sessionId) || next.id!==run.id) return
-              setRun(next)
-            } catch { setMessage('停机尚未确认，请核对。') }
-            finally { setBusy(false);opened.get(sessionId)?.() }
+        function Control({route,view}){
+          const {run:r,busy,offline}=view
+          const [confirm,setConfirm]=useState('')
+          const action=(title,command,extra={},danger=false)=>{
+            const id=command+(extra.requestId||'')
+            return tool(confirm===id?'确认'+title:title,()=>{
+              if(danger&&confirm!==id){setConfirm(id);return}
+              setConfirm('')
+              void route.control(command,extra)
+            },busy||offline,command==='resume')
           }
-          const style={color:'inherit',background:'none',border:0,padding:'2px 5px',font:'inherit',cursor:'pointer'}
-          return h('div',{style:{display:'flex',alignItems:'center',fontSize:12}},
-            h('button',{type:'button',style,onClick:()=>show(sessionId,'',run.id)},'工作流'),
-            manages(run,sessionId) && !['paused','stopping','completed','cancelled','blocked'].includes(run.phase) && h('button',{type:'button',style,disabled:busy,onClick:pause},'立即暂停'),
-            message && h('span',{role:'alert'},message))
+          return buttonGroup(
+            r.phase==='running'&&action('暂停','pause'),
+            ['blocked','paused'].includes(r.phase)&&!r.outbox.some(o=>o.phase==='unknown')&&action('继续','resume'),
+            !closed(r)&&r.phase!=='stopping'&&action('停止本轮','stop',{},true),
+            closed(r)&&action('退出工作流模式','exit'),
+            ...r.outbox.filter(o=>o.phase==='unknown').map(o=>h('div',{key:o.id,style:messageStyle},
+              block(o.reason||'待核对原生会话和工作区。'),
+              buttonGroup(action('重新核对','recheck',{requestId:o.id}),
+                action('核对后结束本轮','closeUnknown',{requestId:o.id,confirm:true},true)))))
+        }
+        function TaskCard({task:t,run:r,route}){
+          const jobs=r.dispatches.filter(d=>d.task===t.id)
+          const reviewState=c=>c.state!=='repaired'?phaseOf(c.state):c.level==='group'?'已修复，未复验':'已修复，未复审'
+          const workflow=r.skills.workflows.find(s=>s.name===r.workflow)
+          const title=t.id===t.title?t.id:t.id+' · '+t.title
+          return h('section',{style:{padding:'12px',border:line,borderRadius:12,margin:'9px 0'}},
+            h('div',{style:spread},h('strong',null,title),h('span',{style:{color:accent}},phaseOf(t.status))),
+            t.dependsOn?.length>0&&h('div',{style:muted},'依赖　'+t.dependsOn.join('、')),
+            t.checks.map(c=>{
+              const rule=workflow?.checks?.find(v=>v.id===c.rule)
+              const name=r.skills.workers.find(v=>v.name===rule?.worker)?.title||c.rule
+              return h('div',{key:c.dispatch,style:{...muted,marginTop:4}},(c.level==='group'?t.group+' · ':'')+name+' · '+reviewState(c))
+            }),
+            jobs.map((d,i)=>{
+              const decision=r.decisions.find(v=>v.dispatch===d.id)
+              const result=d.result
+              const label=d.title+(d.commit?' · 提交':d.repairOf?' · 修复':'')
+              const state=result?.verdict==='return'?'已退回':result?.verdict==='pass'?'通过':phaseOf(d.phase)
+              return h('div',{key:d.id,style:{borderTop:line,paddingTop:8,marginTop:8}},
+                h('div',{style:spread},h('span',null,(i+1)+'. '+label+' · '+state),
+                  d.sessionId&&d.sessionId!==route.params.sessionId&&tool('打开任务',()=>jump(route,d.sessionId),false,true)),
+                h('div',{style:muted},labelRole(d.binding)+(d.readOnly?' · 只读':'')),
+                d.reason&&block(d.reason),
+                fold('任务说明'+(result?'与结果':''),h(Fragment,null,block(d.goal),
+                  result&&block(result.summary),result?.evidence?.map((e,i)=>block(e,i)),
+                  result?.findings?.map(f=>block(f.id+(f.hard?'（硬性条件）':'')+'　'+f.text,f.id)))),
+                decision&&fold('主控裁决 · 采纳 '+decision.accepted+' 项，驳回 '+decision.rejected+' 项',
+                  decision.items.map(v=>block(v.id+' · '+(v.adopt?'采纳':'驳回')+'　'+v.reason,v.id))))
+            }),
+            t.patch&&fold('本地补丁 · '+t.patch.commit.slice(0,12),h(Fragment,null,
+              block(t.patch.actualMessage||t.patch.message),block(t.patch.commit),block(t.patch.files.join('\n')))),
+            !t.patch&&t.summary&&fold('交付摘要',block(t.summary)))
+        }
+        function Timeline({run:r}){
+          const actions={ask:'请示',report_blocker:'阻塞',reply:'答复',user:'用户输入',failure:'失败',
+            progress:'进展',note:'补充要求',continue:'继续'}
+          const notes=r.messages.filter(m=>m.kind!=='result')
+          return h(Fragment,null,
+            notes.length>0&&fold('协作消息 · '+notes.length,notes.map(m=>{
+              const job=r.dispatches.find(d=>d.id===m.dispatch)
+              return h('div',{key:m.id,style:{borderTop:line,padding:'7px 0'}},
+                h('div',{style:muted},[job?.task,job?.title,actions[m.kind]||m.kind,phaseOf(m.state)].filter(Boolean).join(' · ')),
+                block(m.text))
+            })),
+            fold('运行记录 · 第 '+r.version+' 版',r.events.slice().reverse().map(e=>
+              h('div',{key:e.version,style:{...spread,padding:'3px 0',fontSize:12}},
+                h('span',null,[e.version,events[e.type]||e.type,e.task,e.command,e.status&&phaseOf(e.status)].filter(Boolean).join(' · ')),
+                h('time',{style:muted},new Date(e.at).toLocaleTimeString())))),
+            fold('本轮 Skill 版本',Object.entries(r.skills).flatMap(([kind,list])=>list.map(s=>
+              h('div',{key:kind+s.name,style:muted},s.title+' · '+s.version+' · '+(s.digest||'').slice(0,10))))))
+        }
+        function Run({route,view,run:r,historical}){
+          const owner=r.owner===route.params.sessionId
+          const groups=[...new Set(r.tasks.map(t=>t.group))]
+          const done=r.tasks.filter(t=>t.counted&&t.status==='completed').length
+          const n=r.tasks.filter(t=>t.counted).length
+          const flow=r.skills.workflows.find(v=>v.name===r.workflow)
+          const questions=r.messages.filter(m=>['ask','report_blocker'].includes(m.kind)&&!m.answeredBy&&
+            !['stale','cancelled'].includes(m.state))
+          return h(Fragment,null,
+            h('div',{style:spread},h('strong',null,r.title+' · 第 '+r.round+' 轮'),
+              h('span',{style:{color:accent}},phaseOf(r.phase))),
+            h('div',{style:{...muted,marginTop:4}},[flow?.title,labelRole(r.selection)].filter(Boolean).join(' · ')),
+            fold('本轮指令',block(r.text)),
+            !owner&&tool('打开主控对话',()=>jump(route,r.owner),false,true),
+            owner&&!historical&&h(Control,{route,view}),
+            r.reason&&block(r.reason),
+            questions.map(m=>h('div',{key:m.id,style:{borderLeft:'3px solid '+accent,padding:'4px 10px',marginTop:10}},
+              h('strong',null,'待主控处理'),block(m.text))),
+            n>0&&h('div',{style:{padding:'12px 0 4px'}},h('div',{style:spread},
+              h('strong',null,'目标完成　'+done+' / '+n),h('span',{style:muted},'在途 '+r.active+' · 补丁 '+r.patches.length)),
+              h('progress',{max:n,value:done,'aria-label':'目标完成进度',style:{width:'100%',height:6,accentColor:accent}})),
+            groups.map(group=>h('div',{key:group},
+              group&&h('strong',{style:{display:'block',marginTop:12}},group),
+              r.tasks.filter(t=>t.group===group).map(task=>h(TaskCard,{key:task.id,task,run:r,route})))),
+            r.summary&&fold('本轮总结',block(r.summary)),
+            h(Timeline,{run:r}))
+        }
+        function Pane({sessionId}){
+          if(!workspace(scope,sessionId))return h('div',{style:{padding:16}},'请先打开项目会话。')
+          return h(Workbench,{key:sessionId,route:channel(sessionId)})
+        }
+        function Workbench({route}){
+          const view=useRoute(route)
+          const [past,setPast]=useState(null)
+          const [history,setHistory]=useState(null)
+          const [error,setError]=useState('')
+          const seq=useRef(0)
+          useEffect(()=>()=>{++seq.current},[])
+          async function load(which,id){
+            const n=++seq.current
+            setError('')
+            try{
+              const response=await post('workflows/'+which,{...route.params,runId:id})
+              if(n!==seq.current||!route.valid())return
+              if(which==='list')setHistory(response)
+              else if(response.run?.id===id){
+                setPast(response.run)
+                setHistory(null)
+              }else throw Error('该轮记录不可用。')
+            }catch(e){if(n===seq.current)setError(e.message)}
+          }
+          const back=()=>{++seq.current;setHistory(null);setPast(null);setError('');void route.refresh(true)}
+          const r=past||view.run
+          return h('section',{style:{fontSize:13,lineHeight:1.6,height:'100%',minHeight:0,minWidth:0,overflow:'auto',
+            padding:'0 14px 28px',overflowWrap:'anywhere',userSelect:'text',WebkitUserSelect:'text'}},
+            h('header',{style:{...spread,borderBottom:line,marginBottom:13,padding:'12px 0'}},
+              h('strong',{style:{fontSize:15}},history?'项目运行记录':past?'历史工作流':'工作流'),
+              history||past?tool('返回当前会话',back):buttonGroup(tool('历史',()=>load('list')),tool('刷新',back))),
+            (error||view.error||view.offline)&&h('p',{role:'alert'},error||view.error||'未能同步 Host。请检查连接后刷新。'),
+            history?h(Fragment,null,history.runs.map(row=>h('button',{key:row.id,type:'button',onClick:()=>load('team',row.id),
+              style:{...actionStyle,width:'100%',marginBottom:8,textAlign:'left',fontSize:13,overflowWrap:'anywhere'}},
+              h('strong',null,row.title+' · 第 '+row.round+' 轮 · '+phaseOf(row.phase)),block(row.text.slice(0,130)),
+              h('span',{style:muted},new Date(row.createdAt).toLocaleString()))),
+              history.history?.length>0&&fold('早期原生会话',history.history.map(row=>h('div',{key:row.id,style:{marginBottom:10}},
+                block(row.text||row.id.slice(0,6)),buttonGroup(...(row.sessions||[]).map(s=>
+                  h('button',{key:s.id,type:'button',style:actionStyle,onClick:()=>jump(route,s.id)},label(s.role)||'打开')))))))
+              :r?h(Run,{route,view,run:r,historical:!!past}):h(Fragment,null,h('strong',null,'从主对话开始'),
+                block('选中 /workflow，在原输入框里写下目标。可选总师或只读调度。'),
+                block('任务开始后，这里会展示进度、协作者、待决问题和执行记录。完成后直接在同一对话继续。')))
         }
         const trigger = source(scope,channel)
         function Adjacent({sessionId}) {
@@ -1780,7 +1715,7 @@
           ['conversation.input.left','workflows-monitor',Monitor]
         ]) scope.slots.inject(name,()=>scope.slots.register({name,id,order:21,inject:sessionId=>({sessionId})},component))
         scope.effect(()=>scope.inputTriggers.registerSource(trigger),'workflows: /' + command)
-        scope.effect(()=>()=>{navigation++;inputs.clear();opened.clear();caches.clear();monitors.clear();channels.clear()},'workflows: session views')
+        scope.effect(()=>()=>{navigation++;channels.clear()},'workflows: session views')
       })
     }
     return {apply,inject:['slots'],[Symbol.toStringTag]:'Module'}

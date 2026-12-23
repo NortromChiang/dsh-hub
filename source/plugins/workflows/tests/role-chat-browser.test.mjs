@@ -157,7 +157,7 @@ test('rc.4 chat • late renderer, history backfill, streamed receipt and native
   assert.deepEqual(errors,[])
 })
 
-test('rc.4 submit machine and composer chain • lead takeover, approvals, drafts, follow-up and exit',chromiumOptions,async t=>{
+test('rc.4 submit machine and composer chain • native input ownership, draft retention, approvals, progress and exit',chromiumOptions,async t=>{
   const {page,errors}=await setupPage(t)
   // Exercise the pinned state transitions, including the default-send fallback,
   // without loading any credentials, model, workspace service or real shell.
@@ -201,34 +201,32 @@ test('rc.4 submit machine and composer chain • lead takeover, approvals, draft
         selected && h(selected.component,{...owner,matched:selected.select(owner)}))
     }
     window.render=pendingInteraction=>root.render(h(View,{pendingInteraction}))
-    let bound={lead:null,run:null}
-    window.running=()=>{bound={...bound,run:{...bound.run,phase:'running'}}}
+    let bound={binding:null}
     window.submitted=[]
     window.fetch=async(url,opts)=>{
       const request=JSON.parse(opts.body)
       const json=value=>({ok:true,json:async()=>value})
-      if (request.action==='workflows/lead') return json(bound)
-      if (request.action!=='workflows/submit') throw Error(request.action)
-      if (window.offline) {
-        window.unconfirmed=request
-        throw Error('网络暂不可用')
+      if (request.action==='workflows/team')return json(bound)
+      if (request.action==='workflows/exit'){
+        bound={binding:null}
+        return json({exited:true})
       }
+      if(request.action!=='workflows/activate')throw Error(request.action)
+      if(window.offline){window.unconfirmed=request;throw Error('网络暂不可用')}
       window.submitted.push(request)
-      if (window.refuse) return {...json({error:'计划路径有误'}),ok:false,status:409}
-      if (request.text==='退出工作流模式'){
-        bound={lead:null,run:null}
-        return json({...bound,kind:'exit',message:'已退出工作流模式'})
-      }
-      if (request.text==='停止本轮'){
-        bound={...bound,run:{...bound.run,phase:'cancelled'}}
-        return json({...bound,kind:'control',message:'本轮已停止'})
-      }
-      const round=(bound.lead?.round??0)+1,runId='run'+round
-      bound={lead:{sessionId,mode:'architect',version:round,round,runId},
-        run:{id:runId,workspaceId:'project',mode:'architect',ownerSessionId:sessionId,
-          leadId:'lead',execution:'native',phase:'completed',round,sessions:[]}}
-      return json({...bound,kind:'start',message:'已接收第'+round+'轮'})
+      if(window.refuse)return {...json({error:'预检未通过'}),ok:false,status:409}
+      const run={id:'run',version:8,round:1,owner:'here',title:'总师',mode:'architect',phase:'completed',
+        text:request.text,skills:{coordinators:[],workers:[],workflows:[]},events:[],outbox:[],
+        messages:[],decisions:[],patches:[],dispatches:[{id:'a',title:'校对',phase:'completed',sessionId:'other',task:'fact'}],
+        tasks:[{id:'fact',title:'核查材料',checks:[],counted:true,group:'调研',status:'completed'}]}
+      bound={binding:{session:'here',workspaceId:'project',mode:'architect',runId:run.id,kind:'owner'},run}
+      return json(run)
     }
+    window.workbench=()=>{
+      const Pane=component('sidebar.right.pane.tab')
+      root.render(h('section',null,h(Pane,{sessionId})))
+    }
+    window.composers=()=>slots.entriesOfSlot(name).length
     window.pick=()=>{
       const {claim}=source.onPick({session,position:'leading',span:{start:0,end:4,draftRev:3}})
       machine.dispatch({type:'claim',claim})
@@ -254,95 +252,35 @@ test('rc.4 submit machine and composer chain • lead takeover, approvals, draft
     }
     window.render()
   })
-  const native=page.getByLabel('原生输入'),editor=page.getByLabel('工作流指令')
+  const native=page.getByLabel('原生输入')
   await native.fill('未发送的原生草稿')
   await page.evaluate(()=>window.pick())
-  await page.getByLabel('工作流验收预设').selectOption('terra')
+  assert.equal(await page.getByLabel('主控模式').inputValue(),'architect')
   await page.evaluate(()=>{window.refuse=true})
   assert.deepEqual(await page.evaluate(()=>window.sendClaim()),['claimed','/workflow 总师模式，完成 A1','error'])
-  await native.waitFor()
-  const alert=page.getByRole('alert')
-  await alert.filter({hasText:'计划路径有误'}).waitFor()
-  assert.equal(await page.getByLabel('工作流验收预设').inputValue(),'terra')
-  await page.evaluate(()=>window.editClaim(''))
-  await alert.waitFor({state:'detached'})
-  assert.deepEqual(await page.evaluate(()=>window.sendClaim()),['claimed','/workflow ','error'])
-  await alert.filter({hasText:'请在 /workflow 后输入任务'}).waitFor()
-  await page.getByLabel('工作流验收预设').selectOption('false')
-  await alert.waitFor({state:'detached'})
-  await page.getByLabel('工作流验收预设').selectOption('terra')
-  await page.evaluate(()=>window.editClaim('总师模式，完成 A1'))
-  await alert.waitFor({state:'detached'})
-  assert.equal((await page.evaluate(()=>window.submitted)).length,1)
+  await page.getByRole('alert').filter({hasText:'预检未通过'}).waitFor()
+  assert.equal(await native.inputValue(),'未发送的原生草稿')
   await page.evaluate(()=>{window.refuse=false;window.offline=true})
-  assert.deepEqual(await page.evaluate(()=>window.sendClaim()),['claimed','/workflow 总师模式，完成 A1','error'])
-  await alert.filter({hasText:'网络暂不可用'}).waitFor()
-  await page.getByText('上次提交未确认，请用原文重试。').waitFor()
-  assert.ok(await page.getByLabel('工作流验收预设').isDisabled())
+  assert.equal((await page.evaluate(()=>window.sendClaim()))[2],'error')
   await page.evaluate(()=>{window.offline=false})
   assert.deepEqual(await page.evaluate(()=>window.sendClaim()),['plain','','success'])
   assert.deepEqual(await page.evaluate(()=>window.unconfirmed),await page.evaluate(()=>window.submitted[1]))
-  await editor.waitFor()
-  assert.equal(await alert.count(),0)
-  assert.equal(await native.isVisible(),false)
-  assert.equal(await page.evaluate(()=>window.panel),undefined)
-  await editor.fill('草稿')
+  await page.getByRole('button',{name:'总师 · 已完成'}).waitFor()
+  assert.equal(await page.evaluate(()=>window.composers()),0)
+  assert.equal(await native.isVisible(),true)
   await page.evaluate(()=>window.render({kind:'approval'}))
-  await native.waitFor()
   assert.equal(await native.inputValue(),'未发送的原生草稿')
-  await page.evaluate(()=>window.render())
-  await editor.waitFor()
-  assert.equal(await editor.inputValue(),'草稿')
-  await editor.dispatchEvent('keydown',{key:'Enter',isComposing:true})
-  await editor.press('Shift+Enter')
+  await native.fill('继续下一轮')
   assert.equal((await page.evaluate(()=>window.submitted)).length,2)
-  const follow='继续完成 docs/plan/test.md 的 L1a、L1b 两个子任务\n评审与验收保持默认'
-  await editor.fill(follow)
-  await page.evaluate(()=>{window.refuse=true})
-  await editor.press('Enter')
-  await page.getByRole('alert').getByText('计划路径有误').waitFor()
-  assert.equal(await editor.inputValue(),follow)
-  await page.evaluate(()=>{window.refuse=false})
-  await page.getByRole('button',{name:'发送',exact:true}).click()
-  await page.getByText('已接收第2轮').waitFor()
-  const sent=await page.evaluate(()=>window.submitted)
-  assert.equal(sent.length,4)
-  assert.equal(sent[1].trial,'terra')
-  assert.equal(sent[3].trial,undefined)
-  assert.equal(sent[3].runId,'run1')
-  assert.equal(sent[3].leadVersion,1)
-  assert.equal(sent[3].text,follow)
-  assert.equal(await editor.inputValue(),'')
-  assert.ok(await editor.evaluate(el=>el.closest('section').scrollWidth<=el.closest('section').clientWidth+1))
-  await page.getByText('总师模式',{exact:true}).waitFor()
-  await editor.fill('暂存中的要求')
-  await page.getByRole('button',{name:'/btw 侧聊'}).click()
-  assert.equal(await editor.inputValue(),'暂存中的要求')
-  assert.deepEqual(await page.evaluate(()=>window.panel),{sessionId:'here',kind:'dsh-history-snapshot'})
-  assert.equal(await page.evaluate(()=>window.focused),'here')
-  await editor.fill('/other A1')
-  await editor.press('Enter')
-  await page.getByText(/工作流模式下仅支持/).waitFor()
-  await editor.fill('/btw')
-  await editor.press('Enter')
-  assert.equal(await editor.inputValue(),'')
-  assert.equal((await page.evaluate(()=>window.submitted)).length,4)
-  await page.evaluate(()=>window.running())
-  const click=async name=>page.getByRole('button',{name,exact:true}).click()
-  await click('刷新')
-  await editor.fill('保留空行')
-  await click('补充要求')
-  assert.equal(await editor.inputValue(),'补充要求　保留空行')
-  await click('停止本轮')
-  assert.equal((await page.evaluate(()=>window.submitted)).length,4)
-  await click('确认停止本轮')
-  await page.getByText('本轮已停止').waitFor()
-  assert.equal((await page.evaluate(()=>window.submitted)).at(-1).text,'停止本轮')
-  assert.equal(await editor.inputValue(),'补充要求　保留空行')
-  await editor.fill('')
+  await page.getByRole('button',{name:'总师 · 已完成'}).click()
+  assert.deepEqual(await page.evaluate(()=>window.panel),{sessionId:'here',kind:'dsh-workflows'})
+  await page.evaluate(()=>window.workbench())
+  await page.getByText('调研',{exact:true}).waitFor()
+  await page.getByText('fact · 核查材料',{exact:true}).waitFor()
+  await page.getByText('1. 校对 · 已完成',{exact:true}).waitFor()
+  assert.equal(await page.getByRole('progressbar').getAttribute('value'),'1')
   await page.getByRole('button',{name:'退出工作流模式'}).click()
-  await native.waitFor()
-  assert.equal(await native.inputValue(),'未发送的原生草稿')
-  assert.equal(await page.evaluate(()=>window.notice),'已退出工作流模式')
+  await page.getByText('从主对话开始').waitFor()
+  assert.equal(await page.evaluate(()=>window.composers()),0)
   assert.deepEqual(errors,[])
 })

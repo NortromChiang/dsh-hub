@@ -66,7 +66,7 @@ function rig(sessionStorage) {
     return {ok:true,json:async()=>api.response?.(req) ?? {}}
   }
   const win={__ModuleLoader__:{load:m=>{assert.equal(m.id,'@local/dsh-workflows');m.factory(()=>({})).apply(ctx)}}}
-  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post,selectProvider,sessionView,leadChannel}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch,crypto,queueMicrotask,sessionStorage})
+  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post,selectProvider,sessionView,teamChannel}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch,crypto,queueMicrotask,sessionStorage})
   return {api,state,workspace,workspaces,entry:api.trigger,tools:win.helpers,ctx}
 }
 
@@ -164,7 +164,7 @@ test('full command is claimed only after identity, cancellation and attachment c
   const send=()=>entry.matchEnter(session,typed,new AbortController().signal)
   await assert.rejects(entry.matchEnter(session,typed,AbortSignal.abort()),/abort/i)
   state.attachmentIds=['file']
-  await assert.rejects(send(),/附件/)
+  assert.equal((await send()).claim.attachments,true)
   state.attachmentIds=[]
   state.occurrences=['ref']
   await assert.rejects(send(),/引用/)
@@ -369,10 +369,8 @@ test('menu, space, restored chips and pasted spelling claim the command without 
 
 function response(round=1) {
   const runId='run'+round
-  return {kind:'start',message:'工作流已启动',
-    lead:{sessionId:'here',mode:'architect',runId,round,version:round+2},
-    run:{workspaceId:'local',id:runId,ownerSessionId:'here',leadId:'lead',execution:'native',
-      mode:'architect',round,phase:'running',sessions:[]}}
+  return {binding:{session:'here',workspaceId:'local',mode:'architect',kind:'owner',runId},
+    run:{id:runId,owner:'here',version:round+1,mode:'architect',round,phase:'running',dispatches:[]}}
 }
 test('submission keeps exact whitespace, checks references, retains the native draft on failure, and uses one retry id',async()=>{
   const {entry,state,api}=rig()
@@ -383,91 +381,72 @@ test('submission keeps exact whitespace, checks references, retains the native d
   assert.equal((await claim.submit(args)).kind,'error')
   assert.equal(api.fetch,undefined)
   state.occurrences=[]
+  state.attachmentIds=['one']
+  assert.match((await claim.submit(args)).text,/附件/u)
+  const attachments=[{type:'file',receiptId:'file'}]
   api.response=()=>({error:'本轮预检未通过'})
-  assert.deepEqual(plain(await claim.submit(args)),{kind:'error',text:'本轮预检未通过'})
+  assert.deepEqual(plain(await claim.submit(args,null,attachments)),{kind:'error',text:'本轮预检未通过'})
   assert.equal(state.draft,text)
   assert.equal(api.persisted,true)
-  api.response=()=>response()
+  api.response=req=>req.action==='workflows/team'?response():response().run
   api.timeout=1
-  assert.equal((await claim.submit(args)).kind,'success')
-  assert.equal(api.requests.length,3)
-  const [failed,first,retry]=api.requests
-  assert.deepEqual(first,retry)
-  assert.notEqual(failed.submissionId,first.submissionId)
-  assert.match(first.submissionId,/^[a-f0-9-]{36}$/)
-  assert.deepEqual(first,{workspaceId:'local',sessionId:'here',submissionId:first.submissionId,text,
-    action:'workflows/submit',runId:null,leadVersion:0})
-  assert.equal(api.open,undefined)
-})
-test('late lookup and browsing old history cannot rebind a lead. Controls preserve pending text and retries stay in scope',async()=>{
-  const {api,tools,ctx,workspace}=rig()
-  const seen=[]
-  const route=tools.leadChannel(ctx,'local','here',run=>seen.push(run.id))
-  const stale=Promise.withResolvers()
-  api.response=req=>req.action==='workflows/lead'?stale.promise:response()
-  const read=route.refresh()
-  route.publish({trial:'terra'})
-  const start=route.submit('/workflow A1',true)
-  await assert.rejects(route.submit('/workflow A1',true),/等待/)
-  await start
-  assert.equal(api.requests.at(-1).trial,'terra')
-  assert.equal(route.getSnapshot().trial,false)
-  stale.resolve({lead:null,run:null})
-  await read
-  assert.equal(route.getSnapshot().run.id,'run1')
-  route.publish({draft:'继续完成 A2'})
-  await route.submit('暂停',false,true)
-  assert.equal(route.getSnapshot().draft,'继续完成 A2')
-  api.response=()=>response(2)
-  await route.submit(route.getSnapshot().draft)
-  const req=api.requests.at(-1)
-  assert.equal(req.runId,'run1')
-  assert.equal(req.leadVersion,3)
-  assert.equal(req.trial,undefined)
-  assert.equal(req.text,'继续完成 A2')
-  assert.equal(route.getSnapshot().draft,'')
-  assert.deepEqual(seen,['run1','run1','run2'])
-  workspace.sessionIds=[]
-  await assert.rejects(route.submit('再来一次'),/会话/)
-  assert.equal(api.requests.at(-1),req)
+  assert.equal((await claim.submit(args,null,attachments)).kind,'error')
+  assert.equal((await claim.submit(args,null,attachments)).kind,'success')
+  const activations=api.requests.filter(r=>r.action==='workflows/activate')
+  assert.equal(activations.length,3)
+  assert.deepEqual(activations[1],activations[2])
+  assert.deepEqual(activations[1].attachments,attachments)
+  assert.equal(activations[1].text,text)
+  assert.equal(activations[1].mode,'architect')
+  assert.notEqual(activations[1].requestId,activations[0].requestId)
+  assert.equal(api['conversation.composer'],undefined)
 })
 
-test('tab recovery restores only this lead draft and retries an uncertain submission with its original id on explicit request',async()=>{
-  const entries=new Map()
-  const storage={getItem:key=>entries.get(key)??null,setItem:(key,v)=>entries.set(key,v),removeItem:key=>entries.delete(key)}
-  const boot=()=>{
-    const {ctx,tools,api}=rig(storage)
-    const route=tools.leadChannel(ctx,'local','here',()=>{})
-    api.response=()=>response(1)
-    return {route,api}
+test('an old poll cannot rebind a session, controls use the current run and no extra prompt is sent',async()=>{
+  const {tools,ctx,workspace,api}=rig()
+  const route=tools.teamChannel(ctx,'local','here')
+  const stale=Promise.withResolvers()
+  api.response=req=>req.action==='workflows/team'?stale.promise:response().run
+  const reading=route.refresh()
+  await Promise.resolve()
+  api.response=req=>req.action==='workflows/team'?response():response().run
+  const starting=route.submit('/workflow 调度模式，采样')
+  await assert.rejects(route.submit('重复'),/等待/u)
+  await starting
+  stale.resolve(response(3))
+  await reading
+  assert.equal(route.getSnapshot().binding.runId,'run1')
+  await route.control('pause')
+  const operation=api.requests.find(r=>r.action==='workflows/control')
+  assert.equal(operation.runId,'run1')
+  assert.equal(operation.version,2)
+  const sends=api.requests.filter(r=>r.action==='workflows/activate')
+  assert.equal(sends.length,1)
+  assert.equal(sends[0].mode,'dispatcher')
+  workspace.sessionIds=[]
+  await assert.rejects(route.submit('新输入'),/切换/u)
+})
+
+test('reload retains the pending activation id without saving image bytes or resending automatically',async()=>{
+  const saved=new Map()
+  const storage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v),removeItem:k=>saved.delete(k)}
+  function session(){
+    const {tools,ctx,api}=rig(storage)
+    api.response=req=>req.action==='workflows/team'?response():response().run
+    return {api,route:tools.teamChannel(ctx,'local','here'),tools,ctx}
   }
-  const {route}=boot()
-  await route.refresh()
-  const draft='继续完成 A2  \n下一轮'
-  route.publish({draft})
-  const next=boot()
-  assert.equal(next.route.getSnapshot().draft,draft)
-  const {ctx,tools}=rig(storage)
-  for (const [workspace,id] of [['local','other'],['other','here']])
-    assert.equal(tools.leadChannel(ctx,workspace,id,()=>{}).getSnapshot().draft,'')
-  await next.route.refresh()
-  next.api.timeout=2
-  await assert.rejects(next.route.submit(draft),/timeout/u)
-  const again=boot()
-  assert.equal(again.route.getSnapshot().pending.args.text,draft)
-  await again.route.refresh()
-  assert.deepEqual(again.api.requests.map(r=>r.action),['workflows/lead'])
-  again.api.response=()=>response(2)
-  await again.route.retry()
-  assert.deepEqual(again.api.requests.at(-1),next.api.requests.at(-1))
-  assert.equal(again.route.getSnapshot().draft,'')
-  assert.equal(entries.size,0)
-  again.route.publish({draft:'下一条草稿'})
-  again.api.timeout=2
-  await assert.rejects(again.route.submit('暂停',false,true),/timeout/u)
-  const control=boot()
-  await control.route.refresh()
-  await control.route.retry()
-  assert.equal(control.route.getSnapshot().draft,'下一条草稿')
-  assert.equal(control.route.getSnapshot().pending,null)
+  const first=session()
+  first.api.timeout=1
+  const attachments=[{type:'image',mediaType:'image/png',data:'TEST-IMAGE'}]
+  await assert.rejects(first.route.submit('/workflow repeat',attachments),/timeout/u)
+  assert.ok(![...saved.values()].join('').includes('TEST-IMAGE'))
+  const again=session()
+  assert.equal(again.api.requests.length,0)
+  const pending=again.route.getSnapshot().pending
+  assert.equal(pending.requestId,first.api.requests[0].requestId)
+  assert.equal(again.tools.teamChannel(again.ctx,'other','here').getSnapshot().pending,undefined)
+  await assert.rejects(again.route.submit('changed'),/原文/u)
+  await again.route.submit('/workflow repeat',attachments)
+  assert.deepEqual(again.api.requests[0],first.api.requests[0])
+  assert.equal(saved.size,0)
 })
