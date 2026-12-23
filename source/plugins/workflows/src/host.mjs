@@ -1,7 +1,9 @@
 import {readFileSync,realpathSync,lstatSync} from 'node:fs'
 import {isAbsolute,join,dirname} from 'node:path'
 import {nativeDriver} from './native-driver.mjs'
-import {nativeEngine} from './native-engine.mjs'
+import {teamEngine} from './team-engine.mjs'
+import {modelPolicy} from './team-models.mjs'
+import {teamHost} from './team-host.mjs'
 import {openEngine} from './engine.mjs'
 import {check,digest} from './plan.mjs'
 
@@ -11,7 +13,7 @@ export const inject=['connection','webServer','workspaceRegistry']
 const route='/api/dsh-workflows'
 const json=(status,data)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
 const local=ctx=>ctx.connection.allowsRemoteAuthorities===false&&['127.0.0.1','::1','[::1]'].includes(ctx.webServer.host)
-const allowed=new Set(['lead','submit','list','get','draft','saveDraft','preview','start','control'].map(x=>'workflows/'+x))
+const allowed=new Set(['activate','team','exit','list','get','draft','saveDraft','preview','start','control'].map(x=>'workflows/'+x))
 export function apply(ctx){
   const isolated=process.env.DSH_WORKFLOWS_CONFIG
   const path=isolated||process.env.DSH_HISTORY_CATALOG_CONFIG
@@ -26,6 +28,7 @@ export function apply(ctx){
   if(isolated)check(config.home===realpathSync(process.env.DSH_HOME)&&config.isolated===true,'必须使用独立受管 profile')
   const engines=new Map(),active=new Set()
   let closing=false
+  const services=config.workspaces.some(p=>p.execution==='native')?teamHost(ctx,engines):null
   function attach(w){
     if(!w||!config.workspaces.some(p=>p.root===w.path&&(!p.workspaceId||p.workspaceId===w.id)))return
     const p=config.workspaces.find(p=>p.root===w.path&&(!p.workspaceId||p.workspaceId===w.id))
@@ -33,33 +36,30 @@ export function apply(ctx){
     if(engines.has(w.id))return engines.get(w.id)
     const profile={...p,hostId:config.hostId,workspaceId:w.id,node:config.node,isolated:true}
     const directory=join(config.home,'workflows',digest(w.id))
-    const engine=p.execution==='native'?nativeEngine({directory,workspaceId:w.id,root:p.root,hostId:config.hostId,
+    const engine=p.execution==='native'?teamEngine({directory,workspaceId:w.id,root:p.root,hostId:config.hostId,
+      models:modelPolicy(config.home),bind:services.bind,release:services.release,archived:id=>ctx.workspaceRegistry.archivedSessionIds?.includes(id),
+      skills:{user:join(config.home,'workflow-skills'),project:p.trustedSkills},
       workspace:()=>ctx.workspaceRegistry.get(w.id),driver:nativeDriver(ctx)}):openEngine({directory,profile,ctx,delay:p.delayMs})
     engines.set(w.id,engine)
     engine.recover()
+    if(engine.actor)for(const id of w.sessionIds??[]){
+      if(!engine.actor(id))continue
+      const existing=ctx.get('agents')?.get(id)
+      if(existing)services.bind(id,existing)
+    }
     return engine
   }
-  // Host backstop for other renderers and native retry. Admission is checked
-  // before the model call, never by replaying an already delivered message.
-  ctx.on('agent/pre-step',({agent,messages},next)=>{
-    if(messages?.length){
-      for(const engine of engines.values()){
-        if(engine.admits&&!engine.admits(agent.session.id,messages))return {kind:'reject'}
-      }
-    }
-    return next()
-  },{prepend:true,global:true})
   async function handle(req){
     if(closing||!local(ctx))return json(403,{error:'未启用本地工作流'})
     if(req.method!=='POST'||req.headers.get('Content-Type')?.split(';')[0].trim()!=='application/json')return json(415,{error:'请使用 JSON POST'})
     try {
       const raw=await req.text()
-      check(raw.length<=100000,'请求过长')
+      check(raw.length<=24*1024*1024,'请求过长')
       const p=JSON.parse(raw)
       if(p?.action==='workflows/health'){
         for(const item of config.workspaces)if(item.workspaceId)attach(ctx.workspaceRegistry.get(item.workspaceId))
         const models=ctx.get?.('codingNsSessionModels')
-        return json(200,{version,sessionModels:models?.version===1&&typeof models.select==='function'&&typeof models.track==='function',execution:config.workspaces[0]?.execution,
+        return json(200,{version,workflowTools:!!services&&models?.workflowTools===1,sessionModels:models?.version===1&&typeof models.select==='function'&&typeof models.track==='function',execution:config.workspaces[0]?.execution,
           workspaces:[...engines.values()].map(engine=>engine.health?.()).filter(Boolean)})
       }
       check(allowed.has(p?.action)&&typeof p.workspaceId==='string'&&typeof p.sessionId==='string','无效操作')
@@ -88,6 +88,7 @@ export function apply(ctx){
       closing=true
       await unregister()
       await Promise.allSettled(active)
+      await services?.close()
       await Promise.all([...engines.values()].map(engine=>engine.close()))
     }
   },'private workflow controller')

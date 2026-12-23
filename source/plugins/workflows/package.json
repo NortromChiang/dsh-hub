@@ -1,7 +1,7 @@
 {
   "name": "@local/dsh-workflows",
-  "version": "0.3.2",
-  "description": "DSH project workflow orchestration with a private execution journal.",
+  "version": "1.0.0",
+  "description": "Skill-driven DSH collaboration in native task conversations.",
   "type": "module",
   "main": "./src/host.mjs",
   "exports": {

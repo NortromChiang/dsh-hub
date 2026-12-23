@@ -33,7 +33,7 @@ function hostStamp(workspaceId,root,hostId){
   return digest([workspaceId,root,hostId,'workflow-collaboration-v1'])
 }
 
-export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,skills={},bind=()=>{},release=()=>{},
+export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,skills={},models={},bind=()=>{},release=()=>{},
   auto=true,delay,archived=()=>false}){
   const db=openJournal(directory),book=db.team
   const stamp=hostStamp(workspaceId,root,hostId)
@@ -42,7 +42,13 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
     return w?.id===workspaceId&&w.path===root&&w.sessionIds?.includes(id)&&!archived(id)&&realpathSync(root)===root
   }
   const actor=id=>book.binding(id)
-  const clock=runner({book,workspaceId,driver,member,bind,release,auto,delay})
+  const allowed=b=>!models.allows||models.allows(b)
+  const checked=async b=>{
+    if(!allowed(b))return {ok:false,code:'PROFILE_MODEL_DENIED'}
+    const actual=await driver.preflight(b)
+    return actual.ok&&!allowed(actual)?{ok:false,code:'PROFILE_MODEL_DENIED'}:actual
+  }
+  const clock=runner({book,workspaceId,driver:{...driver,preflight:checked},member,bind,release,auto,delay})
   const update=(r,event,fn)=>book.edit(r.id,r.version,event,fn)
   function active(id){
     const binding=actor(id)
@@ -52,9 +58,11 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
     return {binding,run,dispatch:dispatchById(run,binding.dispatch)}
   }
   function make(session,selection,mode,prompt,previous,stopAfter){
-    const spec=round({owner:session,workspaceId,selection,mode,text:prompt,skills:snapshotSkills(skills),
+    check(allowed(selection),'PROFILE_MODEL_DENIED')
+    const spec=round({owner:session,roles:models.roles,workspaceId,selection,mode,text:prompt,skills:snapshotSkills(skills),
       previous:previous?.id,round:(previous?.round||0)+1,authority:userRights(driver,session,prompt),
       stopAfter:stopAfter||stopClause(scopeText(prompt)).target})
+    check(spec.overrides.every(k=>allowed(spec.roles[k])),'PROFILE_MODEL_DENIED')
     spec.stamp=stamp
     return spec
   }
@@ -74,7 +82,7 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
     const selection=await driver.selection({workspaceId,sessionId:session})
     const r=make(session,selection,mode,prompt,old?.run,p.stopAfter)
     const previous=await driver.latest(session)
-    const checks=await Promise.all([selection,...r.overrides.map(k=>r.roles[k])].map(b=>driver.preflight(b)))
+    const checks=await Promise.all([selection,...r.overrides.map(k=>r.roles[k])].map(checked))
     for(const result of checks)check(result.ok,result.code||'所选模型或档位不可用')
     check(member(session)&&await driver.idle(session),'请等待当前原生会话空闲')
     check(same(selection,driver.currentSelection(workspaceId,session)),'主控模型已变化')
@@ -95,7 +103,7 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
     const current=adapter[b.provider]
     const sameModel=(!adapterId||adapterId===current)&&(!modelId||modelId===b.model)&&(!effortId||effortId===b.effort)
     const followUp=d&&(!o||o.kind==='intervention')&&!!d.manual
-    const enabled=sameModel&&((!!o&&['sending','sent'].includes(o.phase)&&!terminal(r)&&
+    const enabled=allowed(b)&&sameModel&&((!!o&&['sending','sent'].includes(o.phase)&&!terminal(r)&&
       r.phase!=='stopping')||followUp)
     const readOnly=!!followUp||!!d?.commit||(!o?d?.readOnly??!r.authority.coordinatorWrites:!o.write)
     const epoch=[r.id,d?.id||'owner',followUp?d.manual:o?.id,readOnly].join('/')
@@ -197,7 +205,7 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
     const run=id?book.read(id):null
     check(!run||run.workspaceId===workspaceId,'工作区不符')
     return {binding,run:run&&run.version!==p.after?projectRun(book,run):undefined,unchanged:!!run&&run.version===p.after,
-      ...(p.includeSkills?{skills:describeSkills(snapshotSkills(skills)),roles:defaultDraft().roles}:{})}
+      ...(p.includeSkills?{skills:describeSkills(snapshotSkills(skills)),roles:{...defaultDraft().roles,...models.roles}}:{})}
   }
   async function rpc(action,p){
     const session=p.sessionId
@@ -208,9 +216,9 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
       history:db.list(workspaceId).map(({id,phase,mode,createdAt,owner,ownerSessionId,sessions,text})=>
         ({id,phase,mode,createdAt,owner:ownerSessionId||owner,text,sessions:sessions?.map(s=>({id:s.id,role:s.role}))}))}
     if(action==='workflows/preview'){
-      const roles=defaultDraft().roles
-      const checked=await Promise.all(Object.entries(roles).map(async([k,v])=>[k,await driver.preflight(v)]))
-      return {models:Object.fromEntries(checked),skills:describeSkills(snapshotSkills(skills))}
+      const roles={...defaultDraft().roles,...models.roles}
+      const results=await Promise.all(Object.entries(roles).map(async([k,v])=>[k,await checked(v)]))
+      return {models:Object.fromEntries(results),skills:describeSkills(snapshotSkills(skills))}
     }
     const r=book.read(p.runId)
     check(r&&r.workspaceId===workspaceId&&r.owner===session&&actor(session)?.runId===r.id,'请在当前主控会话操作')
