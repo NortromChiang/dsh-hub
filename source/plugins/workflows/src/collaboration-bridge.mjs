@@ -1,0 +1,93 @@
+import {createServer} from 'node:net'
+import {randomBytes} from 'node:crypto'
+import {fileURLToPath} from 'node:url'
+import {parseCall} from './collaboration-tool.mjs'
+
+const entry = fileURLToPath(new URL('./collaboration-stdio.mjs', import.meta.url))
+const nonce = () => randomBytes(32).toString('hex')
+const deny = {error:'工作流权限无效或已过期'}
+
+// The server offers one bounded local operation. It has no file paths, shell
+// or session selection API. Recheck live membership for every tool call.
+export function collaborationBridge(lookup) {
+  const sessions = new Map(), grants = new Map(), sockets = new Set()
+  let listening, closed = false
+  const server = createServer(socket=>{
+    sockets.add(socket)
+    socket.on('error',()=>socket.destroy())
+    socket.on('close',()=>sockets.delete(socket))
+    socket.setTimeout(30000,()=>socket.destroy())
+    let text = '', received = false
+    socket.setEncoding('utf8')
+    socket.on('data',chunk=>{
+      if (received || text.length + chunk.length > 400000) return socket.destroy()
+      text += chunk
+      if (!text.includes('\n')) return
+      received = true
+      socket.pause()
+      void request(text).then(body=>{
+        if (!socket.destroyed) socket.end(JSON.stringify(body)+'\n')
+      },()=>socket.destroy())
+    })
+  })
+  async function request(line) {
+    let message
+    try { message = JSON.parse(line) } catch { return deny }
+    const grant = grants.get(message?.token)
+    if (!grant || closed) return deny
+    try {
+      const current = lookup(grant.query)
+      if (!current || current.epoch !== grant.epoch || !current.active ||
+          current.readOnly !== grant.readOnly || current.adapterId !== grant.query.adapterId) return deny
+      const value = await current.invoke(parseCall(message.args))
+      return {value}
+    } catch (err) {
+      return {error:String(err.message || '协作失败').slice(0,500)}
+    }
+  }
+  function revoke(sessionId) {
+    const old = sessions.get(sessionId)
+    if (old) grants.delete(old.token)
+    sessions.delete(sessionId)
+  }
+  async function open(query) {
+    if (closed) throw Error('协作服务已停止')
+    const scope = lookup(query)
+    if (!scope) { revoke(query.sessionId); return undefined }
+    if (!scope.active || scope.adapterId !== query.adapterId || !['codex','antigravity'].includes(scope.adapterId) ||
+        query.plan || query.sideSnapshot || query.automatic || query.cwd !== scope.root)
+      throw Error('当前轮次无法使用项目协作工具')
+    listening ??= new Promise((resolve,reject)=>{
+      server.once('error',reject)
+      server.listen(0,'127.0.0.1',()=>{server.unref();resolve(server.address().port)})
+    })
+    const port = await listening
+    const check = lookup(query)
+    if (closed || !check?.active || check.epoch !== scope.epoch || check.readOnly !== scope.readOnly)
+      throw Error('工作流身份已变更')
+    // Codex can keep the same app-server thread across user turns. Reuse only
+    // while its binding and permission generation are exactly the same.
+    const {sessionId} = query
+    let grant = sessions.get(sessionId)
+    if (!grant || grant.epoch !== scope.epoch || grant.readOnly !== scope.readOnly ||
+        grant.query.adapterId !== query.adapterId) {
+      revoke(sessionId)
+      grant = {query:{...query},token:nonce(),epoch:scope.epoch,readOnly:scope.readOnly,id:nonce().slice(0,16)}
+      grants.set(grant.token,grant)
+      sessions.set(sessionId,grant)
+    }
+    return {instructions:scope.instructions,readOnly:scope.readOnly,
+      server:{entry,port,token:grant.token,id:grant.id}}
+  }
+  async function close() {
+    closed = true
+    sessions.clear()
+    grants.clear()
+    for (const socket of sockets) socket.destroy()
+    if (listening) {
+      await listening.catch(()=>{})
+      if (server.listening) await new Promise(resolve=>server.close(resolve))
+    }
+  }
+  return {version:1,open,revoke,close}
+}
