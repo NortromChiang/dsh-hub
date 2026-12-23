@@ -3,6 +3,7 @@ import {mkdirSync, realpathSync, chmodSync, existsSync,lstatSync} from 'node:fs'
 import {join,isAbsolute} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {check} from './plan.mjs'
+import {teamJournal} from './team-journal.mjs'
 
 // Old Hosts recover every row in runs, even before verifying its profile.
 // Keep the v1 tables and schema version intact. A rollback cannot discover or
@@ -77,6 +78,7 @@ export function openJournal(directory) {
     set('INSERT INTO lead_inputs VALUES(?,?,?,?,?)',value.id,value.sessionId,value.runId,value.kind,JSON.stringify(value))
   }
   return {
+    team:teamJournal(db,tx),
     read,load,list,find,tx,lead,leads,saveLead,input,receive,
     settleInput(id,receipt){
       const prior=input(id)
@@ -87,6 +89,7 @@ export function openJournal(directory) {
       const old=find(key)
       if(old)return read(old)
       if(r.execution==='native'){
+        check(!get("SELECT 1 FROM collab_runs WHERE workspace=? AND phase NOT IN ('completed','cancelled')",r.workspaceId),'本项目已有协作任务')
         check(!list(r.workspaceId).some(row=>!['completed','cancelled'].includes(row.phase))&&
           !leads().some(v=>v.chat),'本项目已有工作流，请先结束或核对原任务')
       }

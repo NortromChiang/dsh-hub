@@ -250,7 +250,7 @@ def snapshot():
             'schedules':len(due),'hmrIdle':eligible,'shutdownAllowed':False}
 
 def journal_snapshot(conn, key, workspace_id=None):
-    """Read both native journals at one cut, including out-of-round discussions."""
+    """Read all workflow generations, message waits and in-flight requests at one cut."""
     conn.execute('BEGIN')
     ensure(conn.execute('PRAGMA user_version').fetchone()==(1,), 'journal-schema')
     ensure(conn.execute('PRAGMA quick_check').fetchall()==[('ok',)], 'journal-damaged')
@@ -294,11 +294,35 @@ def journal_snapshot(conn, key, workspace_id=None):
         actions += len(chats)
         unsettled += len(chats)
 
+    team = ('collab_runs','collab_bindings','collab_outbox','collab_log')
+    tables = {r[0] for r in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'collab_*'")}
+    if tables:
+        ensure(tables=={'collab_meta',*team} and conn.execute(
+            'SELECT * FROM collab_meta').fetchall()==[(1,)], 'journal-team-schema')
+        for uid,workspace,owner,version,phase,raw in conn.execute(
+                'SELECT id,workspace,owner,version,phase,data FROM collab_runs'):
+            row = json.loads(raw)
+            ensure((workspace_id is None or workspace_id==workspace) and row['workspaceId']==workspace
+                   and hashlib.sha256(workspace.encode()).hexdigest()==key and row['id']==uid
+                   and row['owner']==owner and row['version']==version and row['phase']==phase,
+                   'unbound-collaboration')
+            runs += 1
+            active += int(phase not in ('completed','cancelled'))
+            unsettled += sum(1 for msg in row['messages'] if msg['state'] in ('pending','claimed','waiting'))
+            actions += sum(1 for d in row['dispatches'] if d['phase'] not in ('completed','cancelled','failed'))
+        for session,run,raw in conn.execute('SELECT session,run,data FROM collab_bindings'):
+            row = json.loads(raw)
+            ensure(row['session']==session and row['runId']==run and
+                   hashlib.sha256(row['workspaceId'].encode()).hexdigest()==key,'unbound-member')
+        unsettled += conn.execute("""SELECT count(*) FROM collab_outbox
+            WHERE phase NOT IN ('settled','cancelled','closedByOwner')""").fetchone()[0]
+
     # A first launch adds empty tables and one version marker. Only material
     # rows extend the v1 digest so startup, backup and rollback compare equally.
     fingerprint = hashlib.sha256()
-    for table in original + (extension if present else ()):
-        if table in extension and conn.execute('SELECT 1 FROM '+table+' LIMIT 1').fetchone() is None:
+    for table in original + (extension if present else ()) + (team if tables else ()):
+        if table not in original and conn.execute('SELECT 1 FROM '+table+' LIMIT 1').fetchone() is None:
             continue
         fingerprint.update(table.encode())
         for row in conn.execute('SELECT * FROM '+table+' ORDER BY rowid'):
