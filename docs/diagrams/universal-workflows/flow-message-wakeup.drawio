@@ -1,0 +1,197 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" compressed="false" version="26.0.0">
+  <diagram id="flow-message-wakeup" name="开发到一半，如何请总师定夺">
+    <mxGraphModel dx="1320" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1320" pageHeight="800" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="canvas" value="" parent="1" style="rounded=0;absoluteArcSize=1;arcSize=0;strokeColor=none;strokeWidth=1.3;fillColor=#FFFFFF;html=0;locked=1;connectable=0;" vertex="1">
+          <mxGeometry x="0" y="0" width="1320" height="800" as="geometry" />
+        </mxCell>
+        <mxCell id="mark" value="" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=6;strokeColor=none;strokeWidth=1.3;fillColor=#006F66;html=0;" vertex="1">
+          <mxGeometry x="42" y="30" width="8" height="21" as="geometry" />
+        </mxCell>
+        <mxCell id="label" value="DSH  /  WORKFLOWS      ·      通用协作     v1.0.0" parent="1" style="text;whiteSpace=nowrap;html=0;align=left;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#006F66;fontFamily=Arial;fontSize=16;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="62" y="26" width="760" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="page" value="03    /    06" parent="1" style="text;whiteSpace=nowrap;html=0;align=right;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#50667C;fontFamily=Arial;fontSize=18;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="1100" y="22" width="176" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="title" value="开发到一半，如何请总师定夺" parent="1" style="text;whiteSpace=nowrap;html=0;align=left;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#102B43;fontFamily=Arial;fontSize=34;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="40" y="61" width="1236" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="sub" value="先记录问题和上下文，再排队唤醒。相同收件人同一时间只接收一份合并通知，其余任务可继续。" parent="1" style="text;whiteSpace=nowrap;html=0;align=left;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#50667C;fontFamily=Arial;fontSize=19;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="42" y="118" width="1232" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="rule" value="" parent="1" style="rounded=0;absoluteArcSize=1;arcSize=0;strokeColor=none;strokeWidth=1.3;fillColor=#E2E9F0;html=0;" vertex="1">
+          <mxGeometry x="42" y="718" width="1236" height="2" as="geometry" />
+        </mxCell>
+        <mxCell id="legend" value="绿线为执行或数据传递　·　蓝色虚线为异步通知或只读查询　·　橙线为异常与待定分支　·　深色节点为本图关键步骤" parent="1" style="text;whiteSpace=nowrap;html=0;align=left;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#50667C;fontFamily=Arial;fontSize=17;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="42" y="735" width="1236" height="35" as="geometry" />
+        </mxCell>
+        <mxCell id="ask" value="" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=26;strokeColor=#8ACDBF;strokeWidth=1.3;fillColor=#E7F6F2;html=0;container=1;collapsible=0;" vertex="1">
+          <mxGeometry x="66" y="207" width="292" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="ask-head" value="协作者提问" parent="ask" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#006F66;fontFamily=Arial;fontSize=20;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="9.5" width="288" height="27" as="geometry" />
+        </mxCell>
+        <mxCell id="ask-l0" value="说明分歧、选项与影响" parent="ask" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#253F56;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="44.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="ask-l1" value="保留原窗口和当前产物" parent="ask" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#253F56;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="68.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="inbox" value="" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=26;strokeColor=#112F49;strokeWidth=1.3;fillColor=#112F49;html=0;container=1;collapsible=0;" vertex="1">
+          <mxGeometry x="503" y="207" width="292" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="inbox-head" value="事务写入收件箱" parent="inbox" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#FFFFFF;fontFamily=Arial;fontSize=20;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="9.5" width="288" height="27" as="geometry" />
+        </mxCell>
+        <mxCell id="inbox-l0" value="校验发件身份和目标" parent="inbox" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#DCEBF7;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="44.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="inbox-l1" value="关联问题号与派工号" parent="inbox" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#DCEBF7;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="68.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="progress" value="" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=26;strokeColor=#C8D4E0;strokeWidth=1.3;fillColor=#F2F6F9;html=0;container=1;collapsible=0;" vertex="1">
+          <mxGeometry x="940" y="207" width="292" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="progress-head" value="普通进度只更新面板" parent="progress" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#50667C;fontFamily=Arial;fontSize=20;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="9.5" width="288" height="27" as="geometry" />
+        </mxCell>
+        <mxCell id="progress-l0" value="不唤醒其他会话" parent="progress" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#253F56;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="44.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="progress-l1" value="避免汇报触发互相回复" parent="progress" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#253F56;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="68.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="wait" value="" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=26;strokeColor=#A4C7F3;strokeWidth=1.3;fillColor=#EBF3FE;html=0;container=1;collapsible=0;" vertex="1">
+          <mxGeometry x="66" y="390" width="292" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="wait-head" value="等待答复" parent="wait" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#215DA6;fontFamily=Arial;fontSize=20;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="9.5" width="288" height="27" as="geometry" />
+        </mxCell>
+        <mxCell id="wait-l0" value="相关任务标记等待决策" parent="wait" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#253F56;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="44.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="wait-l1" value="不会占住模型或写入权" parent="wait" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#253F56;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="68.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="wake" value="" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=26;strokeColor=#8ACDBF;strokeWidth=1.3;fillColor=#E7F6F2;html=0;container=1;collapsible=0;" vertex="1">
+          <mxGeometry x="503" y="390" width="292" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="wake-head" value="检查收件人" parent="wake" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#006F66;fontFamily=Arial;fontSize=20;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="9.5" width="288" height="27" as="geometry" />
+        </mxCell>
+        <mxCell id="wake-l0" value="空闲且无未确认投递" parent="wake" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#253F56;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="44.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="wake-l1" value="按会话合并待处理消息" parent="wake" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#253F56;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="68.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="busy" value="" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=26;strokeColor=#F1B48D;strokeWidth=1.3;fillColor=#FFF2E7;html=0;container=1;collapsible=0;" vertex="1">
+          <mxGeometry x="940" y="390" width="292" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="busy-head" value="暂缓发送" parent="busy" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#AD4819;fontFamily=Arial;fontSize=20;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="9.5" width="288" height="27" as="geometry" />
+        </mxCell>
+        <mxCell id="busy-l0" value="忙碌时排队，暂停时冻结" parent="busy" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#253F56;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="44.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="busy-l1" value="恢复后复查收件人" parent="busy" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#253F56;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="68.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="resume" value="" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=26;strokeColor=#8ACDBF;strokeWidth=1.3;fillColor=#E7F6F2;html=0;container=1;collapsible=0;" vertex="1">
+          <mxGeometry x="66" y="573" width="292" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="resume-head" value="原窗口续做" parent="resume" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#006F66;fontFamily=Arial;fontSize=20;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="9.5" width="288" height="27" as="geometry" />
+        </mxCell>
+        <mxCell id="resume-l0" value="核对任务版本和问题号" parent="resume" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#253F56;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="44.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="resume-l1" value="注入答复并继续" parent="resume" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#253F56;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="68.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="resolve" value="" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=26;strokeColor=#112F49;strokeWidth=1.3;fillColor=#112F49;html=0;container=1;collapsible=0;" vertex="1">
+          <mxGeometry x="503" y="573" width="292" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="resolve-head" value="总师答复或裁决" parent="resolve" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#FFFFFF;fontFamily=Arial;fontSize=20;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="9.5" width="288" height="27" as="geometry" />
+        </mxCell>
+        <mxCell id="resolve-l0" value="保留依据和受影响任务" parent="resolve" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#DCEBF7;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="44.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="resolve-l1" value="只通知关联的协作者" parent="resolve" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#DCEBF7;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="68.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="human" value="" parent="1" style="rounded=1;absoluteArcSize=1;arcSize=26;strokeColor=#F1B48D;strokeWidth=1.3;fillColor=#FFF2E7;html=0;container=1;collapsible=0;" vertex="1">
+          <mxGeometry x="940" y="573" width="292" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="human-head" value="转交用户" parent="human" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#AD4819;fontFamily=Arial;fontSize=20;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="9.5" width="288" height="27" as="geometry" />
+        </mxCell>
+        <mxCell id="human-l0" value="授权不足或业务条件未知" parent="human" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#253F56;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="44.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="human-l1" value="保留未解问题与输入入口" parent="human" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=none;fontColor=#253F56;fontFamily=Arial;fontSize=16;fontStyle=0;resizable=1;" vertex="1">
+          <mxGeometry x="2" y="68.5" width="288" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="link-ask-inbox" value="" parent="1" style="edgeStyle=none;rounded=1;curved=0;html=0;strokeColor=#006F66;strokeWidth=2.4;endArrow=blockThin;endSize=10;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;dashed=0;dashPattern=5 4;" edge="1" source="ask" target="inbox">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-ask-inbox-message" value="请求决策" parent="1" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=#FFFFFF;fontColor=#006F66;fontFamily=Arial;fontSize=15;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="364.5" y="220" width="132" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="link-inbox-progress" value="" parent="1" style="edgeStyle=none;rounded=1;curved=0;html=0;strokeColor=#215DA6;strokeWidth=2.4;endArrow=blockThin;endSize=10;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;dashed=1;dashPattern=5 4;" edge="1" source="inbox" target="progress">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-inbox-progress-message" value="仅进度" parent="1" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=#FFFFFF;fontColor=#215DA6;fontFamily=Arial;fontSize=15;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="801.5" y="220" width="132" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="link-ask-wait" value="" parent="1" style="edgeStyle=none;rounded=1;curved=0;html=0;strokeColor=#006F66;strokeWidth=2.4;endArrow=blockThin;endSize=10;endFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;dashed=0;dashPattern=5 4;" edge="1" source="ask" target="wait">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-ask-wait-message" value="释放执行权" parent="1" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=#FFFFFF;fontColor=#006F66;fontFamily=Arial;fontSize=15;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="218.5" y="337.5" width="133" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="link-inbox-wake" value="" parent="1" style="edgeStyle=none;rounded=1;curved=0;html=0;strokeColor=#215DA6;strokeWidth=2.4;endArrow=blockThin;endSize=10;endFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;dashed=1;dashPattern=5 4;" edge="1" source="inbox" target="wake">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-inbox-wake-message" value="问题或阻塞" parent="1" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=#FFFFFF;fontColor=#215DA6;fontFamily=Arial;fontSize=15;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="655.5" y="337.5" width="133" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="link-wake-busy" value="" parent="1" style="edgeStyle=none;rounded=1;curved=0;html=0;strokeColor=#AD4819;strokeWidth=2.4;endArrow=blockThin;endSize=10;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;dashed=0;dashPattern=5 4;" edge="1" source="wake" target="busy">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-wake-busy-message" value="暂不可投递" parent="1" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=#FFFFFF;fontColor=#AD4819;fontFamily=Arial;fontSize=15;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="801.5" y="403" width="132" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="link-wake-resolve" value="" parent="1" style="edgeStyle=none;rounded=1;curved=0;html=0;strokeColor=#215DA6;strokeWidth=2.4;endArrow=blockThin;endSize=10;endFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;dashed=1;dashPattern=5 4;" edge="1" source="wake" target="resolve">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-wake-resolve-message" value="合并唤醒" parent="1" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=#FFFFFF;fontColor=#215DA6;fontFamily=Arial;fontSize=15;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="655.5" y="520.5" width="133" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="link-resolve-human" value="" parent="1" style="edgeStyle=none;rounded=1;curved=0;html=0;strokeColor=#AD4819;strokeWidth=2.4;endArrow=blockThin;endSize=10;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;dashed=0;dashPattern=5 4;" edge="1" source="resolve" target="human">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-resolve-human-message" value="需用户决定" parent="1" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=#FFFFFF;fontColor=#AD4819;fontFamily=Arial;fontSize=15;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="801.5" y="586" width="132" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="link-resolve-resume" value="" parent="1" style="edgeStyle=none;rounded=1;curved=0;html=0;strokeColor=#215DA6;strokeWidth=2.4;endArrow=blockThin;endSize=10;endFill=1;exitX=0;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;dashed=1;dashPattern=5 4;" edge="1" source="resolve" target="resume">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-resolve-resume-message" value="定向回复" parent="1" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=#FFFFFF;fontColor=#215DA6;fontFamily=Arial;fontSize=15;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="364.5" y="586" width="132" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="link-wait-resume" value="" parent="1" style="edgeStyle=none;rounded=1;curved=0;html=0;strokeColor=#006F66;strokeWidth=2.4;endArrow=blockThin;endSize=10;endFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;dashed=0;dashPattern=5 4;" edge="1" source="wait" target="resume">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="link-wait-resume-message" value="问题已解除" parent="1" style="text;whiteSpace=nowrap;html=0;align=center;verticalAlign=middle;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;strokeColor=none;fillColor=#FFFFFF;fontColor=#006F66;fontFamily=Arial;fontSize=15;fontStyle=1;resizable=1;" vertex="1">
+          <mxGeometry x="218.5" y="520.5" width="133" height="24" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
