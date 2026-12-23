@@ -154,10 +154,12 @@ export function settle(run,item,receipt) {
       !run.outbox.some(pending)&&!run.messages.some(m=>['pending','claimed','waiting'].includes(m.state))){
       run.summary??=receipt.text?.slice(0,16000)
       run.phase='completed'
-    }else if(!run.dispatches.some(x=>!inactive(x))&&!run.messages.some(m=>m.state==='pending')&&
-      !run.outbox.some(o=>pending(o))){
+    }else if(!run.dispatches.some(x=>!inactive(x)&&x.phase!=='waiting')&&
+      !run.messages.some(m=>m.state==='pending')&&!run.outbox.some(pending)){
       run.phase='blocked'
-      run.reason='主控已结束回复，仍有未结目标。可直接发送后续要求，或继续核对。'
+      const waiting=run.dispatches.filter(d=>d.phase==='waiting'&&d.question)
+      run.reason=waiting.length?'仍有 '+waiting.length+' 条请示等待主控答复。可补充决定或点击继续。':
+        '主控已结束回复，仍有未结目标。可直接发送后续要求，或继续核对。'
     }
   }
   return true
@@ -183,8 +185,12 @@ export function control(run,command,reason){
     check(['paused','blocked'].includes(run.phase)&&!run.outbox.some(o=>o.phase==='unknown'),'请先核对未确认的投递')
     run.phase='running'
     run.reason=''
-    if(!run.messages.some(m=>m.state==='pending')&&!run.outbox.some(pending))
-      mail(run,'continue','host',run.owner,'用户要求继续本轮，先核对任务现状及既有交付。')
+    if(!run.messages.some(m=>m.state==='pending')&&!run.outbox.some(pending)){
+      const open=run.messages.filter(m=>m.to===run.owner&&m.state==='waiting'&&!m.answeredBy)
+      const hint=open.length?'请通过 inspect 核对未决问题，用 reply 逐条答复。问题编号 '+open.map(m=>m.id).join('、'):
+        '先核对任务现状及既有交付。'
+      mail(run,'continue','host',run.owner,'用户要求继续本轮，'+hint)
+    }
     return
   }
   throw Error('未知控制操作')
