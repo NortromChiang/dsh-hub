@@ -1,0 +1,219 @@
+import {check} from './plan.mjs'
+import {pending,terminal} from './team-journal.mjs'
+import {dispatchById,inactive} from './team-plan.mjs'
+import {acknowledge,batch,markUnknown,openLease,settle} from './team-mailbox.mjs'
+
+export const itemById=(run,id)=>run.outbox.find(x=>x.id===id)
+export const sessionLease=(run,sessionId)=>run?.outbox.find(o=>o.sessionId===sessionId&&openLease(o))
+const ending=new Set(['completed','cancelled','failed'])
+const issue=e=>String(e.code||e.message||'会话连接异常').slice(0,240)
+const visible=r=>r.outbox.filter(openLease).map(o=>({...o,owner:r.owner,runId:r.id}))
+
+// All workspaces get their own runner. A single transactional claim per
+// delivery is the only place where this scheduler grants an execution slot.
+export function runner({book,workspaceId,driver,member,bind,release,delay=1300,auto=true}){
+  let stopped=false,timer,current
+  const edit=(id,type,fn,detail={})=>book.edit(id,null,{type,...detail},fn)
+  const leases=()=>book.live(workspaceId).flatMap(x=>visible(book.read(x.id)))
+  function available(r,o) {
+    const d=dispatchById(r,o.dispatchId)
+    const other=leases().filter(x=>x.id!==o.id)
+    if(other.some(x=>x.sessionId&&x.sessionId===o.sessionId))return false
+    if(d){
+      if(other.filter(x=>x.dispatchId).length>=4)return false
+      if(other.some(x=>x.write||!d.readOnly))return false
+    }
+    return true
+  }
+  function canWrite(r,o) {
+    if(o.dispatchId)return !dispatchById(r,o.dispatchId).readOnly
+    return r.authority.coordinatorWrites&&!leases().some(x=>x.id!==o.id)
+  }
+  function permitted(o) {
+    const r=book.read(o.runId)
+    const now=itemById(r,o.id)
+    check(!stopped&&r.phase==='running'&&now.phase==='sending'&&now.sessionId===o.sessionId&&
+      member(o.sessionId)&&book.binding(o.sessionId)?.runId===r.id,'投递前身份或状态变化')
+    check(!now.write||driver.authority(o.sessionId).write,'原生写入权限已变更')
+  }
+  function hold(run,id,error,uncertain=false){
+    if(stopped)return
+    const now=book.read(run)
+    const o=itemById(now,id)
+    if(!o||terminal(now)||!pending(o))return
+    edit(run,'delivery_issue',r=>{
+      const item=itemById(r,id)
+      const reason=issue(error)
+      if(uncertain)return markUnknown(r,item,reason)
+      item.phase=r.phase==='stopping'?'cancelled':'queued'
+      item.reason=reason
+      const d=dispatchById(r,item.dispatchId)
+      if(d&&!inactive(d))d.phase=item.phase
+      if(r.phase==='stopping'){
+        if(!r.outbox.some(pending))r.phase='cancelled'
+      }else{
+        r.phase='blocked'
+        r.reason=reason
+      }
+    },{request:id})
+  }
+  async function send(id,key){
+    let r=book.read(id),o=itemById(r,key)
+    if(stopped||o?.phase!=='queued'||r.phase!=='running'||!available(r,o))return
+    let attempted=false
+    try{
+      const d=dispatchById(r,o.dispatchId)
+      if(d&&!o.sessionId){
+        const choice=await driver.preflight(o.binding)
+        check(choice.ok,choice.code||'模型预检失败')
+        const binding={provider:choice.provider,model:choice.model,effort:choice.effort}
+        if(stopped)return
+        const claimed=edit(id,'open_worker',next=>{
+          const item=itemById(next,key)
+          if(next.phase!=='running'||item.phase!=='queued'||!available(next,item))return false
+          item.phase='opening'
+          item.binding=binding
+          const job=dispatchById(next,item.dispatchId)
+          job.binding=binding
+          return true
+        },{dispatch:d.id})
+        if(!claimed)return
+        const group=d.groupTasks?.length?r.tasks.find(t=>t.id===d.task).group:d.task
+        const title='工作流 '+r.id.slice(0,6)+' · '+group+' · '+d.title
+        const {sessionId}=await driver.create({workspaceId,title,binding})
+        check(member(sessionId),'新会话尚未加入工作区')
+        edit(id,'worker_created',next=>{
+          const item=itemById(next,key)
+          const job=dispatchById(next,d.id)
+          check(item.phase==='opening'&&!book.binding(sessionId),'新窗口已占用')
+          job.sessionId=item.sessionId=sessionId
+          book.bindingFor(next,sessionId,{kind:'worker',dispatch:d.id})
+          item.phase=next.phase==='stopping'?'cancelled':'queued'
+          if(item.phase==='cancelled'){
+            job.phase='cancelled'
+            if(!next.outbox.some(pending))next.phase='cancelled'
+          }
+        },{session:sessionId,dispatch:d.id})
+        r=book.read(id)
+        o=itemById(r,key)
+        if(stopped||r.phase!=='running'||o.phase!=='queued')return
+      }
+      const session=o.sessionId
+      check(member(session),'原会话已移出工作区')
+      if(!await driver.idle(session))return
+      if(d)driver.prepare(session,d.readOnly)
+      const before=await driver.latest(session)
+      if(stopped)return
+      const delivery=edit(id,'claim',next=>{
+        const entry=itemById(next,key)
+        if(next.phase!=='running'||entry.phase!=='queued'||!available(next,entry))return
+        const job=dispatchById(next,entry.dispatchId)
+        const previous=next.outbox.findLast(x=>x.id!==key&&x.sessionId===session&&x.phase==='settled')
+        const expected=dispatchById(next,entry.dispatchId)?.manual??previous?.id??entry.previousRequestId??null
+        check((before.requestId??null)===expected,'原会话出现未核对的输入')
+        if(job){
+          check(!inactive(job)&&job.sessionId===session,'协作者状态已变化')
+          job.phase='running'
+          delete job.manual
+          book.bindingFor(next,session,{kind:'worker',dispatch:job.id})
+        }
+        entry.write=canWrite(next,entry)
+        entry.phase='sending'
+        entry.startedAt=Date.now()
+        entry.previousRequestId=expected
+        delete entry.reason
+        return {...entry,runId:id}
+      },{request:key,session})
+      if(!delivery)return
+      bind(session)
+      await driver.send({sessionId:session,requestId:key,prompt:delivery.prompt,binding:delivery.binding,
+        attachments:delivery.attachments,previousRequestId:delivery.previousRequestId,
+        authorize(){permitted(delivery);attempted=true}})
+      edit(id,'accepted',next=>{
+        const entry=itemById(next,key)
+        if(entry.phase==='sending')entry.phase='sent'
+        acknowledge(next,entry)
+      },{request:key,session})
+    }catch(e){
+      // The call may have reached the Host. Only the original request in
+      // history can resolve it. Never enqueue a speculative replacement.
+      if(!attempted)hold(id,key,e)
+    }
+  }
+  async function watch(id,key,explicit=false) {
+    let r=book.read(id),o=itemById(r,key)
+    if(!o||!openLease(o)||stopped||(o.phase==='unknown'&&!explicit))return
+    if(!o.sessionId||o.phase==='opening')return hold(id,key,Error('创建窗口时中断，请核对项目列表'),true)
+    const session=o.sessionId
+    let result
+    try{
+      check(member(session),'会话所属项目已变化')
+      result=await driver.inspect(session,key,o.binding,o.attachments?.length||o.observed?undefined:o.prompt)
+    }catch(e){result={status:'unknown',code:issue(e)}}
+    if(stopped)return
+    r=book.read(id)
+    o=itemById(r,key)
+    if(!openLease(o))return
+    if(['running','waiting','queued'].includes(result.status)){
+      if(o.phase!=='sent')edit(id,'reconciled',next=>{
+        const entry=itemById(next,key)
+        entry.phase='sent'
+        acknowledge(next,entry)
+      },{request:key})
+      if(r.phase==='stopping'&&result.status!=='queued')await driver.cancel(session,key)
+      return
+    }
+    if(!ending.has(result.status)){
+      // The event can precede the durable message during first-step claim.
+      if(!explicit&&Date.now()-(o.startedAt??o.at)<12000)return
+      return hold(id,key,Error(result.detail||result.code||'请核对原生请求及工作区'),true)
+    }
+    edit(id,'native_end',next=>{
+      const entry=itemById(next,key)
+      if(!openLease(entry))return
+      if(entry.kind==='intervention'){
+        entry.phase='settled'
+        entry.outcome=result.status
+        entry.endedAt=Date.now()
+        if(next.phase==='stopping'&&!next.outbox.some(pending))next.phase='cancelled'
+        return
+      }
+      settle(next,entry,result)
+    },{session,request:key,status:result.status})
+    release(session)
+  }
+  async function tick(){
+    if(stopped)return
+    for(const r of book.live(workspaceId)){
+      try{
+        const id=r.id
+        for(const o of book.read(id).outbox.filter(openLease))await watch(id,o.id)
+        const latest=book.read(id)
+        if(stopped||latest.phase!=='running')continue
+        const addressees=new Set(latest.messages.filter(m=>m.state==='pending').map(m=>m.to))
+        for(const session of addressees){
+          if(latest.outbox.some(o=>o.sessionId===session&&pending(o)))continue
+          if(member(session)&&await driver.idle(session))edit(id,'messages_claimed',run=>batch(run,session),{session})
+        }
+        for(const o of book.read(id).outbox.filter(o=>o.phase==='queued'))await send(id,o.id)
+      }catch(error){
+        if(!stopped&&!terminal(book.read(r.id)))edit(r.id,'runner_error',run=>{
+          run.phase='blocked'
+          run.reason=issue(error)
+        })
+      }
+    }
+  }
+  function step(){
+    if(stopped)return Promise.resolve()
+    current??=tick().finally(()=>{current=undefined;schedule(delay)})
+    return current
+  }
+  function schedule(ms=0){
+    if(stopped||!auto||current)return
+    clearTimeout(timer)
+    if(book.live(workspaceId).length)timer=setTimeout(()=>void step().catch(()=>{}),ms)
+    timer?.unref()
+  }
+  return {schedule,step,watch,canWrite,leases,async close(){stopped=true;clearTimeout(timer);await current}}
+}

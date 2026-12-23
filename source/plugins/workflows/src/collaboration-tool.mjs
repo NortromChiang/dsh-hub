@@ -4,7 +4,7 @@ export const toolName = 'dsh_collaborate'
 export const actions = [
   'inspect','read_project','create_run','create_task','update_task','dispatch',
   'list_workers','list_tasks','read_result','send','ask','reply','complete',
-  'report_blocker','submit_patch','record_decision','pause','resume','stop','finish'
+  'report_blocker','recover_worker','submit_patch','record_decision','pause','resume','stop','finish'
 ]
 export const description = 'Operate on the current DSH workflow. Call inspect for your role, permitted actions and examples. Supply action and data (one JSON object encoded as a string). Never include credentials or invent session identifiers.'
 export const parameters = {

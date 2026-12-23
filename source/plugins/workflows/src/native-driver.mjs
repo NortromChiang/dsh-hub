@@ -402,6 +402,10 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
 
   async function selection({workspaceId,sessionId}) {
     const path = await loadOwner(workspaceId,sessionId)
+    return currentSelection(workspaceId,sessionId,path)
+  }
+
+  function currentSelection(workspaceId,sessionId,path=services().registry.get(workspaceId)?.path) {
     const {config,current} = ownerHere(workspaceId,path,sessionId)
     const provider = [...adapters].find(([,id])=>id === config.adapterId)?.[0]
     must(provider, 'PROVIDER_UNAVAILABLE')
@@ -582,7 +586,30 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     }
   }
 
-  async function send({sessionId,requestId,prompt,binding,authorize,previousRequestId,ownerState}) {
+  // This is a ceiling on delegated work. The native permission policy keeps
+  // applying independently to every actual file or shell operation.
+  function authority(sessionId) {
+    const {models,cli} = services()
+    must(models.workflowTools === 1, 'WORKFLOW_TOOLS_REQUIRED')
+    const agent = get('agents').get(sessionId)
+    const config = cli.inspect(sessionId)
+    must(agent && config,'SESSION_UNAVAILABLE')
+    const preset = get('permissionPresets')?.current(agent.session)
+    const sandbox = get('sandboxPolicy')?.resolve?.({session:agent.session})?.mode
+    const writable = ['workspace-write','danger-full-access'].includes(sandbox) && preset !== 'read-only'
+    return {write:writable && config.nativeApprovalMode !== 'read-only' && sandbox !== 'read-only',preset}
+  }
+
+  function prepare(sessionId,readOnly) {
+    const session = get('agents').get(sessionId)?.session
+    must(session,'SESSION_UNAVAILABLE')
+    const presets = get('permissionPresets')
+    if (readOnly && presets?.names?.includes('read-only') && presets.current(session) !== 'read-only')
+      presets.set(session,'read-only')
+    if (!readOnly) must(authority(sessionId).write,'WORKER_READ_ONLY')
+  }
+
+  async function send({sessionId,requestId,prompt,binding,authorize,previousRequestId,ownerState,attachments=[]}) {
     must(own(requestId) && own(prompt), 'INVALID_PROMPT')
     if (ownerState !== undefined) {
       checkpoint(ownerState)
@@ -605,7 +632,7 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     if (ownerState) ownerSnapshot(sessionId,view,route,ownerState)
     authorize?.()
     const result = await ctl.prompt({sessionId,requestId,mode:'queue',
-      content:[{type:'text',text:prompt}],clientTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone},signal())
+      content:[{type:'text',text:prompt},...attachments],clientTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone},signal())
     must(result?.accepted === true, 'PROMPT_NOT_ACCEPTED')
     return {accepted:true}
   }
@@ -621,5 +648,5 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     // No asynchronous boundary between matching the live cursor and cancelling.
     return ctl.cancel({sessionId})
   }
-  return {preflight, selection, ownerState, nameOwner, create, send, inspect, latest, idle, cancel}
+  return {preflight, selection, currentSelection, authority, prepare, ownerState, nameOwner, create, send, inspect, latest, idle, cancel}
 }

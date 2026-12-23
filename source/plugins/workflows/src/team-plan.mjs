@@ -98,7 +98,7 @@ export function safeToFinish(r){
   check(r.tasks.every(t=>t.status==='completed')&&r.dispatches.every(inactive),'尚有未完成任务或协作者')
   check(!r.messages.some(m=>['waiting','pending','claimed'].includes(m.state))&&
     !r.outbox.some(o=>o.sessionId!==r.owner&&pending(o)),'还有待处理消息或投递')
-  check(!r.delivery||r.patches.length===r.tasks.length,'本地提交与目标数不符')
+  check(!r.authority.delivery||(r.delivery&&r.tasks.length>0&&r.patches.length===r.tasks.length),'本地提交与目标数不符')
 }
 
 export function makeDelivery(r,{id=freshId(),kind,sessionId='',dispatchId,prompt,binding,phase='queued',messages=[],attachments}){

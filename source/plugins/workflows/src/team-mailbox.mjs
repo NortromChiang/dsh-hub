@@ -149,7 +149,8 @@ export function settle(run,item,receipt) {
     run.phase='blocked'
     run.reason=receipt.code||receipt.executionIssue||'主会话被停止，请核对执行状态'
   }else if(run.phase==='running'){
-    if(run.requestFinish||(!run.workflow&&!run.dispatches.length)){
+    if((run.requestFinish||(!run.workflow&&!run.dispatches.length&&!run.authority.delivery))&&
+      !run.outbox.some(pending)&&!run.messages.some(m=>['pending','claimed','waiting'].includes(m.state))){
       run.summary??=receipt.text?.slice(0,16000)
       run.phase='completed'
     }else if(!run.dispatches.some(x=>!inactive(x))&&!run.messages.some(m=>m.state==='pending')&&

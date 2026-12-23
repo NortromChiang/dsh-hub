@@ -13,6 +13,7 @@ const coordinatorGuide=[
   '派工成功后应结束当前回复并等待系统唤醒，切勿循环轮询、睡眠或自行代答。可一次派多个独立只读任务。不要在等待期间调用 finish。',
   '收到退回用 record_decision {"dispatch":"检查派工号","items":[{"id":"意见号","adopt":true,"reason":"裁决依据"}]}，包含全部意见。需要修复时 dispatch 追加 repairOf（检查派工号），不要把驳回意见写进指令。',
   '提交派工使用 dispatch {"task":"item1","worker":"developer","commit":true,"goal":"按已核对的消息在本地提交"}。答复请示用 reply {"question":"消息号","text":"决定和依据"}。',
+  '派工已结束却未成功回报时，核对原窗口和仓库，再用 recover_worker {"dispatch":"原失败派工号"} 在原窗口补足一次。未知结果须先人工核对。',
   '目标交付使用 update_task {"task":"item1","status":"completed"}，所有目标结清后 finish {"summary":"结果"}，并向用户说明证据与剩余风险。'
 ].join('\n')
 const workerGuide=[

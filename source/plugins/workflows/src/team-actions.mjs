@@ -2,7 +2,7 @@ import {check,digest} from './plan.mjs'
 import {describeSkills,resolveSkill} from './skills.mjs'
 import {assignment} from './briefing.mjs'
 import {baseline,candidate,checkCandidate,readProject,submitPatch,verifyPatch} from './project.mjs'
-import {terminal,pending} from './team-journal.mjs'
+import {terminal} from './team-journal.mjs'
 import {applicable,checkFor,dispatchById,freshId,identity,inactive,mail,makeDelivery,readyChecks,
   safeToFinish,taskById,taskSpec,text,verifyGraph,workerBinding,workReady} from './team-plan.mjs'
 
@@ -234,6 +234,27 @@ function coordinatorAction(r,action,data,root){
     }
     case 'dispatch':return planDispatch(r,data,root)
     case 'record_decision':return decide(r,data)
+    case 'recover_worker':{
+      const d=dispatchById(r,data.dispatch)
+      check(d?.phase==='failed'&&d.sessionId&&d.recoveries!==1,'只可对已核实结束的失败派工恢复一次')
+      const t=taskById(r,d.task)
+      check(!t.patch&&!r.dispatches.some(x=>!inactive(x)&&(!d.readOnly||!x.readOnly||x.task===d.task)),
+        '请核对已完成交付和在途工作')
+      d.phase='queued'
+      d.recoveries=1
+      d.previousIssue=d.reason
+      delete d.reason
+      delete d.endedAt
+      delete d.proposed
+      delete d.question
+      t.status='running'
+      if(d.check)checkFor(r,d).state='running'
+      const prompt=['恢复原派工 · '+d.id,'请先核对本窗口已有工作、当前文件和提交，不得重复执行已完成的副作用。',
+        '已执行提交时用 submit_patch 核实相同提交。仅补足未完成工作并调用 complete 报告结果。',
+        '前次中断原因 '+d.previousIssue].join('\n')
+      makeDelivery(r,{kind:'recovery',sessionId:d.sessionId,dispatchId:d.id,prompt,binding:d.binding})
+      return {dispatch:d.id,queued:true}
+    }
     case 'reply':{
       const q=r.messages.find(m=>m.id===data.question&&m.to===r.owner)
       const d=dispatchById(r,q?.dispatch)

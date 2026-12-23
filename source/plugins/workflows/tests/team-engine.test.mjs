@@ -1,0 +1,240 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {realpathSync,mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {teamEngine} from '../src/team-engine.mjs'
+
+const selection={provider:'agy',model:'gemini-4-hydrogen',effort:'low'}
+const message=(id,text)=>[{source:{kind:'user',rpcId:id},content:[{type:'text',text}]}]
+function fixture(t){
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'engine-')))
+  const sessions=new Map([['main',{selection}],['other',{selection}]])
+  const sends=[],cancelled=[]
+  let engine
+  const driver={
+    selection:async({sessionId})=>sessions.get(sessionId).selection,
+    currentSelection:(_,session)=>sessions.get(session).selection,
+    authority:()=>({write:true}),
+    preflight:async binding=>({ok:true,...binding}),prepare(){},nameOwner:async()=>{},
+    idle:async session=>!sessions.get(session).busy,
+    latest:async session=>({requestId:sessions.get(session).last}),
+    async create({binding,title}){
+      const sessionId='s'+sessions.size
+      sessions.set(sessionId,{selection:binding,title})
+      return {sessionId}
+    },
+    async send(item){
+      const s=sessions.get(item.sessionId)
+      item.authorize()
+      if(driver.lost==='before')throw Error('link closed')
+      s.last=item.requestId
+      s.busy=true
+      s.status='running'
+      sends.push(item)
+      engine.observe(item.sessionId,message(item.requestId,item.prompt))
+      if(driver.lost==='after')throw Error('lost acknowledgement')
+    },
+    async inspect(session,request){
+      const s=sessions.get(session)
+      return s.last===request?{status:s.status,text:'test result'}:{status:'unknown'}
+    },
+    async cancel(session,request){cancelled.push([session,request]);finish(session,'cancelled')}
+  }
+  const opts={root,workspaceId:'w',hostId:'host',directory:join(root,'journal'),auto:false,driver,
+    workspace:()=>({id:'w',path:root,sessionIds:[...sessions.keys()]})}
+  engine=teamEngine(opts)
+  const rpc=(action,p={},session='main')=>engine.rpc('workflows/'+action,{workspaceId:'w',sessionId:session,...p})
+  const run=async(session='main')=>(await rpc('team',{},session)).run
+  const step=()=>engine.step()
+  const start=(text='总师模式，调查材料',session='main',attachments)=>rpc('activate',{requestId:'one',text,attachments},session)
+  const scope=sessionId=>engine.scope({sessionId})
+  const call=(action,data={},s='main')=>scope(s).invoke({action,data})
+  const control=async(command,extra={})=>{const r=await run();return rpc('control',{version:r.version,runId:r.id,command,...extra})}
+  function finish(session='main',status='completed'){Object.assign(sessions.get(session),{busy:false,status})}
+  async function direct(session,id,prompt){
+    engine.observe(session,message(id,prompt))
+    Object.assign(sessions.get(session),{busy:true,status:'running',last:id})
+  }
+  t.after(async()=>{await engine.close();rmSync(root,{recursive:true,force:true})})
+  return {sessions,sends,cancelled,driver,run,step,rpc,start,call,scope,finish,direct,control,
+    recover:async()=>{await engine.close();engine=teamEngine(opts);engine.recover()},health:()=>engine.health()}
+}
+const launch=(h,worker='investigator')=>{
+  h.call('create_run',{workflow:'investigation',tasks:[{id:'目标'}]})
+  return h.call('dispatch',{task:'目标',worker,goal:'核对文件'}).dispatch
+}
+
+test('native activation is idempotent and retains attachments, same-thread plain continuation resets overrides',async t=>{
+  const h=fixture(t)
+  const attachments=[{type:'file',receiptId:'file'}]
+  const prompt='/workflow 总师模式，评审和验证都是 gpt 6.3 astra ultra'
+  const a=await h.start(prompt,'main',attachments)
+  assert.equal((await h.start(prompt,'main',attachments)).id,a.id)
+  await assert.rejects(h.start('second'))
+  await h.step()
+  assert.equal(h.sends.length,1)
+  assert.deepEqual(h.sends[0].attachments,attachments)
+  assert.equal(h.scope('main').readOnly,false)
+  assert.equal(h.call('inspect').roles.review.model,'GPT-6.3 Astra')
+  const first=h.scope('main')
+  h.finish()
+  await h.step()
+  assert.equal((await h.run()).phase,'completed')
+  await h.recover()
+  await h.direct('main','second','继续，评审保持默认')
+  assert.equal(h.call('inspect').roles.review.model,'GPT-6.2 Sol')
+  assert.equal((await h.run()).round,2)
+  assert.throws(()=>first.invoke({action:'inspect',data:{}}))
+  assert.equal(h.sends.length,1)
+  h.finish()
+  await h.step()
+  const r=await h.run()
+  await h.rpc('exit',{runId:r.id,version:r.version})
+  assert.equal(h.scope('main'),undefined)
+  assert.equal(h.health().active,0)
+})
+
+test('caller and worker resume exactly once, read-only dispatcher delegates write and remains read-only',async t=>{
+  const h=fixture(t)
+  await h.start('调度模式，调查后交付')
+  await h.step()
+  assert.equal(h.scope('main').readOnly,true)
+  launch(h,'developer')
+  await h.step()
+  assert.equal(h.sends.length,1)
+  h.finish()
+  await h.step()
+  const s=h.sends[1].sessionId
+  assert.equal(h.scope(s).readOnly,false)
+  assert.match(h.sessions.get(s).title,/目标 · 设计开发/u)
+  const question=h.call('ask',{text:'需要哪些材料？'},s).question
+  h.finish(s)
+  await h.step()
+  await h.recover()
+  await h.step()
+  assert.equal(h.sends.length,3)
+  h.call('reply',{question,text:'只取样本'})
+  h.finish()
+  await h.step()
+  assert.equal(h.sends[3].sessionId,s)
+  h.call('complete',{summary:'处理完毕'},s)
+  h.finish(s)
+  await h.step()
+  h.call('update_task',{task:'目标',status:'completed'})
+  h.call('finish',{summary:'done'})
+  h.finish()
+  await h.step()
+  assert.equal((await h.run()).phase,'completed')
+  assert.equal(h.health().unsettled,0)
+})
+
+test('lost acknowledgement, restart, pause and resume preserve the original request',async t=>{
+  const h=fixture(t)
+  h.driver.lost='after'
+  await h.start()
+  await h.step()
+  launch(h)
+  await h.recover()
+  await h.control('pause')
+  h.finish()
+  await h.step()
+  assert.equal(h.sends.length,1)
+  await h.control('resume')
+  await h.step()
+  assert.equal(h.sends.length,2)
+  const s=h.sends[1].sessionId
+  const old=h.scope(s)
+  await h.control('stop')
+  assert.throws(()=>old.invoke({action:'complete',data:{summary:'too late'}}))
+  await h.step()
+  await h.step()
+  assert.deepEqual(h.cancelled,[[s,h.sends[1].requestId]])
+  assert.equal((await h.run()).phase,'cancelled')
+  assert.equal(h.health().active,0)
+})
+test('concurrent independent checks merge notifications and a manual follow-up cannot change a closed result',async t=>{
+  const h=fixture(t)
+  await h.start()
+  await h.step()
+  h.call('create_run',{workflow:'independent-review',tasks:[{id:'对照'}]})
+  const assign=goal=>h.call('dispatch',{task:'对照',worker:'reviewer',goal})
+  assign('第一位')
+  assign('第二位')
+  h.finish()
+  await h.step()
+  assert.equal(h.sends.length,3)
+  for(const {sessionId:s} of h.sends.slice(1)){
+    assert.equal(h.scope(s).readOnly,true)
+    h.call('complete',{summary:'pass',verdict:'pass'},s)
+    h.finish(s)
+  }
+  await h.step()
+  assert.equal(h.sends.length,4)
+  assert.equal(h.call('inspect').messages.length,2)
+  const session=h.sends[1].sessionId
+  await h.direct(session,'ask','说一下原因')
+  assert.equal(h.scope(session).readOnly,true)
+  assert.throws(()=>h.call('complete',{summary:'changed'},session))
+  assert.ok((await h.run()).events.find(e=>e.type==='user_input'))
+})
+test('write slot is unique within a workspace and consent is checked before dispatch',async t=>{
+  const h=fixture(t)
+  await h.start()
+  await h.step()
+  launch(h,'developer')
+  await h.start('请解释','other')
+  await h.step()
+  assert.equal(h.scope('other').readOnly,true)
+  h.finish()
+  await h.step()
+  assert.equal(h.sends.length,2)
+  h.finish('other')
+  await h.step()
+  await h.step()
+  assert.equal(h.sends.length,3)
+  h.driver.authority=()=>({write:false})
+  assert.throws(()=>h.call('complete',{summary:'forbidden'},h.sends.at(-1).sessionId),/授权/u)
+})
+test('failure without a tool receipt recovers the original window exactly once',async t=>{
+  const h=fixture(t)
+  await h.start()
+  await h.step()
+  const dispatch=launch(h,'developer')
+  h.finish()
+  await h.step()
+  const s=h.sends[1].sessionId
+  h.finish(s)
+  await h.step()
+  assert.equal((await h.run()).dispatches[0].phase,'failed')
+  h.call('recover_worker',{dispatch})
+  h.finish()
+  await h.step()
+  assert.equal(h.sends.at(-1).sessionId,s)
+  h.finish(s)
+  await h.step()
+  assert.throws(()=>h.call('recover_worker',{dispatch}),/恢复一次/u)
+})
+test('an unanswered explicit delivery never completes and a never-acknowledged call never resends',async t=>{
+  const h=fixture(t)
+  await h.start('每项提交 patch 到本地 develop')
+  await h.step()
+  h.finish()
+  await h.step()
+  assert.equal((await h.run()).phase,'blocked')
+  await h.control('stop')
+  h.driver.lost='before'
+  await h.start('请调查','other')
+  await h.step()
+  const now=Date.now
+  try{
+    Date.now=()=>now()+30000
+    await h.recover()
+    await h.step()
+  }finally{Date.now=now}
+  const run=await h.run('other')
+  assert.equal(run.outbox[0].phase,'unknown')
+  await h.step()
+  assert.equal(h.sends.length,1)
+  await assert.rejects(h.rpc('control',{command:'resume',version:run.version,runId:run.id},'other'))
+})
