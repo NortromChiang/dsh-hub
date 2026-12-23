@@ -1,6 +1,6 @@
 import {check} from './plan.mjs'
 import {pending,terminal} from './team-journal.mjs'
-import {checkFor,dispatchById,inactive,mail,makeDelivery,taskById} from './team-plan.mjs'
+import {checkFor,dispatchById,inactive,mail,makeDelivery,refreshTaskStatus,taskById} from './team-plan.mjs'
 
 export const openLease=item=>['opening','sending','sent','unknown'].includes(item.phase)
 export function acknowledge(run,item){
@@ -100,7 +100,6 @@ function finishWorker(r,d,now) {
   if(d.check){
     const gate=checkFor(r,d)
     gate.state=result.verdict==='pass'?'passed':'returned'
-    if(gate.state==='returned')t.status='decision'
   }else if(d.commit){
     t.patch=result.patch
     r.patches.push({...result.patch,task:t.id,dispatch:d.id})
@@ -118,7 +117,7 @@ function finishWorker(r,d,now) {
     }
   }
   if(!t.summary)t.summary=result.summary
-  if(!r.dispatches.some(x=>x.task===t.id&&!inactive(x))&&t.status!=='decision')t.status='reported'
+  refreshTaskStatus(r,t)
   mail(r,'result',d.sessionId,r.owner,result.summary,{dispatch:d.id})
 }
 

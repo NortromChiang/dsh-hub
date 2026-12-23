@@ -126,9 +126,14 @@ for(const mode of ['architect','dispatcher'])test(mode+' gates feedback, limits 
       assert.throws(()=>h.call('record_decision',{dispatch:gate,items:items.slice(1)}),/全部/u)
       assert.throws(()=>h.call('record_decision',{dispatch:gate,items:[{...items[0],adopt:false},items[1]]}),/硬条件/u)
     }
+    assert.equal(h.call('inspect').tasks[0].status,'decision')
     const decision=h.call('record_decision',{dispatch:gate,items})
     assert.equal(decision.accepted,mode==='architect'?1:2)
+    assert.equal(h.read().tasks[0].status,'repair-required')
+    assert.equal(h.call('inspect').tasks[0].status,'repair-required')
+    assert.equal(h.call('list_tasks').tasks[0].status,'repair-required')
     const repair=h.give('work','developer',{repairOf:gate,goal:'DO_NOT_SEND'})
+    assert.equal(h.read().tasks[0].status,'running')
     const prompt=h.read().outbox.at(-1).prompt
     assert.ok(prompt.includes('fix this'))
     assert.equal(prompt.includes('DO_NOT_SEND'),mode==='dispatcher')
@@ -144,6 +149,46 @@ for(const mode of ['architect','dispatcher'])test(mode+' gates feedback, limits 
   assert.equal(run.phase,'completed')
   assert.deepEqual(run.tasks[0].checks.map(x=>x.state),['repaired','repaired'])
   assert.equal(run.tasks[0].revision,3)
+})
+
+test('a dismissed review stops waiting for a ruling before the next action',t=>{
+  const h=fixture(t)
+  h.call('create_run',{workflow:'standard-development',tasks:[{id:'work',group:'phase'}]})
+  const dev=h.give('work','developer')
+  h.done()
+  h.report(dev)
+  for(const worker of ['reviewer','acceptor']){
+    const gate=h.give('work',worker)
+    h.done()
+    h.report(gate,{verdict:'return',findings:[{id:'suggestion',text:'out of scope'}]})
+    assert.equal(h.read().tasks[0].status,'decision')
+    const request={dispatch:gate,items:[{id:'suggestion',adopt:false,reason:'separate task'}]}
+    const result=h.call('record_decision',request)
+    assert.equal(result.state,'released')
+    assert.equal(h.call('inspect').tasks[0].status,'reported')
+    assert.equal(h.read().tasks[0].checks.at(-1).state,'released')
+    assert.deepEqual(h.call('record_decision',request),result)
+  }
+  h.call('update_task',{task:'work',status:'completed'})
+  assert.equal(h.read().tasks[0].status,'completed')
+})
+
+test('a late independent observation cannot clear an outstanding repair',t=>{
+  const h=fixture(t)
+  h.call('create_run',{workflow:'standard-development',tasks:[{id:'work'}]})
+  const dev=h.give('work','developer')
+  h.done()
+  h.report(dev)
+  const check=h.give('work','reviewer')
+  const reader=h.give('work','investigator')
+  h.done()
+  const readerSession=h.enter(reader)
+  h.report(check,{verdict:'return',findings:[{id:'fix',text:'update result'}]})
+  h.call('record_decision',{dispatch:check,items:[{id:'fix',adopt:true,reason:'verified'}]})
+  h.call('complete',{summary:'notes'},readerSession)
+  h.done(readerSession)
+  assert.equal(h.read().tasks[0].status,'repair-required')
+  assert.throws(()=>h.call('update_task',{task:'work',status:'completed'}),/检查/u)
 })
 
 test('five real commits correspond to five goals, stage gates and the requested model effort',t=>{

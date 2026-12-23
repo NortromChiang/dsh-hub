@@ -90,6 +90,16 @@ export const applicable=(r,t)=>r.skills.workflows[r.workflow].checks.filter(c=>
 export const readyChecks=(r,t)=>applicable(r,t).every(rule=>t.checks.some(c=>c.rule===rule.id&&
   ['passed','released','repaired'].includes(c.state)))
 export const checkFor=(r,d)=>taskById(r,d.task).checks.find(c=>c.dispatch===d.id)
+// A ruling and the task label belong to the same journal revision. A separate
+// reader may still be active, or may report after the ruling.
+export function refreshTaskStatus(r,t){
+  if(t.checks.some(c=>c.state==='returned'))t.status='decision'
+  else if(t.checks.some(c=>c.state==='repair-required'))t.status='repair-required'
+  else{
+    const active=r.dispatches.filter(d=>d.task===t.id&&!inactive(d))
+    t.status=!active.length?'reported':active.some(d=>d.phase==='waiting')?'waiting':'running'
+  }
+}
 export function workReady(r,t){
   check(t.status!=='completed'&&t.dependsOn.every(id=>taskById(r,id).status==='completed'),'任务已完成或前置任务尚未结束')
   if(r.delivery)check(r.tasks.find(x=>x.status!=='completed')===t,'逐任务提交时请先交付当前任务')

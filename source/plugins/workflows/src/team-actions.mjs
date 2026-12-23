@@ -3,7 +3,7 @@ import {describeSkills,resolveSkill} from './skills.mjs'
 import {assignment} from './briefing.mjs'
 import {baseline,candidate,checkCandidate,readProject,submitPatch,verifyPatch} from './project.mjs'
 import {terminal} from './team-journal.mjs'
-import {applicable,checkFor,dispatchById,freshId,identity,inactive,mail,makeDelivery,readyChecks,
+import {applicable,checkFor,dispatchById,freshId,identity,inactive,mail,makeDelivery,readyChecks,refreshTaskStatus,
   safeToFinish,taskById,taskSpec,text,verifyGraph,workerBinding,workReady} from './team-plan.mjs'
 
 const decisionStates=['released','passed','repaired']
@@ -76,6 +76,7 @@ function decide(r,data){
   const decision={dispatch:reviewed.id,items:votes,accepted:accepted.length,rejected:votes.length-accepted.length}
   r.decisions.push(decision)
   gate.state=accepted.length?'repair-required':'released'
+  refreshTaskStatus(r,taskById(r,reviewed.task))
   return {...decision,state:gate.state}
 }
 
