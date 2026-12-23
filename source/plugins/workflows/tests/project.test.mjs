@@ -82,3 +82,46 @@ test('one Gerrit hook trailer is verified separately and other edits to the mess
   put('b')
   assert.throws(()=>submitPatch(root,candidate(root,d,['b'],'Part two')),/提交信息不匹配/u)
 })
+
+test('UTF-8 pages stay aligned in plans, directories, and Git paths',t=>{
+  const {root,put}=fixture(t)
+  const path='计划📘.md'
+  const text='木'.repeat(5333)+'🎨模型文件\n'
+  put(path,text)
+  const first=readProject(root,{path})
+  assert.equal(first.next,15999)
+  assert.equal(first.more,true)
+  const rest=readProject(root,{path,offset:first.next})
+  assert.equal(first.text+rest.text,text)
+  assert.equal(rest.more,false)
+  assert.equal(readProject(root,{path,offset:first.next,limit:1}).text,'🎨')
+  assert.throws(()=>readProject(root,{path,offset:16000}),/UTF-8/u)
+  assert.equal(readProject(root,{limit:1}).next,1)
+  const status=readProject(root,{git:'status',path}).text
+  assert.ok(status.includes(path))
+  let buf='',offset=0
+  for(let n=0;n<100;n++){
+    const x=readProject(root,{git:'status',path,offset,limit:3})
+    buf+=x.text
+    if(!x.more)break
+    assert.ok(x.next>offset)
+    offset=x.next
+  }
+  assert.equal(buf,status)
+})
+
+test('only verified commits from this run can supply scoped patch evidence',t=>{
+  const {root,d,put}=fixture(t)
+  put('a','first\n')
+  put('b','second\n')
+  const proof=submitPatch(root,candidate(root,d,['a','b'],'Candidate'))
+  const show={git:'show',commit:proof.commit,path:'a'}
+  assert.throws(()=>readProject(root,show),/完整提交号/u)
+  for(const commit of [d.head,'HEAD','--all',proof.commit.slice(0,12)]){
+    assert.throws(()=>readProject(root,{...show,commit},[proof]),/完整提交号/u)
+  }
+  assert.throws(()=>readProject(root,{...show,path:'..'},[proof]))
+  const patch=readProject(root,show,[proof]).text
+  assert.ok(patch.includes(proof.commit)&&patch.includes(d.head)&&patch.includes('+first')&&!patch.includes('+second'))
+  assert.ok(!readProject(root,{...show,stat:true},[proof]).text.includes('+first'))
+})

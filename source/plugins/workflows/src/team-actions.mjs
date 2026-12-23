@@ -24,7 +24,7 @@ function readResult(r,data,member){
 }
 function query(r,{action,data},member,root){
   switch(action){
-    case 'read_project':return readProject(root,data)
+    case 'read_project':return readProject(root,data,r.patches)
     case 'read_result':return readResult(r,data,member)
     case 'list_tasks':return {tasks:r.tasks.map(progress)}
     case 'list_workers':return {workers:r.dispatches.map(d=>({...see(d),result:undefined}))}

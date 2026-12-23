@@ -161,14 +161,30 @@ test('five real commits correspond to five goals, stage gates and the requested 
     const dev=h.give(id,'developer')
     h.done()
     writeFileSync(join(h.root,id),id)
-    const worker=h.report(dev,{files:[id],commitMessage:'Deliver '+id})
+    const worker=h.report(dev,{files:[id],commitMessage:'Deliver '+id,evidence:['Verified '+id]})
     for(const role of ['reviewer',...(['L0c','L1b'].includes(id)?['acceptor']:[])]){
       assert.throws(()=>h.give(id,'developer',{commit:true}))
       assert.throws(()=>h.give(id,role,{binding:{provider:'agy',model:'other',effort:'low'}}))
       const gate=h.give(id,role)
       assert.equal(dispatchById(h.read(),gate).binding.model,'GPT-6.2 Sol')
       h.done()
-      h.report(gate,{verdict:'pass'})
+      const reader=h.enter(gate)
+      const prompt=h.read().outbox.find(x=>x.dispatchId===gate).prompt
+      const data=JSON.parse(prompt.split('\n').find(l=>l.startsWith('{')))
+      const proof=h.call('read_result',{dispatch:data.candidate.dispatch},reader)
+      assert.deepEqual(proof.result.evidence,['Verified '+id])
+      if(role==='acceptor'){
+        assert.deepEqual(data.groupEvidence.map(x=>x.task),ids.filter(x=>x.slice(0,2)===id.slice(0,2)))
+        for(const item of data.groupEvidence){
+          const result=h.call('read_result',{dispatch:item.producer},reader).result
+          assert.deepEqual(result.evidence,['Verified '+item.task])
+          if(item.task===id)assert.equal(item.commit,undefined)
+          else assert.ok(h.call('read_project',{git:'show',commit:item.commit},reader).text.includes('+'+item.task))
+        }
+      }else assert.equal(data.groupEvidence,undefined)
+      h.call('complete',{summary:'checked',verdict:'pass'},reader)
+      h.done(reader)
+      h.enter()
     }
     const commit=h.give(id,'developer',{commit:true})
     h.done()

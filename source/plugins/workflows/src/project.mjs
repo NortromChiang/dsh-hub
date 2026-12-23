@@ -30,30 +30,51 @@ function git(root,args,input,write=false) {
     throw Error('Git '+args[0]+' 未成功，请核对工作区与原生记录（'+(e.status??'超时')+'）')
   }
 }
-export function readProject(root,{path='.',git:kind,offset=0,limit=16000}){
+// File and Git pages use byte offsets. Finish a split code point on the next
+// page, unless even the first character would not fit into a tiny page.
+function page(raw,offset,limit,total){
+  let size=Math.min(limit,raw.length)
+  const continuation=i=>i<raw.length&&(raw[i]&0xc0)===0x80
+  check(!continuation(0),'offset 必须是 UTF-8 字符的起点，请使用上一页的 next')
+  while(size&&continuation(size))size--
+  if(!size&&raw.length){
+    size=1
+    while(continuation(size))size++
+  }
+  const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(raw.subarray(0,size))
+  return {text,offset,next:offset+size,more:offset+size<total}
+}
+
+export function readProject(root,{path='.',git:kind,offset=0,limit=16000,commit,stat},patches=[]){
   check(Number.isSafeInteger(offset)&&offset>=0&&Number.isSafeInteger(limit)&&limit>0&&limit<=48000,'读取范围无效')
   if (kind) {
-    const choices={status:['status','--short','-uall'],diff:['diff','--no-ext-diff','--no-textconv','--no-color','HEAD'],
-      log:['log','-20','--format=%h %s']}
-    check(Object.hasOwn(choices,kind),'只允许查询 status、diff 或 log')
-    const out=git(root,choices[kind])
-    return {text:out.slice(offset,offset+limit),offset,more:out.length>offset+limit}
+    if(kind==='show'){
+      check(typeof commit==='string'&&oid.test(commit)&&patches.some(p=>p.commit===commit),'只可核对本轮已确认的完整提交号')
+    }
+    const diff=['--no-ext-diff','--no-textconv','--no-color','--no-renames',...(stat===true?['--stat']:[])]
+    const choices={status:['status','--short','--branch','--no-renames','-uall'],diff:['diff',...diff,'HEAD'],
+      log:['log','-20','--format=%H %s'],show:['show',...diff,'--format=%H%n%P%n%B',commit]}
+    check(Object.hasOwn(choices,kind),'只允许查询 status、diff、log 或 show')
+    const paths=path==='.'?[]:[relative(path)]
+    const out=Buffer.from(git(root,['-c','core.quotePath=false',...choices[kind],'--',...paths]))
+    return page(out.subarray(offset,offset+limit+4),offset,limit,out.length)
   }
   const abs=bounded(root,path)
   const st=lstatSync(abs)
   if(st.isDirectory()){
     const names=readdirSync(abs).filter(name=>name!=='.git').sort()
     const count=Math.min(limit,300)
-    return {entries:names.slice(offset,offset+count),offset,more:names.length>offset+count}
+    const entries=names.slice(offset,offset+count)
+    return {entries,offset,next:offset+entries.length,more:names.length>offset+entries.length}
   }
   check(st.isFile()&&st.nlink===1,'只允许读取普通文件')
   const fd=openSync(abs,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   try{
     const checkStat=fstatSync(fd)
     check(checkStat.isFile()&&checkStat.dev===st.dev&&checkStat.ino===st.ino,'文件身份已变更')
-    const buffer=Buffer.alloc(Math.min(limit,Math.max(0,st.size-offset)))
+    const buffer=Buffer.alloc(Math.min(limit+4,Math.max(0,checkStat.size-offset)))
     const size=readSync(fd,buffer,0,buffer.length,offset)
-    return {text:buffer.toString('utf8',0,size),offset,next:offset+size,more:offset+size<st.size}
+    return page(buffer.subarray(0,size),offset,limit,checkStat.size)
   } finally {closeSync(fd)}
 }
 
