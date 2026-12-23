@@ -1188,7 +1188,7 @@ function planReadonlyMcpServers(input: AntigravityTurnInput): readonly Record<st
   const grant = input.workflowServer
   if (grant && (input.sideSnapshot || input.plan || !input.cwd)) throw new Error('不允许在当前回合注入工作流工具。')
   const servers = grant ? [{ name: 'dsh_collab_' + grant.id, command: process.execPath, args: [grant.entry],
-    env: [{ name: 'DSH_COLLAB_PORT', value: String(grant.port) }, { name: 'DSH_COLLAB_TOKEN', value: grant.token }] }] : []
+    env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }, { name: 'DSH_COLLAB_PORT', value: String(grant.port) }, { name: 'DSH_COLLAB_TOKEN', value: grant.token }] }] : []
   if (!lockedAntigravityTurn(input)) return grant ? servers : undefined
   if (!input.planReadonlyServerName || !input.planReadonlyEntry || !input.cwd) return servers
   return [...servers, { name: input.planReadonlyServerName, command: process.execPath, args: [input.planReadonlyEntry],

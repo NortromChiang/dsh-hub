@@ -1339,7 +1339,7 @@ export class CodexAppServerDriver implements CodingNsCliDriver {
             (servers && Object.hasOwn(servers, 'dsh_collaboration'))) throw new Error('Codex 工作流工具冲突。')
         scopedServers.dsh_collaboration = {
           command: process.execPath, args: [workflow.entry],
-          env: { DSH_COLLAB_PORT: String(workflow.port), DSH_COLLAB_TOKEN: workflow.token },
+          env: { ELECTRON_RUN_AS_NODE: '1', DSH_COLLAB_PORT: String(workflow.port), DSH_COLLAB_TOKEN: workflow.token },
           enabled_tools: ['dsh_collaborate'], default_tools_approval_mode: 'approve', required: true,
         }
       }

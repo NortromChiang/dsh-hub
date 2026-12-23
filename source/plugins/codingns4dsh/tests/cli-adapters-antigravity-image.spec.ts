@@ -1240,6 +1240,7 @@ test('subscription workflow exposes only bound MCP actions in addition to any sc
       const open = requests.find(request => request.method === 'session/new')!
       assert.equal(open.params.mcpServers.length, reader ? 2 : 1)
       assert.equal(open.params.mcpServers[0].name, 'dsh_collab_test')
+      assert.deepEqual(open.params.mcpServers[0].env[0], { name: 'ELECTRON_RUN_AS_NODE', value: '1' })
       const prompt = requests.find(request => request.method === 'session/prompt')!.params.prompt[0].text
       assert.ok(prompt.includes('dsh_collab_test') && !prompt.includes('test-grant'))
       assert.ok(calls[0]!.includes('--sandbox'))

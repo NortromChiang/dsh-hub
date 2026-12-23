@@ -378,6 +378,7 @@ test('workflow grants are scoped to one subscription thread and never reopen amb
     assert.deepEqual(servers.ambient, { enabled: false })
     assert.equal(!!servers.dsh_plan_readonly, reader)
     assert.deepEqual(servers.dsh_collaboration.enabled_tools, ['dsh_collaborate'])
+    assert.equal(servers.dsh_collaboration.env.ELECTRON_RUN_AS_NODE, '1')
     assert.equal(servers.dsh_collaboration.env.DSH_COLLAB_TOKEN, 'test-only')
     assert.ok(s.rpc.options.args.includes('shell_tool'))
     assert.equal(s.rpc.options.args.includes('test-only'), false)
