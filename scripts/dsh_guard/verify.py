@@ -98,7 +98,7 @@ for(const [unit,source,terms] of [
         run([exe,'-e',js,str(runtime),version],source,{**env,**extra})
     run(['node','node_modules/typescript/bin/tsc','-p','tsconfig.json'],source,env)
     base=['--import','./tests/register-css-loader.mjs','--test','--test-reporter=tap','--test-concurrency=3']
-    suites='native-session-bridge external-compaction-pressure native-compaction-regressions session-compaction cli-native-compaction dsh-capability-registry dsh-capability-adapters cli-adapters-codex-lifecycle cli-auto-compaction-display a0-subscription-hardening antigravity-plan-isolation plan-readonly-entry cli-adapters-antigravity-permissions session-title-optimization history-binding cli-adapters-antigravity-image subscription-model-catalog client-model-catalog-scope'.split()
+    suites='native-session-bridge external-compaction-pressure native-compaction-regressions session-compaction cli-native-compaction dsh-capability-registry dsh-capability-adapters cli-adapters-codex-lifecycle cli-adapters-codex-permissions cli-auto-compaction-display a0-subscription-hardening antigravity-plan-isolation plan-readonly-entry cli-adapters-antigravity-permissions session-title-optimization history-binding cli-adapters-antigravity-image subscription-model-catalog client-model-catalog-scope'.split()
     specs=[f'tests/{x}.spec.ts' for x in suites]
     # The Linux-only directory test is run on the installed Linux entry by the fleet probe.
     summary={'linuxRuntime':run(['node',*base,*specs],source,{**env,'CODINGNS_STAGE0_RUNTIME_DIR':str(linux)},int(sys.platform!='linux'))}
@@ -130,6 +130,9 @@ def workflow_bundle(manifest):
     check(re.fullmatch(r'\d+\.\d+\.\d+',version) and tuple(map(int,version.split('.')))>=(0,2,0)
           and spec['file']=='local-dsh-workflows-'+version+'.tgz',
           'Expected a stable native Workflows release')
+    if int(version.split('.')[0]) >= 1:
+        ux=re.search(r'\.ux\.(\d+)$',profiles['mac'][CODING]['version'])
+        check(ux and int(ux[1])>=30,'Collaboration requires scoped subscription tools')
     return spec
 
 def verify_bundles(manifest):

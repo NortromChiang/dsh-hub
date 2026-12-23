@@ -19,6 +19,23 @@ ROOT_FILES = {'README.md', 'package.json', 'cordis.patch.yml', 'package-lock.jso
 REQUIRED = {'package.json', 'cordis.patch.yml', 'README.md', 'src/host.mjs', 'ui/client.js',
             'skills/workflow-roles/SKILL.md', 'skills/workflow-roles/roles.json',
             'adapter/index.mjs', 'guard/index.mjs'}
+TEAM_RUNTIME = (
+    {'skills/workflow/SKILL.md'} |
+    {'skills/'+group+'/'+name+'/SKILL.md' for group, names in (
+        ('coordinators', ('architect', 'dispatcher')),
+        ('workers', ('acceptor', 'designer', 'developer', 'investigator', 'reviewer')),
+        ('workflows', ('standard-development', 'independent-review', 'investigation')),
+    ) for name in names} |
+    {'src/'+name+'.mjs' for name in (
+        'team-actions', 'team-engine', 'team-host', 'team-journal', 'team-mailbox', 'team-models',
+        'team-plan', 'team-runner', 'team-view', 'project', 'skills', 'briefing', 'native-driver',
+        'collaboration-bridge', 'collaboration-tool', 'collaboration-stdio',
+    )}
+)
+TEAM_TESTS = {'tests/'+name+'.test.mjs' for name in (
+    'collaboration-bridge', 'project', 'skills', 'team-actions', 'team-host', 'team-engine',
+    'team-journal', 'role-chat-browser', 'ui-browser',
+)}
 FORMAT = 'dsh-workflows-candidate-v1'
 HERE = Path(__file__).resolve()
 HUB = next((p for p in HERE.parents if (p / 'source/plugins').is_dir()), None)
@@ -74,6 +91,9 @@ def inspect_source(src):
     require(pkg['name'] == PLUGIN and pkg.get('type') == 'module' and
             re.fullmatch(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?', pkg['version']),
             'Unexpected package identity')
+    if int(pkg['version'].split('.')[0]) >= 1:
+        missing = (TEAM_RUNTIME | TEAM_TESTS) - tree.keys()
+        require(not missing, f'Missing collaboration files: {sorted(missing)}')
     require(pkg['main'] == pkg['exports']['.'] == ENTRY['main'] and
             pkg['exports']['./client'] == ENTRY['client'] and
             pkg['exports']['./cordis.patch.yml'] == pkg['dsh']['bundle']['patch'] == ENTRY['patch']

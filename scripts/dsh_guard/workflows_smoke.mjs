@@ -73,7 +73,7 @@ function python(script, input) {
 function baseline() {
   const m = python('from active_releases import CURRENT,manifest;import json;print(json.dumps(dict(root=str(CURRENT),profile=manifest()["profiles"]["mac"])))')
   check(basename(m.root)==='release' &&
-    m.profile['@jingyi0605/codingns4dsh'].version==='0.2.3-beta.10.ux.29','BASELINE_CHANGED')
+    m.profile['@jingyi0605/codingns4dsh'].version==='0.2.3-beta.10.ux.30','BASELINE_CHANGED')
   return {...m,cli:JSON.parse(readFileSync(join(m.root,'acceptance.json'),'utf8')).mac.cli}
 }
 function unpack(root, spec, subpath) {
@@ -183,7 +183,7 @@ if (process.argv[1] && resolve(process.argv[1])===import.meta.filename) {
   try {
     const cwd=workspacePath()
     if(process.argv[2]==='--probe'){
-      // Running in a clean child keeps UX29's internal CLI detection isolated.
+      // Running in a clean child keeps UX30's internal CLI detection isolated.
       await probe()
     }else{
       const {status,stdout}=await import('node:child_process').then(({spawnSync})=>spawnSync(process.execPath,

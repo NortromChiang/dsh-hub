@@ -13,8 +13,8 @@ const config=join(home,'pilot.json')
 const installed=join(home,'profiles/web/node_modules')
 const hash=data=>createHash('sha256').update(data).digest('hex')
 const launch='/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'
-const ux29='7673fb2786e7c3d3ea1c5c40299d0b5752a52cb755bc347d87deb9cbbe53e076'
-const pkg=resolve(import.meta.dirname,'../../release/latest/jingyi0605-codingns4dsh-0.2.3-beta.10.ux.29.tgz')
+const ux30='f17b8ec2955a0eeee6d0f317eecce1819ea6fc1c5af101b516947f8fea4a3970'
+const pkg=resolve(import.meta.dirname,'../../release/latest/jingyi0605-codingns4dsh-0.2.3-beta.10.ux.30.tgz')
 function secure(path){
  const st=lstatSync(path)
  assert.equal(realpathSync(path),path)
@@ -22,7 +22,7 @@ function secure(path){
  assert.equal(st.mode&0o077,0)
 }
 function verifyRuntime(){
- assert.equal(hash(readFileSync(pkg)),ux29)
+ assert.equal(hash(readFileSync(pkg)),ux30)
  for(const name of ['registry','codex-driver','antigravity-driver','acp-cli-driver','feature']){
    const rel='data/build/dist/host/cli-adapters/'+name+'.js'
    const expected=execFileSync('/usr/bin/tar',['-xOf',pkg,'package/'+rel],{maxBuffer:4000000})

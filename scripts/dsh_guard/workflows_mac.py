@@ -411,7 +411,7 @@ PROBE = r"""
       report.services??=[]
       report.services.push({
         configured:readFileSync(join(desktop,'cordis.patch.yml'),'utf8').includes('agentAdapterPreferences:'),
-        version:health.version,execution:health.execution,sessionModels:health.sessionModels,
+        version:health.version,execution:health.execution,sessionModels:health.sessionModels,workflowTools:health.workflowTools,
         workspace:health.workspaces?.length===1&&workspace?.active===0&&workspace?.unsettled===0,
         cli:cli?.result?.ok===true&&!!cli.result.value?.adapterId,sourceMissing:known.sourceMissing
       })
@@ -427,6 +427,8 @@ def validate_services(report):
         ensure(row.get('version')==manifest()['profiles']['mac'][WORKFLOWS]['version'] and row.get('execution')=='native' and
                row.get('workspace') is True,'workflow-registration-unavailable')
         ensure(row.get('sessionModels') is True,'session-selection-unavailable')
+        if int(row['version'].split('.')[0]) >= 1:
+            ensure(row.get('workflowTools') is True,'workflow-tools-unavailable')
         ensure(row.get('sourceMissing')==[],'incomplete-session-state')
         ensure(row.get('cli') is True,'codingns-rpc-unavailable')
     ensure(report['clean'] and report['verified'] and report['shutdown']==report['byteMatches']==2
