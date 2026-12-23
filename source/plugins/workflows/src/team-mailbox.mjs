@@ -59,6 +59,7 @@ export function batch(run,sessionId){
 }
 
 export function markUnknown(r,o,reason){
+  delete o.input
   o.phase='unknown'
   o.reason=reason
   r.phase='blocked'

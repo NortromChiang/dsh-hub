@@ -66,7 +66,7 @@ function rig(sessionStorage) {
     return {ok:true,json:async()=>api.response?.(req) ?? {}}
   }
   const win={__ModuleLoader__:{load:m=>{assert.equal(m.id,'@local/dsh-workflows');m.factory(()=>({})).apply(ctx)}}}
-  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post,selectProvider,sessionView,teamChannel}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch,crypto,queueMicrotask,sessionStorage})
+  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post,selectProvider,sessionView,teamChannel,nativeWaitLabel}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch,crypto,queueMicrotask,sessionStorage})
   return {api,state,workspace,workspaces,entry:api.trigger,tools:win.helpers,ctx}
 }
 
@@ -449,4 +449,17 @@ test('reload retains the pending activation id without saving image bytes or res
   await again.route.submit('/workflow repeat',attachments)
   assert.deepEqual(again.api.requests[0],first.api.requests[0])
   assert.equal(saved.size,0)
+})
+
+test('native input labels point to the active dispatch and inform its coordinator',()=>{
+  const {nativeWaitLabel:label}=rig().tools
+  const run={owner:'lead',phase:'running',outbox:[{sessionId:'dev',dispatchId:'new',phase:'sent',input:'approval'}]}
+  assert.equal(label(run,'dev','new'),'待审批')
+  assert.equal(label(run,'dev','old'),undefined)
+  assert.equal(label(run,'lead'),'有 1 项待处理')
+  run.outbox[0].input='question'
+  assert.equal(label(run,'dev'),'待回答')
+  run.outbox[0].phase='unknown'
+  assert.equal(label(run,'dev'),undefined)
+  assert.equal(label(run,'lead'),undefined)
 })

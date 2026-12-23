@@ -155,11 +155,16 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
     o=itemById(r,key)
     if(!openLease(o))return
     if(['running','waiting','queued'].includes(result.status)){
-      if(o.phase!=='sent')edit(id,'reconciled',next=>{
+      // Native approvals stay in the original window. Expose only the kind,
+      // never the question, command arguments or the authority to answer.
+      const input=result.status==='waiting'?(['approval','question'].includes(result.input)?result.input:'other'):undefined
+      if(o.phase!=='sent'||o.input!==input)edit(id,input?'native_wait':o.input?'native_resume':'reconciled',next=>{
         const entry=itemById(next,key)
         entry.phase='sent'
+        if(input)entry.input=input
+        else delete entry.input
         acknowledge(next,entry)
-      },{request:key})
+      },{request:key,session,status:input})
       if(r.phase==='stopping'&&result.status!=='queued')await driver.cancel(session,key)
       return
     }
@@ -171,6 +176,7 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
     edit(id,'native_end',next=>{
       const entry=itemById(next,key)
       if(!openLease(entry))return
+      delete entry.input
       if(entry.kind==='intervention'){
         entry.phase='settled'
         entry.outcome=result.status

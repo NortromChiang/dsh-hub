@@ -465,7 +465,11 @@ test('rc.4 task windows validate the selected catalog, effort and live session b
     f.begin()
     assert.equal((await f.inspect()).status,'running')
     f.state.pendingInput = ['approval']
-    assert.equal((await f.inspect()).status,'waiting')
+    assert.deepEqual(await f.inspect(),{sessionId,requestId,status:'waiting',input:'approval'})
+    f.state.pendingInput=['question']
+    assert.equal((await f.inspect()).input,'question')
+    f.state.pendingInput=['private']
+    assert.equal((await f.inspect()).input,'other')
     f.state.pendingInput = []
     f.answer('中间消息')
     f.answer('最终答复')

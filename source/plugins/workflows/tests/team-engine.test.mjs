@@ -238,3 +238,30 @@ test('an unanswered explicit delivery never completes and a never-acknowledged c
   assert.equal(h.sends.length,1)
   await assert.rejects(h.rpc('control',{command:'resume',version:run.version,runId:run.id},'other'))
 })
+
+test('native input kind is durable and edge-triggered, without leaking content or re-dispatching',async t=>{
+  const h=fixture(t)
+  await h.start()
+  await h.step()
+  const original=h.driver.inspect
+  // The runner captures the driver when constructed. Recover to attach a new observer.
+  let input='approval'
+  h.driver.inspect=async (...args)=>input?{status:'waiting',input,text:'PRIVATE_PROMPT'}:original(...args)
+  await h.recover()
+  await h.step()
+  const r=await h.run()
+  assert.equal(r.outbox[0].input,'approval')
+  assert(!JSON.stringify(r).includes('PRIVATE_PROMPT'))
+  await h.step()
+  assert.equal((await h.run()).version,r.version)
+  input='question'
+  await h.step()
+  assert.equal((await h.run()).outbox[0].input,'question')
+  input=''
+  await h.step()
+  assert.equal((await h.run()).outbox[0].input,undefined)
+  h.finish()
+  await h.step()
+  assert.equal((await h.run()).phase,'completed')
+  assert.equal(h.sends.length,1)
+})

@@ -254,7 +254,10 @@ function classify(view, requestId, route, prompt) {
     }
   }
   if (!ending) {
-    if (state.pendingInput?.length) return {status:'waiting'}
+    if (state.pendingInput?.length) {
+      const kinds = state.pendingInput
+      return {status:'waiting',input:kinds.includes('approval')?'approval':kinds.includes('question')?'question':'other'}
+    }
     return {status:state.running ? 'running' : 'unknown'}
   }
   if (ending === 'aborted' || ending === 'interrupted') return {status:'cancelled'}

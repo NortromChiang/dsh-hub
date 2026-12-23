@@ -1046,6 +1046,13 @@
     if (/^(?:调度员?|dispatcher)(?:模式|\b|\s|[，,。])/iu.test(raw)) return 'dispatcher'
     if (/^(?:总师|architect)(?:模式|\b|\s|[，,。])/iu.test(raw)) return 'architect'
   }
+  function nativeWaitLabel(run,sessionId,dispatchId){
+    const pending=run.outbox?.filter(o=>o.input&&o.phase==='sent')||[]
+    const item=pending.find(o=>o.sessionId===sessionId&&(!dispatchId||o.dispatchId===dispatchId))
+    if(item)return item.input==='approval'?'待审批':item.input==='question'?'待回答':'待输入'
+    if(sessionId===run.owner&&pending.length&&run.phase==='running')return '有 '+pending.length+' 项待处理'
+  }
+
   function teamChannel(ctx,workspaceId,sessionId){
     const params={workspaceId,sessionId}
     const valid=()=>workspace(ctx,sessionId)===workspaceId
@@ -1423,13 +1430,13 @@
         const messageStyle={whiteSpace:'pre-wrap',overflowWrap:'anywhere',margin:'5px 0'}
         const actionStyle={border:line,borderRadius:8,color:'inherit',background:'transparent',
           cursor:'pointer',font:'inherit',fontSize:12,lineHeight:1.5,padding:'4px 8px'}
-        const states={...status,pending:'待执行',running:'进行中',waiting:'待答复',decision:'待裁决',
+        const states={...status,approval:'待审批',question:'待回答',other:'待输入',pending:'待执行',running:'进行中',waiting:'待答复',decision:'待裁决',
           'repair-required':'待修复',repairing:'修复中',released:'裁定放行',reported:'已回报',
           delivered:'已送达',answered:'已答复',passed:'通过',returned:'已退回',unknown:'待核对',
           claimed:'投递中',stale:'已失效',completed:'已完成',cancelled:'已取消',paused:'已暂停',blocked:'受阻',
           failed:'失败',queued:'已排队',stopping:'停止中'}
         const phaseOf=s=>states[s]||s
-        const events={created:'开始本轮',worker_created:'建立协作者会话',native_end:'原生回合结束',dispatch:'派工',
+        const events={native_wait:'等待原生输入',native_resume:'原生执行已恢复',created:'开始本轮',worker_created:'建立协作者会话',native_end:'原生回合结束',dispatch:'派工',
           open_worker:'准备协作者',claim:'领取请求',accepted:'原生会话已接收',observed:'原生会话已接收',
           reconciled:'已核对原生回执',delivery_issue:'投递异常',create_run:'选定流程',create_task:'增加任务',
           update_task:'更新任务',ask:'请示',reply:'答复',report_blocker:'阻塞',complete:'协作者回报',
@@ -1507,7 +1514,7 @@
           if(!binding||!run)return null
           const worker=run.dispatches?.find(d=>d.id===binding.dispatch)
           const name=worker?.title||run.title||modes[run.mode]
-          const state=offline?'未同步':phaseOf(worker?.phase||run.phase)
+          const state=offline?'未同步':nativeWaitLabel(run,sessionId)||phaseOf(worker?.phase||run.phase)
           return h('button',{type:'button',title:'打开工作流 · 第 '+run.round+' 轮 · '+state,
             onClick:()=>show(sessionId),style:{...actionStyle,border:0,whiteSpace:'nowrap',color:accent}},
             name+' · '+state)
@@ -1550,7 +1557,8 @@
               const decision=r.decisions.find(v=>v.dispatch===d.id)
               const result=d.result
               const label=d.title+(d.commit?' · 提交':d.repairOf?' · 修复':'')
-              const state=result?.verdict==='return'?'已退回':result?.verdict==='pass'?'通过':phaseOf(d.phase)
+              const state=nativeWaitLabel(r,d.sessionId,d.id)||
+                (result?.verdict==='return'?'已退回':result?.verdict==='pass'?'通过':phaseOf(d.phase))
               return h('div',{key:d.id,style:{borderTop:line,paddingTop:8,marginTop:8}},
                 h('div',{style:spread},h('span',null,(i+1)+'. '+label+' · '+state),
                   d.sessionId&&d.sessionId!==route.params.sessionId&&tool('打开任务',()=>jump(route,d.sessionId),false,true)),
@@ -1600,6 +1608,14 @@
             !owner&&tool('打开主控对话',()=>jump(route,r.owner),false,true),
             owner&&!historical&&h(Control,{route,view}),
             r.reason&&block(r.reason),
+            !historical&&r.outbox.filter(o=>o.phase==='sent'&&o.input).map(o=>{
+              const job=r.dispatches.find(d=>d.id===o.dispatchId)
+              const name=job?job.task+' · '+job.title:r.title
+              return h('div',{key:o.id,role:'status',style:{...spread,borderLeft:'3px solid '+accent,padding:'5px 10px'}},
+                h('strong',null,name+' · '+phaseOf(o.input)),
+                o.sessionId===route.params.sessionId?'请在当前会话处理':
+                  tool('前往处理',()=>jump(route,o.sessionId),false,true))
+            }),
             questions.map(m=>h('div',{key:m.id,style:{borderLeft:'3px solid '+accent,padding:'4px 10px',marginTop:10}},
               h('strong',null,'待主控处理'),block(m.text))),
             n>0&&h('div',{style:{padding:'12px 0 4px'}},h('div',{style:spread},

@@ -20,5 +20,5 @@ export function projectRun(book,r) {
       result:result&&{summary:result.summary,evidence:result.evidence,verdict:result.verdict,findings:result.findings,
         patch:result.patch?.commit}})),
     messages:r.messages,events:book.events(r.id).slice(-250),
-    outbox:r.outbox.filter(pending).map(({id,kind,phase,sessionId,dispatchId,reason})=>({id,kind,phase,sessionId,dispatchId,reason}))}
+    outbox:r.outbox.filter(pending).map(({id,kind,phase,sessionId,dispatchId,reason,input})=>({id,kind,phase,sessionId,dispatchId,reason,input}))}
 }
