@@ -607,16 +607,30 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     const preset = get('permissionPresets')?.current(agent.session)
     const sandbox = get('sandboxPolicy')?.resolve?.({session:agent.session})?.mode
     const writable = ['workspace-write','danger-full-access'].includes(sandbox) && preset !== 'read-only'
-    return {write:writable && config.nativeApprovalMode !== 'read-only' && sandbox !== 'read-only',preset}
+    const approval = get('approval')
+    const policy = approval?.overrideOf?.(agent.session) ?? approval?.config?.policy
+    const full = preset === 'danger-full-access' && sandbox === preset && policy === 'never' &&
+      (config.adapterId === 'dsh' || config.nativeApprovalMode === 'full-access')
+    return {write:writable && config.nativeApprovalMode !== 'read-only',preset,full}
   }
 
-  function prepare(sessionId,readOnly) {
+  function prepare(sessionId,readOnly,allowFull=false) {
     const session = get('agents').get(sessionId)?.session
     must(session,'SESSION_UNAVAILABLE')
     const presets = get('permissionPresets')
     if (readOnly && presets?.names?.includes('read-only') && presets.current(session) !== 'read-only')
       presets.set(session,'read-only')
-    if (!readOnly) must(authority(sessionId).write,'WORKER_READ_ONLY')
+    if (readOnly) return
+    // Session creation can inherit a more permissive project default than the
+    // coordinator. Only reduce that default. Never grant a worker more access.
+    const own = authority(sessionId)
+    must(own.write,'WORKER_READ_ONLY')
+    if (!allowFull && own.preset === 'danger-full-access') {
+      must(presets?.names?.includes('workspace-write'),'WORKER_PERMISSION_UNAVAILABLE')
+      presets.set(session,'workspace-write')
+      const actual = authority(sessionId)
+      must(actual.write && actual.preset === 'workspace-write' && !actual.full,'WORKER_PERMISSION_UNAVAILABLE')
+    }
   }
 
   async function send({sessionId,requestId,prompt,binding,authorize,previousRequestId,ownerState,attachments=[]}) {

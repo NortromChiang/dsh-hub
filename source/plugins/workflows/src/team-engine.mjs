@@ -27,7 +27,9 @@ function content(parts=[]){
 }
 function userRights(driver,session,prompt){
   const original=driver.authority(session)
-  return {write:!!original.write&&!/(?:仅限只读|全程只读|禁止(?:所有)?(?:写入|改动)|只读(?:分析|检查|调查)|不要(?:修改|改动)任何文件)/u.test(prompt)}
+  const policy=prompt.replace(/(?:独立)?(?:评审|验收|验证)(?:员|者|角色)?(?:均|都|仅|只需)?只读(?:分析|检查|调查)/gu,'')
+  const write=!!original.write&&!/(?:仅限只读|全程只读|禁止(?:所有)?(?:写入|改动)|只读(?:分析|检查|调查)|不要(?:修改|改动)任何文件)/u.test(policy)
+  return {write,full:write&&original.full===true}
 }
 function hostStamp(workspaceId,root,hostId){
   return digest([workspaceId,root,hostId,'workflow-collaboration-v1'])

@@ -857,3 +857,28 @@ test('a blocked pre-step with an exact inbox claim is a refusal, never a lost or
     assert.notEqual((await f.d.inspect(sessionId,requestId,agy,prompt)).code,'ADMISSION_BLOCKED')
   }
 })
+
+test('worker access is capped by both native controls and CLI choice, never raised',async()=>{
+  const f=setup()
+  await f.create()
+  let preset='danger-full-access',policy='never'
+  const changes=[]
+  f.services.codingNsSessionModels.workflowTools=1
+  f.services.permissionPresets={current:()=>preset,names:['workspace-write','danger-full-access'],
+    set:(_,v)=>{changes.push(v);preset=v;policy='ask'}}
+  f.services.sandboxPolicy={resolve:()=>({mode:preset})}
+  f.services.approval={overrideOf:()=>policy}
+  assert.equal(f.d.authority(sessionId).full,false)
+  f.saved.nativeApprovalMode='full-access'
+  assert.equal(f.d.authority(sessionId).full,true)
+  f.d.prepare(sessionId,false,true)
+  policy='ask'
+  assert.equal(f.d.authority(sessionId).full,false)
+  policy='never'
+  f.d.prepare(sessionId,false,false)
+  assert.equal(f.d.authority(sessionId).full,false)
+  f.d.prepare(sessionId,false,true)
+  assert.deepEqual(changes,['workspace-write'])
+  f.saved.nativeApprovalMode='read-only'
+  assert.throws(()=>f.d.prepare(sessionId,false,true),/WORKER_READ_ONLY/u)
+})

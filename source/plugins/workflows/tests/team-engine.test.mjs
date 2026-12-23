@@ -265,3 +265,30 @@ test('native input kind is durable and edge-triggered, without leaking content o
   assert.equal((await h.run()).phase,'completed')
   assert.equal(h.sends.length,1)
 })
+
+test('a delegated reviewer constraint does not forbid development, but a global constraint does',async t=>{
+  const h=fixture(t)
+  await h.start('开发者写入，评审只读检查文件')
+  await h.step()
+  assert.doesNotThrow(()=>launch(h,'developer'))
+  const other=fixture(t)
+  await other.start('全程只读，评审只读检查文件')
+  await other.step()
+  assert.throws(()=>launch(other,'developer'),/未授权写入/u)
+})
+
+test('a queued writer rechecks the owner after dispatch and before starting',async t=>{
+  const h=fixture(t)
+  let write=true
+  h.driver.authority=s=>({write:s==='main'?write:true})
+  await h.recover()
+  await h.start()
+  await h.step()
+  launch(h,'developer')
+  write=false
+  h.finish()
+  await h.step()
+  assert.equal(h.sends.length,1)
+  assert.equal((await h.run()).phase,'blocked')
+  assert.match((await h.run()).reason,/收回写入/u)
+})

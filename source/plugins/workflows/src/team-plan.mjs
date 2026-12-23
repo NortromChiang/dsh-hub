@@ -50,7 +50,7 @@ export function round({owner,workspaceId,mode,text:input,round=1,skills,selectio
   const grant=authority.write?deliveryGrant(input):null
   return {id:freshId(),owner,workspaceId,mode,round,skills,text:text(input,'用户指令',64000),
     version:0,phase:'running',createdAt:Date.now(),previous,selection:binding(selection),
-    authority:{write:!!authority.write,delivery:grant,coordinatorWrites:role.access==='write'&&!!authority.write},
+    authority:{write:!!authority.write,full:authority.full===true,delivery:grant,coordinatorWrites:role.access==='write'&&!!authority.write},
     roles:presets,overrides:Object.keys(explicit),stopAfter:stopAfter||'',workflow:null,plan:input.match(/(?:[\w.-]+\/)+[\w.-]+\.md\b/u)?.[0],
     tasks:[],dispatches:[],messages:[],decisions:[],outbox:[],requests:[],patches:[]}
 }

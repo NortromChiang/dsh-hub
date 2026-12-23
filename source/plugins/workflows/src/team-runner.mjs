@@ -34,7 +34,12 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
     const now=itemById(r,o.id)
     check(!stopped&&r.phase==='running'&&now.phase==='sending'&&now.sessionId===o.sessionId&&
       member(o.sessionId)&&book.binding(o.sessionId)?.runId===r.id,'投递前身份或状态变化')
-    check(!now.write||driver.authority(o.sessionId).write,'原生写入权限已变更')
+    if(now.write){
+      const owner=driver.authority(r.owner)
+      const worker=driver.authority(o.sessionId)
+      check(worker.write&&owner.write,'原生写入权限已变更')
+      if(now.dispatchId&&worker.full)check(r.authority.full&&owner.full,'主控的审批设置已变更')
+    }
   }
   function hold(run,id,error,uncertain=false){
     if(stopped)return
@@ -101,7 +106,11 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
       const session=o.sessionId
       check(member(session),'原会话已移出工作区')
       if(!await driver.idle(session))return
-      if(d)driver.prepare(session,d.readOnly)
+      if(d){
+        const owner=d.readOnly?null:driver.authority(r.owner)
+        check(d.readOnly||owner.write,'主控已收回写入权限')
+        driver.prepare(session,d.readOnly,!!(r.authority.full&&owner?.full))
+      }
       const before=await driver.latest(session)
       if(stopped)return
       const delivery=edit(id,'claim',next=>{
