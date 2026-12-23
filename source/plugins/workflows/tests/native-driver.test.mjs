@@ -840,3 +840,16 @@ test('the native driver never infers a new block from other roles, tools or part
     assert.equal((await f.inspect()).finalTextOffset,undefined)
   }
 })
+
+test('a blocked pre-step with an exact inbox claim is a refusal, never a lost or successful request',async()=>{
+  for(const prior of [false,true]){
+    const f=await claimed(prior)
+    f.end('blocked',2)
+    const result=await f.d.inspect(sessionId,requestId,agy,prompt)
+    assert.equal(result.status,'failed')
+    assert.equal(result.code,'ADMISSION_BLOCKED')
+    assert.notEqual((await f.d.inspect(sessionId,requestId,agy,'other')).code,'ADMISSION_BLOCKED')
+    f.events.at(-1).data.turn=7
+    assert.notEqual((await f.d.inspect(sessionId,requestId,agy,prompt)).code,'ADMISSION_BLOCKED')
+  }
+})

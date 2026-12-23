@@ -199,6 +199,13 @@ function classify(view, requestId, route, prompt) {
   const {state, user, events} = view
   const queued = state.queue?.filter(q => q.placement !== 'context') ?? []
   if (queued.some(q => q.rpcId !== requestId) || queued.length > 1) return conflict('OTHER_INPUT')
+  // A Host admission guard can reject after claim, before user/message or
+  // request/header. Match the exact enqueue/claim and blocked turn only.
+  const end=events.at(-1)
+  if (!activity(state) && end?.type==='turn/end' && end.data.reason?.kind==='blocked' &&
+      events.at(-3)?.data.turn===end.data.turn &&
+      claimedInput({...view,state:{...state,running:true},events:events.slice(0,-1)},requestId,prompt))
+    return {status:'failed',code:'ADMISSION_BLOCKED'}
   if (!queued.length && claimedInput(view,requestId,prompt)) return {status:'queued'}
   const last = lastInput(view)
   if (last.requestId === requestId && prompt !== undefined) {

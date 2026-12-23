@@ -210,3 +210,16 @@ test('non-development skill and two new roles install after runtime import',t=>{
   h.done()
   assert.equal(h.read().phase,'completed')
 })
+
+test('an unrelated blocked delivery does not discard an already running read-only result',t=>{
+  const h=fixture(t)
+  h.call('create_run',{workflow:'investigation',tasks:[{id:'材料'}]})
+  const d=h.give('材料','investigator')
+  h.done()
+  const s=h.enter(d)
+  h.edit(r=>{r.phase='blocked'})
+  h.call('complete',{summary:'measured'},s)
+  h.done(s)
+  assert.equal(h.read().dispatches[0].result.summary,'measured')
+  assert.equal(h.read().phase,'blocked')
+})

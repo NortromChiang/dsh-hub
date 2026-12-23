@@ -309,7 +309,7 @@ export function invokeAction(book,root,session,expected,{action,data}) {
       r.reason=action==='pause'?text(data.reason||'等待确认','暂停理由'):''
       value={phase:r.phase}
     }else{
-      check(r.phase==='running'||(r.phase==='paused'&&member.kind==='worker'),'当前运行已暂停或需要核对')
+      check(r.phase==='running'||(['paused','blocked'].includes(r.phase)&&member.kind==='worker'&&action!=='submit_patch'),'当前运行已暂停或需要核对')
       value=member.kind==='owner'?coordinatorAction(r,action,data,root):workerAction(r,member,entry,action,data,root)
     }
     if(value.dispatch)event.dispatch=value.dispatch
