@@ -1,5 +1,35 @@
 import {describeSkills} from './skills.mjs'
 import {pending} from './team-journal.mjs'
+import {inPlan,planPending} from './team-design.mjs'
+import {inactive} from './team-plan.mjs'
+
+function projectDesign(r,d){
+  if(!d.design)return
+  const {state,versions}=d.design
+  const current=r.outbox.findLast(o=>o.dispatchId===d.id)
+  const verified=current?.phase==='sent'&&current.plan===inPlan(d)
+  let status
+  if(!inactive(d)){
+    if(d.phase==='waiting')status=state==='approval'?'awaiting-decision':'question'
+    else if(current?.phase==='unknown')status='unknown'
+    else if(planPending(d))status='finishing'
+    else if(verified)status=state==='approved'?'implementing':state==='revising'?'revising':'designing'
+    else status=state==='approved'?'approved':'preparing'
+  }
+  return {status,state,change:d.design.change?.text,mode:verified?(current.plan?'plan':'implementation'):undefined,
+    versions:versions.map(({revision,plan,request,at,decision,reason,reviews,superseded,decidedAt})=>({
+      revision,plan,at,decision,reason,reviews,superseded,decidedAt,
+      verified:r.outbox.some(o=>o.id===request&&o.plan&&o.modeVerified)}))}
+}
+
+function projectWorker(r,d){
+  const {id,task,worker,title,goal,phase,sessionId,binding,check,repairOf,commit,result,
+    question,reason,createdAt,endedAt,reviewOf,revision,recheckOf}=d
+  return {id,task,worker,title,goal,phase,sessionId,binding,check,repairOf,commit:!!commit,
+    readOnly:d.readOnly||!!d.commit||inPlan(d),reviewOf,revision,recheckOf,design:projectDesign(r,d),
+    question,reason,createdAt,endedAt,result:result&&{summary:result.summary,evidence:result.evidence,
+      verdict:result.verdict,findings:result.findings,patch:result.patch?.commit}}
+}
 
 export function summary(r){
   return {id:r.id,owner:r.owner,round:r.round,mode:r.mode,text:r.text,phase:r.phase,workflow:r.workflow,
@@ -14,11 +44,9 @@ export function projectRun(book,r) {
   return {...summary(r),selection:r.selection,roles:r.roles,reason:r.reason,summary:r.summary,previous:r.previous,
     plan:r.plan,patches:r.patches,stopAfter:r.stopAfter,decisions:r.decisions,skills:describeSkills(r.skills),
     tasks:r.tasks.map(({candidate,...t})=>({...t,files:candidate?.files,message:candidate?.commitMessage})),
-    dispatches:r.dispatches.map(({id,task,worker,title,goal,phase,sessionId,binding,readOnly,check,repairOf,
-      commit,result,question,reason,createdAt,endedAt})=>({id,task,worker,title,goal,phase,sessionId,binding,
-      readOnly,check,repairOf,commit:!!commit,question,reason,createdAt,endedAt,
-      result:result&&{summary:result.summary,evidence:result.evidence,verdict:result.verdict,findings:result.findings,
-        patch:result.patch?.commit}})),
+    dispatches:r.dispatches.map(d=>projectWorker(r,d)),limits:r.limits,stopReached:r.stopReached,
+    scopeChanges:r.scopeChanges?.map(({at,reason,kept,deferred,stopAfter,limits})=>
+      ({at,reason,kept,deferred:deferred.map(t=>t.id),stopAfter,limits})),
     messages:r.messages,events:book.events(r.id).slice(-250),
     outbox:r.outbox.filter(pending).map(({id,kind,phase,sessionId,dispatchId,reason,input})=>({id,kind,phase,sessionId,dispatchId,reason,input}))}
 }

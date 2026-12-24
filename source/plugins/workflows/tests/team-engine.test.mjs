@@ -603,6 +603,10 @@ test('native Plan, advice, revision, approval, new design and implementation reu
   const initial=h.scope(s)
   assert.ok(initial.active&&initial.readOnly&&initial.plan)
   assert.match(initial.instructions,/submit_plan/u)
+  const live=(await h.run()).dispatches[0]
+  assert.equal(live.readOnly,true)
+  assert.equal(live.design.status,'designing')
+  assert.equal(live.design.mode,'plan')
   assert.match(h.sends.at(-1).prompt,/只读设计/u)
   assert.equal(h.call('inspect',{},s).design.state,'draft')
   for(const op of ['dispatch','complete','request_plan','decide_plan','submit_patch'])
@@ -624,6 +628,10 @@ test('native Plan, advice, revision, approval, new design and implementation reu
   const proposal=h.call('read_result',{dispatch}).design
   assert.equal(proposal.versions[0].plan,'方案一，共用上游接口')
   assert.equal(proposal.state,'approval')
+  const pending=(await h.run()).dispatches[0]
+  assert.equal(pending.design.status,'awaiting-decision')
+  assert.equal(pending.design.versions[0].verified,true)
+  assert.ok(!JSON.stringify(pending).includes('nativeHash'))
   const q=proposal.versions[0].message
   assert.throws(()=>h.call('reply',{question:q,text:'批准'}))
   assert.throws(()=>h.decide(2))
@@ -663,6 +671,10 @@ test('native Plan, advice, revision, approval, new design and implementation reu
   assert.equal(h.scope(s).readOnly,false)
   assert.equal(h.sends.at(-1).sessionId,s)
   assert.equal(h.sends.at(-1).nativeHash,h.sessions.get(s).thread)
+  const implementing=(await h.run()).dispatches[0]
+  assert.equal(implementing.design.status,'implementing')
+  assert.equal(implementing.readOnly,false)
+  assert.equal(implementing.design.versions[0].reviews.length,1)
   assert.throws(()=>initial.invoke({action:'inspect',data:{}}))
   assert.throws(()=>h.submit('未经重新请示'))
   h.call('request_plan',{text:'公共接口变更，需要重审'},s)

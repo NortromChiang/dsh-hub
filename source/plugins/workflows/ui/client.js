@@ -1443,14 +1443,15 @@
         const messageStyle={whiteSpace:'pre-wrap',overflowWrap:'anywhere',margin:'5px 0'}
         const actionStyle={border:line,borderRadius:8,color:'inherit',background:'transparent',
           cursor:'pointer',font:'inherit',fontSize:12,lineHeight:1.5,padding:'4px 8px'}
-        const states={...status,approval:'待审批',question:'待回答',other:'待输入',pending:'待执行',running:'进行中',waiting:'待答复',decision:'待裁决',
+        const states={...status,preparing:'设计排队中',designing:'设计中',revising:'设计修改中',finishing:'等待原生回合结束',
+          'awaiting-decision':'等待总师审批',approved:'已批准待实施',implementing:'实施中','recheck-required':'待独立复核',approval:'待审批',question:'待回答',other:'待输入',pending:'待执行',running:'进行中',waiting:'待答复',decision:'待裁决',
           'repair-required':'待修复',repairing:'修复中',released:'裁定放行',reported:'已回报',
           delivered:'已送达',answered:'已答复',passed:'通过',returned:'已退回',unknown:'待核对',
           claimed:'投递中',stale:'已失效',completed:'已完成',cancelled:'已取消',paused:'已暂停',blocked:'受阻',
           failed:'失败',queued:'已排队',stopping:'停止中'}
         const phaseOf=s=>states[s]||s
-        const workerState=d=>d.result?.verdict==='return'?'已退回':d.result?.verdict==='pass'?'通过':phaseOf(d.phase)
-        const events={native_wait:'等待原生输入',native_resume:'原生执行已恢复',created:'开始本轮',worker_created:'建立协作者会话',native_end:'原生回合结束',dispatch:'派工',
+        const workerState=d=>d.design?.status?phaseOf(d.design.status):d.result?.verdict==='return'?'已退回':d.result?.verdict==='pass'?'通过':phaseOf(d.phase)
+        const events={submit_plan:'提交方案',decide_plan:'技术裁决',request_plan:'申请重新设计',adjust_run:'调整后续计划',native_wait:'等待原生输入',native_resume:'原生执行已恢复',created:'开始本轮',worker_created:'建立协作者会话',native_end:'原生回合结束',dispatch:'派工',
           open_worker:'准备协作者',claim:'领取请求',accepted:'原生会话已接收',observed:'原生会话已接收',
           reconciled:'已核对原生回执',delivery_issue:'投递异常',create_run:'选定流程',create_task:'增加任务',
           update_task:'更新任务',ask:'请示',reply:'答复',report_blocker:'阻塞',complete:'协作者回报',
@@ -1486,16 +1487,19 @@
           const live=view.run&&!closed(view.run)
           useEffect(()=>{
             let mounted=true,handle
-            const sync=()=>{
+            const sync=event=>{
               if(!mounted||!route.valid())return
               clearTimeout(handle)
-              if(!document.hidden)void route.refresh()
+              if(!document.hidden)void route.refresh(!!event)
               if(view.binding)handle=setTimeout(sync,live?1600:4300)
             }
             sync()
             document.addEventListener('visibilitychange',sync)
             window.addEventListener('focus',sync)
+            window.addEventListener('pageshow',sync)
+            document.addEventListener('resume',sync)
             return ()=>{mounted=false;clearTimeout(handle)
+              window.removeEventListener('pageshow',sync);document.removeEventListener('resume',sync)
               document.removeEventListener('visibilitychange',sync);window.removeEventListener('focus',sync)}
           },[route,!!view.binding,!!live])
           return view
@@ -1554,28 +1558,44 @@
               buttonGroup(action('重新核对','recheck',{requestId:o.id}),
                 action('核对后结束本轮','closeUnknown',{requestId:o.id,confirm:true},true)))))
         }
+        function DesignHistory({design}){
+          if(!design)return null
+          return h(Fragment,null,design.change&&block('重新设计　'+design.change),
+            design.versions.map(v=>{
+              const verdict=v.superseded?'收到新要求':v.decision==='approve'?'已批准':v.decision==='revise'?'已退回':'待裁决'
+              const advice=v.reviews?.length?' · 独立评议 '+v.reviews.length+' 份':''
+              return fold('方案第 '+v.revision+' 版 · '+verdict+advice,h(Fragment,null,
+                v.verified&&h('div',{style:muted},'已核实原生 Plan 回合'),
+                block(v.plan),v.reason&&block('总师决定　'+v.reason)),v.revision)
+            }))
+        }
         function TaskCard({task:t,run:r,route}){
           const jobs=r.dispatches.filter(d=>d.task===t.id)
-          const reviewState=c=>c.state!=='repaired'?phaseOf(c.state):c.level==='group'?'已修复，未复验':'已修复，未复审'
+          const reviewState=c=>c.recheck?'已修复，已交复核':c.state==='recheck-required'?(c.level==='group'?'待独立复验':'待独立复审'):
+            c.state!=='repaired'?phaseOf(c.state):c.level==='group'?'已修复，未复验':'已修复，未复审'
+          const primary=jobs.find(d=>d.design?.status)
           const workflow=r.skills.workflows.find(s=>s.name===r.workflow)
           const title=t.id===t.title?t.id:t.id+' · '+t.title
           return h('section',{style:{padding:'12px',border:line,borderRadius:12,margin:'9px 0'}},
-            h('div',{style:spread},h('strong',null,title),h('span',{style:{color:accent}},phaseOf(t.status))),
+            h('div',{style:spread},h('strong',null,title),h('span',{style:{color:accent}},primary?workerState(primary):phaseOf(t.status))),
             t.dependsOn?.length>0&&h('div',{style:muted},'依赖　'+t.dependsOn.join('、')),
             t.checks.map(c=>{
               const rule=workflow?.checks?.find(v=>v.id===c.rule)
               const name=r.skills.workers.find(v=>v.name===rule?.worker)?.title||c.rule
-              return h('div',{key:c.dispatch,style:{...muted,marginTop:4}},(c.level==='group'?t.group+' · ':'')+name+' · '+reviewState(c))
+              return h('div',{key:c.dispatch,style:{...muted,marginTop:4}},(c.level==='group'?t.group+' · ':'')+name+(c.attempt>1?' · 第 '+c.attempt+' 次':'')+' · '+reviewState(c)+
+                (!c.recheck&&Number.isInteger(c.repairsLeft)&&!['passed','released'].includes(c.state)?' · 剩余返工 '+c.repairsLeft+' 次':''))
             }),
             jobs.map((d,i)=>{
               const decision=r.decisions.find(v=>v.dispatch===d.id)
               const result=d.result
-              const label=d.title+(d.commit?' · 提交':d.repairOf?' · 修复':'')
+              const label=d.title+(d.commit?' · 提交':d.repairOf?' · 修复':d.recheckOf?' · 复核':d.reviewOf?' · 第 '+d.revision+' 版':'')
               const state=nativeWaitLabel(r,d.sessionId,d.id)||workerState(d)
               return h('div',{key:d.id,style:{borderTop:line,paddingTop:8,marginTop:8}},
                 h('div',{style:spread},h('span',null,(i+1)+'. '+label+' · '+state),
                   d.sessionId&&d.sessionId!==route.params.sessionId&&tool('打开任务',()=>jump(route,d.sessionId),false,true)),
-                h('div',{style:muted},labelRole(d.binding)+(d.readOnly?' · 只读':'')),
+                h('div',{style:muted},[labelRole(d.binding),d.design?.mode==='plan'?'原生 Plan':'',
+                  d.commit?'仅限指定补丁':d.readOnly?'只读':''].filter(Boolean).join(' · ')),
+                d.design&&h(DesignHistory,{design:d.design}),
                 d.reason&&block(d.reason),
                 fold('任务说明'+(result?'与结果':''),h(Fragment,null,block(d.goal),
                   result&&block(result.summary),result?.evidence?.map((e,i)=>block(e,i)),
@@ -1588,7 +1608,7 @@
             !t.patch&&t.summary&&fold('交付摘要',block(t.summary)))
         }
         function Timeline({run:r}){
-          const actions={ask:'请示',report_blocker:'阻塞',reply:'答复',user:'用户输入',failure:'失败',
+          const actions={plan:'待审方案',plan_decision:'方案决定',redesign:'重新设计',ask:'请示',report_blocker:'阻塞',reply:'答复',user:'用户输入',failure:'失败',
             progress:'进展',note:'补充要求',continue:'继续'}
           const notes=r.messages.filter(m=>m.kind!=='result')
           return h(Fragment,null,
@@ -1600,7 +1620,8 @@
             })),
             fold('运行记录 · 第 '+r.version+' 版',r.events.slice().reverse().map(e=>
               h('div',{key:e.version,style:{...spread,padding:'3px 0',fontSize:12}},
-                h('span',null,[e.version,events[e.type]||e.type,e.task,e.command,e.status&&phaseOf(e.status)].filter(Boolean).join(' · ')),
+                h('span',null,[e.version,events[e.type]||e.type,e.task,e.command,e.decision==='approve'?'批准':e.decision==='revise'?'退回':'',
+                  e.reconciled?'已核对原生回执':'',e.status&&phaseOf(e.status)].filter(Boolean).join(' · ')),
                 h('time',{style:muted},new Date(e.at).toLocaleTimeString())))),
             fold('本轮 Skill 版本',Object.entries(r.skills).flatMap(([kind,list])=>list.map(s=>
               h('div',{key:kind+s.name,style:muted},s.title+' · '+s.version+' · '+(s.digest||'').slice(0,10))))))
@@ -1611,13 +1632,23 @@
           const done=r.tasks.filter(t=>t.counted&&t.status==='completed').length
           const n=r.tasks.filter(t=>t.counted).length
           const flow=r.skills.workflows.find(v=>v.name===r.workflow)
-          const questions=r.messages.filter(m=>['ask','report_blocker'].includes(m.kind)&&!m.answeredBy&&
+          const questions=r.messages.filter(m=>['ask','report_blocker','plan'].includes(m.kind)&&!m.answeredBy&&
             !['stale','cancelled'].includes(m.state))
           return h(Fragment,null,
             h('div',{style:spread},h('strong',null,r.title+' · 第 '+r.round+' 轮'),
               h('span',{style:{color:accent}},phaseOf(r.phase))),
             h('div',{style:{...muted,marginTop:4}},[flow?.title,labelRole(r.selection)].filter(Boolean).join(' · ')),
             fold('本轮指令',block(r.text)),
+            r.stopAfter&&h('div',{style:muted},(r.stopReached?'已到停点　':'本轮停点　')+r.stopAfter),
+            r.limits?.map(x=>{
+              const rule=flow?.checks?.find(c=>c.id===x.rule)
+              const label=r.skills.workers.find(w=>w.name===rule?.worker)?.title||x.rule
+              return h('div',{key:x.rule+'/'+x.target,style:muted},x.target+' · '+label+'最多返工 '+x.repairs+' 次')
+            }),
+            r.scopeChanges?.length>0&&fold('计划调整 · '+r.scopeChanges.length+' 次',r.scopeChanges.map((c,i)=>
+              h('div',{key:i,style:{borderTop:line}},block(c.reason),block('保留　'+c.kept.join('、')),
+                c.deferred.length>0&&block('延期　'+c.deferred.join('、')),c.stopAfter&&block('停点　'+c.stopAfter),
+                c.limits?.map(x=>block(x.target+' · '+x.rule+' 返工上限 '+x.repairs+' 次',x.rule+x.target))))),
             !owner&&tool('打开主控对话',()=>jump(route,r.owner),false,true),
             owner&&!historical&&h(Control,{route,view}),
             r.reason&&block(r.reason),
@@ -1630,7 +1661,7 @@
                   tool('前往处理',()=>jump(route,o.sessionId),false,true))
             }),
             questions.map(m=>h('div',{key:m.id,style:{borderLeft:'3px solid '+accent,padding:'4px 10px',marginTop:10}},
-              h('strong',null,'待主控处理'),block(m.text))),
+              h('strong',null,m.kind==='plan'?'等待总师审批':'待主控处理'),block(m.text))),
             n>0&&h('div',{style:{padding:'12px 0 4px'}},h('div',{style:spread},
               h('strong',null,'目标完成　'+done+' / '+n),h('span',{style:muted},'在途 '+r.active+' · 补丁 '+r.patches.length)),
               h('progress',{max:n,value:done,'aria-label':'目标完成进度',style:{width:'100%',height:6,accentColor:accent}})),
