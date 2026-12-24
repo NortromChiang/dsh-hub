@@ -1,8 +1,8 @@
 # 通用工作流图集
 
-v1.0.0 · 2026-12-23 · 实施设计。来源为[设计说明](../../design/universal-workflows/)及其中的验收矩阵。
+v1.1.0 · 2026-12-25 · 开发前设计。来源为[通用协作设计](../../design/universal-workflows/)、[原生 Plan 和运行中变更](../../design/universal-workflows/plan-approval.md)与[验收矩阵](../../design/universal-workflows/acceptance.md)。
 
-首版划分主控、协作者与项目 Host 的职责，展示派工、突发事件、质量反馈与本地提交、断线核对和原生消息呈现。每张图的主文件为可编辑的未压缩 draw.io XML，同版 SVG 用于预览。
+本版保留 v1.0 的节点标识与布局，更新架构、派工、研发与中断恢复图。第七至九张新增方案审批、执行范围调整和多次返工。每张图的主文件为可编辑的未压缩 draw.io XML，同版 SVG 用于预览。
 
 ## 架构与职责边界
 
@@ -39,3 +39,21 @@ v1.0.0 · 2026-12-23 · 实施设计。来源为[设计说明](../../design/univ
 [编辑主文件](flow-rendering.drawio) · [查看大图](flow-rendering.svg)
 
 ![原生 Markdown 与结构化回执](flow-rendering.svg)
+
+## 原生 Plan、总师审批与原窗口续做
+
+[编辑主文件](flow-plan-approval.drawio) · [查看大图](flow-plan-approval.svg)
+
+![原生 Plan、总师审批与原窗口续做](flow-plan-approval.svg)
+
+## 在途变更与停点
+
+[编辑主文件](flow-live-change.drawio) · [查看大图](flow-live-change.svg)
+
+![在途变更与停点](flow-live-change.svg)
+
+## 返工次数与独立复核
+
+[编辑主文件](flow-recheck.drawio) · [查看大图](flow-recheck.svg)
+
+![返工次数与独立复核](flow-recheck.svg)
