@@ -343,3 +343,125 @@ test('repair inherits the producer actual provider-specific model ID instead of 
   assert.equal(dispatchById(h.read(),repair).sessionId,original)
   assert.equal(dispatchById(h.read(),repair).binding.model,'gemini-4-neon')
 })
+
+function change(h,options){
+  const {version,changeSource:source}=h.call('inspect')
+  return {version,source,reason:'按用户最新指令调整',...options}
+}
+function ownerInput(h,prompt){
+  h.done()
+  h.edit(r=>{
+    const item=makeDelivery(r,{kind:'user',sessionId:r.owner,prompt,binding:r.selection,phase:'sent'})
+    mail(r,'user',r.owner,r.owner,prompt,{wake:false})
+    item.observed=true
+    r.phase='running'
+  })
+}
+const repairLimit=(target,repairs,rule='accept')=>({target,repairs,rule})
+const develop=(h,options={})=>{
+  h.call('create_run',{workflow:'standard-development',tasks:[{id:'one',group:'A'},...options.more??[]]})
+  const work=h.give('one','developer')
+  h.done()
+  return h.report(work)
+}
+function inspectWork(h,role,pass=false){
+  const id=h.give('one',role)
+  h.done()
+  const session=h.report(id,pass?{verdict:'pass'}:{verdict:'return',findings:[{id:'fail',hard:true,text:'broken baseline'}]})
+  if(!pass)h.call('record_decision',{dispatch:id,items:[{id:'fail',adopt:true,reason:'violates contract'}]})
+  return {id,session}
+}
+function repairWork(h,id,dev){
+  const fix=h.give('one','developer',{repairOf:id})
+  h.done()
+  assert.equal(h.report(fix),dev)
+}
+
+for(const finalPass of [true,false])test('live scope and a second repair require a fresh independent group check, pass='+finalPass,t=>{
+  const h=fixture(t)
+  const dev=develop(h,{more:[{id:'later',group:'B',dependsOn:['one']}]})
+  inspectWork(h,'reviewer',true)
+  const first=inspectWork(h,'acceptor')
+  repairWork(h,first.id,dev)
+  ownerInput(h,'仅完成 A，阶段上限改两次，首次返工后独立复验')
+  const before=h.read()
+  const params=change(h,{keep:['one'],stopAfter:'A',limits:[repairLimit('A',2)]})
+  assert.equal(params.source,before.messages.at(-1).id)
+  const res=h.call('adjust_run',params)
+  assert.deepEqual(h.call('adjust_run',params),res)
+  assert.deepEqual(h.read().dispatches,before.dispatches)
+  assert.deepEqual(h.read().scopeChanges.at(-1).deferred,[before.tasks[1]])
+  assert.deepEqual(h.read().tasks.map(x=>x.id),['one'])
+  assert.throws(()=>h.call('create_task',{id:'later'}),/延期|范围/u)
+  assert.throws(()=>h.give('later','developer'))
+  assert.throws(()=>h.call('update_task',{task:'one',status:'completed'}),/检查/u)
+  assert.throws(()=>h.give('one','reviewer'),/重复/u)
+  assert.equal(h.read().tasks[0].checks.at(-1).state,'recheck-required')
+  assert.throws(()=>h.give('one','acceptor',{binding:{provider:'agy',model:'different',effort:'high'}}))
+  const second=inspectWork(h,'acceptor',finalPass)
+  assert.notEqual(first.session,second.session)
+  if(!finalPass)repairWork(h,second.id,dev)
+  assert.throws(()=>h.give('one','acceptor'),/重复/u)
+  assert.throws(()=>h.give('one','developer',{repairOf:first.id}))
+  const end=h.call('update_task',{task:'one',status:'completed'})
+  assert.equal(end.stopReached,true)
+  assert.throws(()=>h.call('create_task',{id:'leak'}))
+  h.call('finish',{summary:'已按要求停止，列出未满足条件'})
+  h.done()
+  const after=h.read()
+  assert.equal(after.phase,'completed')
+  assert.equal(after.tasks[0].checks.length,3)
+  assert.equal(after.tasks[0].checks.at(-1).repairsLeft,finalPass?1:0)
+  assert.equal(after.tasks[0].checks.at(-1).state,finalPass?'passed':'repaired')
+  assert.equal(after.dispatches.filter(d=>d.repairOf).length,finalPass?1:2)
+})
+test('scope edits are atomic and preserve active work, dependency closure, permissions and user provenance',t=>{
+  const h=fixture(t)
+  h.call('create_run',{workflow:'standard-development',tasks:[{id:'one',group:'A'},{id:'next',group:'B'},{id:'end',group:'B',dependsOn:['next']}]})
+  const job=h.give('one','developer')
+  const before=h.read()
+  for(const data of [{source:'untrusted'},{version:0},{stopAfter:'other'},{keep:['next','end']},{keep:['one','end']},
+    {keep:['one','one']},{limits:[repairLimit('A',6)]},{limits:[repairLimit('other',2)]},{limits:[repairLimit('one',1.5,'review')]},
+    {limits:[repairLimit('A',1),repairLimit('A',2)]},{stopAfter:'A',delivery:{branch:'wrong'}},{append:[{id:'cycle',dependsOn:['cycle']}]}]){
+    assert.throws(()=>h.call('adjust_run',change(h,{keep:['one','next'],...data})))
+    assert.deepEqual(h.read(),before)
+  }
+  const good=change(h,{stopAfter:'A',limits:[repairLimit('one',2,'review')]})
+  h.call('adjust_run',good)
+  assert.throws(()=>h.give('next','investigator'),/停点/u)
+  assert.throws(()=>h.call('adjust_run',change(h,{stopAfter:'B'})),/指令/u)
+  h.done()
+  const sid=h.enter(job)
+  assert.throws(()=>h.call('adjust_run',good,sid),/无权/u)
+  h.call('complete',{summary:'done'},sid)
+  h.done(sid);h.enter()
+  const review=inspectWork(h,'reviewer')
+  repairWork(h,review.id,sid)
+  assert.throws(()=>h.give('one','acceptor'),/检查/u)
+  ownerInput(h,'只需一次任务修复，保留阶段停点')
+  assert.throws(()=>h.call('adjust_run',change(h,{limits:[repairLimit('one',0,'review')]})))
+  h.call('adjust_run',change(h,{limits:[repairLimit('one',1,'review')]}))
+  inspectWork(h,'acceptor',true)
+  h.call('update_task',{task:'one',status:'completed'})
+  h.done()
+  assert.equal(h.read().phase,'paused')
+  h.edit(r=>control(r,'resume'))
+  h.enter()
+  assert.ok(h.give('next','investigator'))
+})
+test('zero repairs block adoption until a new user adjustment, adding later scope never reopens a finished check',t=>{
+  const h=fixture(t)
+  const dev=develop(h)
+  h.call('adjust_run',change(h,{limits:[repairLimit('one',0,'review')]}))
+  const review=inspectWork(h,'reviewer')
+  assert.throws(()=>h.give('one','developer',{repairOf:review.id}),/上限/u)
+  assert.throws(()=>h.give('one','acceptor'))
+  ownerInput(h,'允许本次修复并增加下一阶段')
+  h.call('adjust_run',change(h,{append:[{id:'next',dependsOn:['one'],group:'B'}],limits:[repairLimit('one',1,'review')]}))
+  repairWork(h,review.id,dev)
+  inspectWork(h,'acceptor',true)
+  ownerInput(h,'核对现有检查')
+  assert.throws(()=>h.call('adjust_run',change(h,{limits:[repairLimit('one',2,'review')]})))
+  assert.throws(()=>h.call('adjust_run',change(h,{append:[{id:'tail',group:'A'}]})))
+  assert.equal(h.read().tasks[0].checks.length,2)
+})

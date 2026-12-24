@@ -2,7 +2,7 @@
 // Identity, workspace and authorization never come from model-supplied arguments.
 export const toolName = 'dsh_collaborate'
 export const actions = [
-  'inspect','read_project','create_run','create_task','update_task','dispatch',
+  'inspect','read_project','adjust_run','create_run','create_task','update_task','dispatch',
   'list_workers','list_tasks','read_result','send','ask','reply','complete',
   'report_blocker','recover_worker','submit_patch','record_decision','pause','resume','stop','finish'
 ]

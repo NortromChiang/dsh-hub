@@ -101,14 +101,15 @@ export function verifyGraph(r) {
 }
 export const applicable=(r,t)=>r.skills.workflows[r.workflow].checks.filter(c=>
   c.level==='task'||(t.group&&r.tasks.findLast(x=>x.group===t.group&&x.counted)===t))
-export const readyChecks=(r,t)=>applicable(r,t).every(rule=>t.checks.some(c=>c.rule===rule.id&&
-  ['passed','released','repaired'].includes(c.state)))
+export const cleared=(t,rule)=>['passed','released','repaired'].includes(t.checks.findLast(c=>c.rule===rule.id)?.state)
+export const readyChecks=(r,t)=>applicable(r,t).every(rule=>cleared(t,rule))
 export const checkFor=(r,d)=>taskById(r,d.task).checks.find(c=>c.dispatch===d.id)
 // A ruling and the task label belong to the same journal revision. A separate
 // reader may still be active, or may report after the ruling.
 export function refreshTaskStatus(r,t){
   if(t.checks.some(c=>c.state==='returned'))t.status='decision'
   else if(t.checks.some(c=>c.state==='repair-required'))t.status='repair-required'
+  else if(t.checks.some(c=>c.state==='recheck-required'))t.status='recheck-required'
   else{
     const active=r.dispatches.filter(d=>d.task===t.id&&!inactive(d))
     t.status=!active.length?'reported':active.some(d=>d.phase==='waiting')?'waiting':'running'

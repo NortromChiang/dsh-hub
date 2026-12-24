@@ -128,7 +128,7 @@ function finishWorker(r,d,now) {
     if(d.repairOf){
       const checkDispatch=dispatchById(r,d.repairOf)
       const gate=checkFor(r,checkDispatch)
-      gate.state='repaired'
+      gate.state=gate.repairsLeft?'recheck-required':'repaired'
       gate.repair=d.id
     }
   }
@@ -198,6 +198,7 @@ export function control(run,command,reason){
   }
   if(command==='resume'){
     check(['paused','blocked'].includes(run.phase)&&!run.outbox.some(o=>o.phase==='unknown'),'请先核对未确认的投递')
+    if(run.stopReached){run.stopAfter='';run.stopReached=false}
     run.phase='running'
     run.reason=''
     if(!run.messages.some(m=>claimable(run,m))&&!run.outbox.some(pending)){
