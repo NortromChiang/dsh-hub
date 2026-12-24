@@ -18,4 +18,4 @@
 | Workflows | 1.0.0 | `be0c38c11e80ec74ba59ab331275214a2e85744be7049d4a65c02c89f50d25ab` |
 | Codingns4DSH | 0.2.3-beta.10.ux.30 | `f17b8ec2955a0eeee6d0f317eecce1819ea6fc1c5af101b516947f8fea4a3970` |
 
-详见[架构与关键流程图](../../docs/diagrams/universal-workflows/)、[逐项验收与限制](../../docs/verification/workflows-1.0.0.md)和[发布清单](../manifest.json)。项目交付另行记录。
+详见[架构与关键流程图](../../docs/diagrams/universal-workflows/)、[逐项验收与限制](../../docs/verification/workflows-1.0.0.md)和[该版验收数据](workflows-1.0.0.json)。项目交付另行记录。
