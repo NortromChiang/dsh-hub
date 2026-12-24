@@ -112,7 +112,7 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
         check(d.readOnly||owner.write,'主控已收回写入权限')
         driver.prepare(session,d.readOnly,!!(r.authority.full&&owner?.full))
       }
-      const before=await driver.latest(session)
+      const before=await driver.latest(session,true)
       if(stopped)return
       const delivery=edit(id,'claim',next=>{
         const entry=itemById(next,key)
@@ -137,6 +137,7 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
         entry.phase='sending'
         entry.startedAt=Date.now()
         entry.previousRequestId=expected
+        if(before.thread)entry.thread=before.thread
         delete entry.reason
         return {...entry,runId:id}
       },{request:key,session})
@@ -171,7 +172,7 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
     try{
       check(member(session),'会话所属项目已变化')
       result=await driver.inspect(session,key,o.binding,o.attachments?.length||o.observed?undefined:o.prompt,
-        undefined,{explicit,plan:o.plan,nativeHash:o.nativeHash})
+        undefined,{explicit,thread:o.thread,plan:o.plan,nativeHash:o.nativeHash})
       if(o.plan!==undefined&&result.status==='completed')check(result.nativeHash&&
         (!o.nativeHash||result.nativeHash===o.nativeHash)&&driver.planMatches(session,o.plan,result.nativeHash),
         '不能核实原生 Plan 或同一执行线程')
@@ -216,7 +217,10 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
         entry.modeVerified=true
       }
       settle(next,entry,result)
-    },{session,request:key,status:result.status})
+      if(result.reconciled&&next.phase==='blocked'&&!next.outbox.some(o=>o.phase==='unknown')){
+        next.reason='已核实原模型和同一原生线程的完成回执，请核对后继续'
+      }
+    },{session,request:key,status:result.status,reconciled:result.reconciled})
     release(session)
   }
   async function tick(){

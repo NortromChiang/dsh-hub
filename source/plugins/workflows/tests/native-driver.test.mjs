@@ -956,3 +956,62 @@ test('missing Plan controller, a queued mode switch and unverified native sessio
   const reply=await f.d.inspect(sessionId,requestId,agy,prompt,undefined,{plan:true})
   assert.equal(reply.code,'NATIVE_SESSION_CHANGED')
 })
+
+test('an explicit model recheck requires a restored live binding, the original thread and a complete provider receipt',async()=>{
+  async function setupChange(){
+    const f=setup()
+    await f.create()
+    f.services.codingNsSidechat.nativeReceipts=true
+    f.saved.providerSessionId='pinned'
+    f.begin('previous')
+    f.answer()
+    f.end()
+    const {thread}=await f.d.latest(sessionId,true)
+    assert.match(thread,/^[0-9a-f]{64}$/u)
+    await f.send()
+    f.begin(requestId,2)
+    const start=f.events.findLast(e=>e.type==='turn/start')
+    f.emit('model/selection',{...f.selection,model:'different'})
+    f.answer('真实结果',2)
+    f.end('completed',2)
+    f.emit('model/selection',{...f.selection})
+    const receipt={role:'main',adapterId:f.saved.adapterId,requestId:'remote-turn',rpcId:requestId,
+      dshTurn:2,dshStartSeq:start.seq,dshMessageId:user(requestId).id,openTools:0,phase:'completed'}
+    f.services.historyImport={crossProvider:{supports:()=>true,receipt:()=>receipt}}
+    const check=(opts={})=>f.d.inspect(sessionId,requestId,agy,prompt,undefined,{explicit:true,thread,...opts})
+    return {f,check,receipt}
+  }
+  const {f,check,receipt}=await setupChange()
+  assert.equal((await f.inspect()).code,'MODEL_CHANGED')
+  for(const options of [{explicit:false},{thread:'other'},{thread:null}])
+    assert.equal((await check(options)).code,'MODEL_CHANGED')
+  for(const change of [{role:'side'},{adapterId:'codex'},{dshTurn:1},{dshStartSeq:0},{dshMessageId:'other'},
+    {openTools:1},{openTools:undefined},{rpcId:'other'},{requestId:null},{phase:'uncertain'},{model:'different'},
+    {nativeSessionId:'switched'}]){
+    const orig={...receipt}
+    Object.assign(receipt,change)
+    assert.equal((await check()).code,'MODEL_CHANGED')
+    for(const key of Object.keys(receipt))delete receipt[key]
+    Object.assign(receipt,orig)
+  }
+  const ok=await check()
+  assert.equal(ok.status,'completed')
+  assert.equal(ok.text,'真实结果')
+  assert.deepEqual(ok.reconciled,{turn:2,cursor:f.events.length-1,changes:2})
+  assert.equal(f.calls.filter(x=>x==='prompt').length,1)
+  assert.equal(f.calls.filter(x=>x==='select').length,1)
+  for(const mutate of [x=>{x.saved.providerSessionId='new'},
+    x=>{x.selection.model='switched'},
+    x=>{x.services.codingNsSidechat.busy=()=>true},
+    x=>{x.state.queue.push({placement:'context'})},
+    x=>{x.services.codingNsSidechat.nativeReceipts=false},
+    x=>{x.events.findLast(e=>e.type==='request/header').data.header.config.model='other'},
+    x=>{x.events.findLast(e=>e.type==='assistant/message').data.message.source.model='other'},
+    x=>{x.events.findLast(e=>e.type==='user/message'&&e.data.source.kind==='user').data.content=content('changed')},
+    x=>{x.emit('user/message',user('other'))},
+    x=>{x.emit('agent/inbox/spliced',{inserted:[]})}]){
+    const sample=await setupChange()
+    mutate(sample.f)
+    assert.notEqual((await sample.check()).status,'completed')
+  }
+})

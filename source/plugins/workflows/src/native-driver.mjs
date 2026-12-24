@@ -521,9 +521,19 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
       await ctl.rename({sessionId,title})
   }
 
-  async function latest(sessionId) {
-    return lastInput(await suffix(services().ctl,sessionId))
+  async function latest(sessionId,capture=false) {
+    const {ctl,cli}=services()
+    const last=lastInput(await suffix(ctl,sessionId))
+    // Store only a digest of a previously established subscription thread.
+    // It is used solely for a later, explicit reconciliation of this request.
+    if(capture&&last.requestId&&cli.nativeReceipts===true){
+      const config=cli.inspect(sessionId)
+      if(own(config?.providerSessionId))last.thread=threadKey(sessionId,config)
+    }
+    return last
   }
+  const threadKey=(id,c)=>createHash('sha256').update(JSON.stringify([id,c.adapterId,c.modelId,
+    c.effortId,c.providerSessionId])).digest('hex')
 
   async function idle(sessionId) {
     const {ctl,cli} = services()
@@ -562,6 +572,34 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
       unknown.detail = 'DSH 回合已中断，' + reason + '。重试前请核实原生进程和工具已停止，并检查文件变更。'
     }
     return unknown
+  }
+
+  // A selection is not proof of which model executed the request. A manual
+  // check can resolve this one conflict only with matching independent facts.
+  function reconcileSelection(sessionId,requestId,route,view,prompt,prior) {
+    const {cli}=services()
+    const {state,events,user}=view
+    if(!prior||!own(prompt)||!route||route.adapterId==='dsh'||cli.nativeReceipts!==true||
+      activity(state)||!state.active||!Array.isArray(state.queue)||!Array.isArray(state.pendingInput))return
+    const start=events[0]
+    const selected=events.filter(e=>e.type==='model/selection'&&e.seq>user.seq)
+    const last=selected.at(-1)
+    if(!last||!sameModel(last.data,route)||!events.some(e=>e.type==='request/header'&&e.seq>user.seq&&
+      e.seq<selected[0].seq)||events.some(e=>e.type==='agent/inbox/spliced'&&e.seq>user.seq))return
+    const config=cli.inspect(sessionId)
+    if(!own(config?.providerSessionId)||threadKey(sessionId,config)!==prior||!sameBinding(config,route)||
+      !sameModel(get('agents')?.get(sessionId)?.model.current(),route))return
+    const cross=get('historyImport')?.crossProvider
+    if(!cross?.supports?.(sessionId))return
+    const receipt=cross.receipt(sessionId,{rpcId:requestId})
+    if(receipt?.phase!=='completed'||receipt.openTools!==0||receipt.role!=='main'||!own(receipt.requestId)||
+       receipt.adapterId!==route.adapterId||receipt.rpcId!==requestId||receipt.dshMessageId!==user.data.id||
+       receipt.dshTurn!==start.data.turn||receipt.dshStartSeq!==start.seq||
+       (receipt.nativeSessionId!=null&&receipt.nativeSessionId!==config.providerSessionId)||
+       (receipt.model!=null&&receipt.model!==route.modelId))return
+    const verified=classify({...view,events:events.filter(e=>e.type!=='model/selection')},requestId,route,prompt)
+    if(verified.status==='completed'&&!verified.executionIssue)
+      return {...verified,reconciled:{turn:receipt.dshTurn,cursor:state.cursor,changes:selected.length}}
   }
 
   function planService(sessionId) {
@@ -607,7 +645,9 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
       const route = binding ? await verify(sessionId,binding) : routes.get(sessionId)?.route
       const view = await suffix(ctl,sessionId,route?.adapterId === 'codex')
       if (ownerState) ownerIdentity(sessionId,route,ownerState)
-      const result = classify(view,requestId,route,prompt)
+      let result = classify(view,requestId,route,prompt)
+      if(workflow.explicit===true&&!ownerState&&result.code==='MODEL_CHANGED')
+        result=reconcileSelection(sessionId,requestId,route,view,prompt,workflow.thread)??result
       if (result.status === 'completed') {
         // A new prompt or selection can land while a long page is read.
         // Re-read its suffix on the next poll before accepting an old answer.
