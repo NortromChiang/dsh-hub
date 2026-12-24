@@ -220,7 +220,7 @@ const version = available ? JSON.parse(readFileSync(join(controllerPackage, 'pac
 
 // DSH 0.3 separates the writable data from Session and registers the
 // projection service against sessionData before AgentLoop is installed.
-const splitSession = version === '0.3.0-rc.1'
+const splitSession = version === '0.3.0-rc.1' || version === '0.3.0-rc.4'
 const supportedRuntime = available && (version === DSH_TESTED_VERSION || splitSession)
 const runtimeModule = (name: string) => import(pathToFileURL(join(runtime, name, 'lib/index.js')).href)
 
