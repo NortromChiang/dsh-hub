@@ -1019,3 +1019,31 @@ test('an explicit model recheck requires a restored live binding, the original t
     assert.notEqual((await sample.check()).status,'completed')
   }
 })
+
+test('uses the isolated preset plan controller and never a shadowed root service',async()=>{
+  const f=setup()
+  const mode=withPlan(f)
+  const local=f.agent.ctx.get('planMode')
+  const wrong={get(){assert.fail('outside preset')},set(){assert.fail('outside preset')}}
+  f.agent.ctx.get=()=>wrong
+  f.services.planMode=wrong
+  let exposed=false
+  f.services.agentPresets={
+    composedPreset:ctx=>ctx===f.agent.ctx?'standard':undefined,
+    serviceFor(agent,name){
+      assert.equal(agent,f.agent)
+      assert.equal(name,'planMode')
+      return exposed?local:undefined
+    }
+  }
+  await f.create()
+  const send=()=>f.d.send({sessionId,requestId,prompt,binding:agy,plan:true})
+  await assert.rejects(send(),/NATIVE_PLAN_UNAVAILABLE/u)
+  assert.equal(mode.active,false)
+  exposed=true
+  await send()
+  assert.equal(mode.active,true)
+  assert.ok(f.d.planMatches(sessionId,true))
+  exposed=false
+  assert.equal(f.d.planMatches(sessionId,true),false)
+})

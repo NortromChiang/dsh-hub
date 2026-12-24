@@ -278,6 +278,16 @@ function classify(view, requestId, route, prompt) {
   return result
 }
 
+// Standard/ptc place the native /plan controller inside the receiving
+// agent's isolated preset. A root service may belong to a different preset.
+export function planController(ctx,agent){
+  if(!agent)return
+  const presets=ctx.get('agentPresets')
+  const local=presets?.serviceFor?.(agent,'planMode')
+  if(local||presets?.composedPreset?.(agent.ctx)!=null)return local
+  return agent.ctx?.get?.('planMode')??ctx.get('planMode')
+}
+
 export function nativeDriver(ctx, {readIdentity} = {}) {
   const routes = new Map()
   const settling = new Map()
@@ -604,7 +614,7 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
 
   function planService(sessionId) {
     const agent=get('agents')?.get(sessionId)
-    const service=agent?.ctx?.get?.('planMode')??get('planMode')
+    const service=planController(ctx,agent)
     must(agent&&typeof service?.get==='function'&&typeof service.set==='function','NATIVE_PLAN_UNAVAILABLE')
     const state=service.get(agent)
     must(typeof state?.active==='boolean'&&state.pending===undefined,'NATIVE_PLAN_PENDING')

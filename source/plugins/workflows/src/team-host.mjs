@@ -1,4 +1,5 @@
 import {check} from './plan.mjs'
+import {planController} from './native-driver.mjs'
 import {collaborationBridge} from './collaboration-bridge.mjs'
 import {attachNative} from './collaboration-tool.mjs'
 
@@ -67,7 +68,7 @@ export function teamHost(ctx,engines){
         const provider=scope.adapterId==='dsh'?'deepseek-account':'codingns-cli-'+scope.adapterId
         check(scope.active&&chosen?.provider===provider,'本轮原生路由与工作流不一致')
         if(scope.plan!==undefined){
-          const service=agent.ctx?.get?.('planMode')??ctx.get('planMode')
+          const service=planController(ctx,agent)
           const state=service?.get?.(agent)
           check(state?.active===scope.plan&&state.pending===undefined&&(!scope.plan||scope.readOnly),
             '原生 Plan 已变更或权限不符')
