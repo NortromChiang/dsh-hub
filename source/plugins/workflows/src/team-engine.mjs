@@ -8,6 +8,7 @@ import {pending,terminal} from './team-journal.mjs'
 import {acknowledge,control} from './team-mailbox.mjs'
 import {invokeAction} from './team-actions.mjs'
 import {itemById,runner,sessionLease} from './team-runner.mjs'
+import {inPlan,readOnlyTurn} from './team-design.mjs'
 import {summary,projectRun} from './team-view.mjs'
 import {readProject} from './project.mjs'
 
@@ -105,11 +106,13 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
     const current=adapter[b.provider]
     const sameModel=(!adapterId||adapterId===current)&&(!modelId||modelId===b.model)&&(!effortId||effortId===b.effort)
     const followUp=d&&(!o||o.kind==='intervention')&&!!d.manual
-    const enabled=allowed(b)&&sameModel&&((!!o&&['sending','sent'].includes(o.phase)&&!terminal(r)&&
+    const plan=o?.plan??(inPlan(d)?true:undefined)
+    const verified=plan===undefined||driver.planMatches?.(sessionId,plan,d?.nativeHash)
+    const enabled=verified&&allowed(b)&&sameModel&&((!!o&&['sending','sent'].includes(o.phase)&&!terminal(r)&&
       r.phase!=='stopping')||followUp)
-    const readOnly=!!followUp||!!d?.commit||(!o?d?.readOnly??!r.authority.coordinatorWrites:!o.write)
-    const epoch=[r.id,d?.id||'owner',followUp?d.manual:o?.id,readOnly].join('/')
-    return {root,epoch,active:!!enabled,adapterId:current,readOnly,
+    const readOnly=!!followUp||!!d?.commit||(!o?(d?readOnlyTurn(d):!r.authority.coordinatorWrites):!o.write)
+    const epoch=[r.id,d?.id||'owner',followUp?d.manual:o?.id,readOnly,plan].join('/')
+    return {root,epoch,plan,active:!!enabled,adapterId:current,readOnly,
       instructions:followUp?'用户正在独立询问本窗口。只读答复，不能重做原任务或变更工作流。':
         [d?workerInstructions(r,d):coordinatorInstructions(r),
           readOnly?'本次调用仅可使用只读项目查询及已授权的协作操作。':''].join('\n'),
@@ -122,7 +125,7 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
           return {role:d.worker,dispatch:d.id,phase:d.phase,readOnly:true}
         }
         if(o.write)check(driver.authority(sessionId).write,'当前任务授权已收回')
-        if(['dispatch','recover_worker','submit_patch'].includes(call.action)&&r.authority.write)
+        if(['dispatch','recover_worker','submit_patch','decide_plan'].includes(call.action)&&r.authority.write)
           check(driver.authority(r.owner).write,'当前主控会话不再允许委托写入')
         const result=invokeAction(book,root,sessionId,r.id,call)
         clock.schedule()
@@ -181,6 +184,8 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
           next.reason='用户介入协作者窗口，请先核对该任务的范围和结果'
           job.intervention=last.id
           job.proposed=undefined
+          delete job.submission
+          delete job.redesign
           if(job.question){
             const q=next.messages.find(m=>m.id===job.question)
             if(q)q.state='stale'
@@ -196,6 +201,11 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
           phase:'sent',prompt,binding:selection})
         item.observed=true
         item.write=job?!!delivery?.write:clock.canWrite(next,item)
+        if(job?.design||job?.nativeHash){
+          item.plan=inPlan(job)
+          item.nativeHash=job.nativeHash
+          if(item.plan)item.write=false
+        }
       })
     }
     clock.schedule()

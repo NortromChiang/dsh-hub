@@ -78,3 +78,27 @@ test('DSH native read-only restricts inherited and local tools, including deferr
   assert.deepEqual([mask,tool,guard],[null,null,null])
   assert.throws(()=>parseCall({action:'ask',data:'[]'}))
 })
+
+for(const adapterId of ['codex','antigravity'])test(adapterId+' native Plan requires an explicit read-only scope, revokes on switch',async t=>{
+  const q={sessionId:'design',adapterId,cwd:'/project',plan:true}
+  const scope={active:true,plan:true,readOnly:true,epoch:'one',root:q.cwd,adapterId,invoke:c=>({action:c.action})}
+  const b=collaborationBridge(()=>scope)
+  t.after(()=>b.close())
+  for(const extra of [{plan:false},{plan:undefined},{automatic:true},{sideSnapshot:true}])
+    await assert.rejects(b.open({...q,...extra}))
+  scope.readOnly=false
+  await assert.rejects(b.open(q))
+  scope.readOnly=true
+  const grant=await b.open(q)
+  assert.equal(grant.server.plan,true)
+  const invoke=await child(t,grant.server)
+  assert.equal((await invoke({action:'submit_plan',data:'{"plan":"设计"}'})).isError,false)
+  scope.plan=false
+  assert.equal((await invoke()).isError,true)
+  scope.epoch='two'
+  scope.readOnly=false
+  const next=await b.open({...q,plan:false})
+  assert.equal(next.server.plan,false)
+  assert.notEqual(next.server.id,grant.server.id)
+  assert.equal((await invoke()).isError,true)
+})

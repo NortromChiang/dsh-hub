@@ -6,6 +6,9 @@ import {parseCall} from './collaboration-tool.mjs'
 const entry = fileURLToPath(new URL('./collaboration-stdio.mjs', import.meta.url))
 const nonce = () => randomBytes(32).toString('hex')
 const deny = {error:'工作流权限无效或已过期'}
+const modeMatches=(query,scope)=>scope.plan===true
+  ? query.plan===true&&scope.readOnly===true
+  : !query.plan&&(scope.plan!==false||query.plan===false)
 
 // The server offers one bounded local operation. It has no file paths, shell
 // or session selection API. Recheck live membership for every tool call.
@@ -38,7 +41,7 @@ export function collaborationBridge(lookup) {
     try {
       const current = lookup(grant.query)
       if (!current || current.epoch !== grant.epoch || !current.active ||
-          current.readOnly !== grant.readOnly || current.adapterId !== grant.query.adapterId) return deny
+          !modeMatches(grant.query,current) || current.readOnly !== grant.readOnly || current.adapterId !== grant.query.adapterId) return deny
       const value = await current.invoke(parseCall(message.args))
       return {value}
     } catch (err) {
@@ -55,7 +58,7 @@ export function collaborationBridge(lookup) {
     const scope = lookup(query)
     if (!scope) { revoke(query.sessionId); return undefined }
     if (!scope.active || scope.adapterId !== query.adapterId || !['codex','antigravity'].includes(scope.adapterId) ||
-        query.plan || query.sideSnapshot || query.automatic || query.cwd !== scope.root)
+        !modeMatches(query,scope) || query.sideSnapshot || query.automatic || query.cwd !== scope.root)
       throw Error('当前轮次无法使用项目协作工具')
     listening ??= new Promise((resolve,reject)=>{
       server.once('error',reject)
@@ -63,21 +66,21 @@ export function collaborationBridge(lookup) {
     })
     const port = await listening
     const check = lookup(query)
-    if (closed || !check?.active || check.epoch !== scope.epoch || check.readOnly !== scope.readOnly)
+    if (closed || !check?.active || !modeMatches(query,check) || check.epoch !== scope.epoch || check.readOnly !== scope.readOnly)
       throw Error('工作流身份已变更')
     // Codex can keep the same app-server thread across user turns. Reuse only
     // while its binding and permission generation are exactly the same.
     const {sessionId} = query
     let grant = sessions.get(sessionId)
     if (!grant || grant.epoch !== scope.epoch || grant.readOnly !== scope.readOnly ||
-        grant.query.adapterId !== query.adapterId) {
+        grant.query.adapterId !== query.adapterId || grant.query.plan !== query.plan) {
       revoke(sessionId)
       grant = {query:{...query},token:nonce(),epoch:scope.epoch,readOnly:scope.readOnly,id:nonce().slice(0,16)}
       grants.set(grant.token,grant)
       sessions.set(sessionId,grant)
     }
     return {instructions:scope.instructions,readOnly:scope.readOnly,
-      server:{entry,port,token:grant.token,id:grant.id}}
+      server:{entry,port,token:grant.token,id:grant.id,...(scope.plan!==undefined?{plan:scope.plan}:{})}}
   }
   async function close() {
     closed = true

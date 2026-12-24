@@ -15,7 +15,7 @@ function fixture(t){
   const driver={
     selection:async({sessionId})=>sessions.get(sessionId).selection,
     currentSelection:(_,session)=>sessions.get(session).selection,
-    authority:()=>({write:true}),
+    authority:s=>({write:driver.revoked!==s}),
     preflight:async binding=>({ok:true,...binding}),prepare(){},nameOwner:async()=>{},
     idle:async session=>!sessions.get(session).busy,
     latest:async session=>({requestId:sessions.get(session).last}),
@@ -24,10 +24,19 @@ function fixture(t){
       sessions.set(sessionId,{selection:binding,title})
       return {sessionId}
     },
+    planMatches(session,active,hash){
+      const s=sessions.get(session)
+      return !driver.badPlan&&s.plan===active&&(!hash||s.thread===hash)
+    },
     async send(item){
       const s=sessions.get(item.sessionId)
+      if(item.plan!==undefined){
+        if(item.nativeHash&&item.nativeHash!==s.thread)throw Error('thread mismatch')
+        s.plan=item.plan
+      }
       item.authorize()
       if(driver.lost==='before')throw Error('link closed')
+      s.thread??='native-'+item.sessionId
       s.last=item.requestId
       s.busy=true
       s.status='running'
@@ -37,7 +46,7 @@ function fixture(t){
     },
     async inspect(session,request){
       const s=sessions.get(session)
-      return s.last===request?{status:s.status,text:'test result'}:{status:'unknown'}
+      return s.last===request?{status:s.status,text:'test result',nativeHash:s.thread}:{status:'unknown'}
     },
     async cancel(session,request){cancelled.push([session,request]);finish(session,'cancelled')}
   }
@@ -569,4 +578,214 @@ test('a newly set stop can already be reached and only a new native owner instru
   await h.step()
   assert.equal((await h.run()).phase,'completed')
   assert.equal(h.sends.length,1)
+})
+
+async function designFixture(t,option={}){
+  const h=fixture(t)
+  await h.start(option.prompt||'总师模式，复杂任务请先设计')
+  await h.step()
+  const task={id:'example',group:'A',plan:option.task===true}
+  h.call('create_run',{workflow:option.workflow??'investigation',tasks:[task]})
+  const dispatch=h.call('dispatch',{task:task.id,worker:'developer',plan:option.plan??true,goal:'统一接口与扩展'}).dispatch
+  h.finish()
+  await h.step()
+  const s=h.sends.at(-1).sessionId
+  const submit=plan=>h.call('submit_plan',{plan},s)
+  const decide=(revision,decision='approve',extra={})=>h.call('decide_plan',{dispatch,revision,decision,reason:'范围内技术决定',...extra})
+  const end=async session=>{h.finish(session);await h.step()}
+  return {...h,s,dispatch,submit,decide,end}
+}
+
+test('native Plan, advice, revision, approval, new design and implementation reuse one window and one thread',async t=>{
+  const h=await designFixture(t,{prompt:'总师模式，每个任务的开发者必须先进入原生 Plan 模式进行详细设计，评审使用 gpt 6.3 astra ultra',plan:false})
+  const {s,dispatch}=h
+  assert.notEqual(s,'main')
+  const initial=h.scope(s)
+  assert.ok(initial.active&&initial.readOnly&&initial.plan)
+  assert.match(initial.instructions,/submit_plan/u)
+  assert.match(h.sends.at(-1).prompt,/只读设计/u)
+  assert.equal(h.call('inspect',{},s).design.state,'draft')
+  for(const op of ['dispatch','complete','request_plan','decide_plan','submit_patch'])
+    assert.throws(()=>h.call(op,{summary:'no'},s))
+  const {question}=h.call('ask',{text:'是否共用接口？'},s)
+  await h.end(s)
+  assert.equal(h.sends.at(-1).sessionId,'main')
+  assert.throws(()=>h.decide(1))
+  h.call('reply',{question,text:'共用上游接口'})
+  await h.end()
+  assert.equal(h.sends.at(-1).sessionId,s)
+  assert.equal(h.scope(s).plan,true)
+  const first=h.submit('方案一，共用上游接口')
+  assert.deepEqual(h.submit('方案一，共用上游接口'),first)
+  assert.throws(()=>h.submit('篡改'))
+  assert.equal(h.call('read_result',{dispatch},s).design.versions.length,0)
+  assert.equal((await h.run()).messages.some(m=>m.kind==='plan'),false)
+  await h.end(s)
+  const proposal=h.call('read_result',{dispatch}).design
+  assert.equal(proposal.versions[0].plan,'方案一，共用上游接口')
+  assert.equal(proposal.state,'approval')
+  const q=proposal.versions[0].message
+  assert.throws(()=>h.call('reply',{question:q,text:'批准'}))
+  assert.throws(()=>h.decide(2))
+  assert.throws(()=>h.decide(1,'approve',{delivery:'other'}))
+  assert.throws(()=>h.call('dispatch',{task:'example',worker:'developer',goal:'跳过审批'}))
+  const advice={task:'example',worker:'design-reviewer',reviewOf:dispatch,revision:1,goal:'核对接口'}
+  for(const data of [{worker:'developer'},{worker:'investigator'},{revision:9}])
+    assert.throws(()=>h.call('dispatch',{...advice,...data}))
+  const review=h.call('dispatch',advice)
+  assert.throws(()=>h.decide(1),/评议/u)
+  await h.end()
+  const reviewer=h.sends.at(-1).sessionId
+  assert.notEqual(s,reviewer)
+  assert.ok(h.scope(reviewer).readOnly)
+  assert.match(h.sends.at(-1).prompt,/方案一，共用上游接口/u)
+  assert.equal(h.sends.at(-1).binding.model,'GPT-6.3 Astra')
+  assert.throws(()=>h.call('decide_plan',{dispatch,decision:'approve',revision:1,reason:'no'},reviewer))
+  h.call('complete',{summary:'建议补例外情况'},reviewer)
+  await h.end(reviewer)
+  assert.equal(h.call('read_result',{dispatch:review.dispatch}).result.summary,'建议补例外情况')
+  h.decide(1,'revise',{reason:'补充例外情况'})
+  await h.end()
+  assert.equal(h.sends.at(-1).sessionId,s)
+  assert.equal(h.scope(s).plan,true)
+  assert.match(h.sends.at(-1).prompt,/补充例外情况/u)
+  assert.equal(h.call('inspect',{},s).design.state,'revising')
+  assert.equal(h.submit('方案二，增加例外测试').revision,2)
+  await h.end(s)
+  assert.throws(()=>h.decide(1))
+  assert.deepEqual(h.decide(2),h.decide(2))
+  assert.equal(h.sessions.get(s).plan,true)
+  await h.recover()
+  await h.step()
+  assert.equal(h.sessions.get(s).plan,true)
+  await h.end()
+  assert.equal(h.scope(s).plan,false)
+  assert.equal(h.scope(s).readOnly,false)
+  assert.equal(h.sends.at(-1).sessionId,s)
+  assert.equal(h.sends.at(-1).nativeHash,h.sessions.get(s).thread)
+  assert.throws(()=>initial.invoke({action:'inspect',data:{}}))
+  assert.throws(()=>h.submit('未经重新请示'))
+  h.call('request_plan',{text:'公共接口变更，需要重审'},s)
+  assert.throws(()=>h.call('complete',{summary:'提前完成'},s))
+  await h.end(s)
+  assert.equal(h.scope(s).plan,true)
+  assert.match(h.sends.at(-1).prompt,/公共接口变更/u)
+  assert.throws(()=>h.call('submit_patch',{},s))
+  h.submit('方案三，接口兼容')
+  await h.end(s)
+  h.decide(3)
+  await h.end()
+  h.call('complete',{summary:'按方案三完成',files:['file.md']},s)
+  await h.end(s)
+  const data=h.call('read_result',{dispatch})
+  assert.deepEqual(data.design.versions.map(v=>v.decision),['revise','approve','approve'])
+  assert.deepEqual(data.design.versions[0].reviews,[review.dispatch])
+  assert.deepEqual(h.sends.filter(o=>o.sessionId===s).map(o=>o.plan),[true,true,true,false,true,false])
+  const r=await h.run()
+  assert.equal(r.tasks[0].revision,1)
+  assert.deepEqual(r.tasks[0].checks,[])
+  assert.deepEqual(r.decisions,[])
+  h.call('update_task',{task:'example',status:'completed'})
+  h.call('finish',{summary:'交付'})
+  await h.end()
+  assert.equal((await h.run()).phase,'completed')
+})
+
+test('a Plan note and a failed native receipt cannot be mistaken for an approved proposal',async t=>{
+  const h=await designFixture(t,{task:true,plan:false})
+  const {s,dispatch}=h
+  assert.ok(h.scope(s).plan)
+  await h.direct('main','change','补充要求')
+  h.call('send',{dispatch,text:'兼容原格式'})
+  h.submit('第一版')
+  await h.end(s)
+  assert.equal((await h.run()).messages.some(m=>m.kind==='plan'),false)
+  assert.throws(()=>h.decide(1))
+  await h.end()
+  assert.equal(h.sends.at(-1).sessionId,s)
+  assert.ok(h.scope(s).plan)
+  assert.match(h.sends.at(-1).prompt,/兼容原格式/u)
+  h.submit('第二版')
+  h.finish(s,'failed')
+  await h.step()
+  assert.equal(h.sends.at(-1).sessionId,'main')
+  assert.throws(()=>h.decide(2))
+  const v=h.call('read_result',{dispatch}).design.versions
+  assert.equal(v.length,1)
+  assert.equal(v[0].superseded,true)
+  h.call('recover_worker',{dispatch})
+  await h.end()
+  assert.ok(h.scope(s).plan)
+  h.submit('第二版重新确认')
+  await h.end(s)
+  assert.equal(h.decide(2).queued,true)
+})
+
+for(const problem of ['mode','binding','permission'])test('no switch to implementation after '+problem+' drift',async t=>{
+  const h=await designFixture(t)
+  const {s}=h
+  const before=h.sends.length
+  if(problem==='mode'){
+    const scope=h.scope(s)
+    h.sessions.get(s).plan=false
+    assert.throws(()=>scope.invoke({action:'submit_plan',data:{plan:'绕过'}}))
+    assert.equal(h.scope(s).active,false)
+    h.sessions.get(s).plan=true
+  }
+  h.submit('原方案')
+  await h.end(s)
+  h.decide(1)
+  if(problem==='mode')h.driver.badPlan=true
+  if(problem==='binding')h.sessions.get(s).thread='other'
+  if(problem==='permission')h.driver.revoked=s
+  await h.end()
+  const run=await h.run()
+  assert.equal(run.phase,'blocked')
+  assert.equal(h.sends.length,before+1)
+  assert.equal(h.scope(s).active,false)
+  assert.equal(run.tasks[0].revision,0)
+})
+
+test('design changes do not charge task or group repairs and advisory roles cannot replace quality gates',async t=>{
+  const h=await designFixture(t,{workflow:'standard-development'})
+  const {s,dispatch}=h
+  h.submit('方案')
+  await h.end(s)
+  for(const worker of ['reviewer','acceptor'])
+    assert.throws(()=>h.call('dispatch',{task:'example',worker,reviewOf:dispatch,revision:1,goal:'跳过检查'}))
+  h.decide(1,'revise')
+  await h.end()
+  h.submit('方案二')
+  await h.end(s)
+  h.decide(2)
+  await h.end()
+  h.call('complete',{summary:'交付'},s)
+  await h.end(s)
+  const review=h.call('dispatch',{task:'example',worker:'reviewer',goal:'代码检查'})
+  await h.end()
+  const w=h.sends.at(-1).sessionId
+  h.call('complete',{summary:'退回',verdict:'return',findings:[{id:'one',text:'修正'}]},w)
+  await h.end(w)
+  assert.equal((await h.run()).tasks[0].checks[0].repairsLeft,1)
+  h.call('record_decision',{dispatch:review.dispatch,items:[{id:'one',adopt:true,reason:'需要修正'}]})
+  h.call('dispatch',{task:'example',worker:'developer',goal:'修复',repairOf:review.dispatch})
+  await h.end()
+  assert.equal(h.sends.at(-1).sessionId,s)
+  assert.equal(h.scope(s).plan,false)
+  h.call('complete',{summary:'已修复'},s)
+  await h.end(s)
+  h.call('dispatch',{task:'example',worker:'acceptor',goal:'阶段检查'})
+  assert.deepEqual((await h.run()).tasks[0].checks.map(c=>c.repairsLeft),[0,1])
+})
+
+test('a read-only dispatcher cannot approve technical decisions or silently remove required Plan',async t=>{
+  const h=fixture(t)
+  await h.start('调度模式，调查材料')
+  await h.step()
+  h.call('create_run',{workflow:'investigation',tasks:[{id:'report',plan:true}]})
+  assert.throws(()=>h.call('update_task',{task:'report',plan:false}),/不能移除/u)
+  assert.throws(()=>h.call('dispatch',{worker:'developer',task:'report',goal:'收集材料',plan:false}),/总师/u)
+  assert.throws(()=>h.call('decide_plan',{dispatch:'invalid',revision:1,decision:'approve',reason:'同意'}),/总师/u)
+  assert.equal(h.scope('main').readOnly,true)
+  assert.equal((await h.run()).dispatches.length,0)
 })

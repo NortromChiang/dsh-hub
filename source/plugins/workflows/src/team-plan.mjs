@@ -62,10 +62,13 @@ export function round({owner,workspaceId,mode,text:input,round=1,skills,selectio
   for(const [k,v] of Object.entries(roles))presets[identity(k)]=binding(v)
   for(const [k,v] of Object.entries(explicit))presets[k]=binding(v)
   const grant=authority.write?deliveryGrant(input):null
+  // A narrow explicit all-task instruction is a floor. Optional and per-task
+  // choices are made via the skill and task/dispatch options.
+  const requirePlan=mode==='architect'&&/(?:每个|每项|各个|所有)任务(?:的开发者)?(?:都|均)?(?:必须|须|需要|要求)先(?:进入|使用|开启)(?:原生)?\s*\/?plan\s*模式/iu.test(input)
   return {id:freshId(),owner,workspaceId,mode,round,skills,text:text(input,'用户指令',64000),
     version:0,phase:'running',createdAt:Date.now(),previous,selection:binding(selection),
     authority:{write:!!authority.write,full:authority.full===true,delivery:grant,coordinatorWrites:role.access==='write'&&!!authority.write},
-    roles:presets,overrides:Object.keys(explicit),stopAfter:stopAfter||'',workflow:null,plan:input.match(/(?:[\w.-]+\/)+[\w.-]+\.md\b/u)?.[0],
+    requirePlan,roles:presets,overrides:Object.keys(explicit),stopAfter:stopAfter||'',workflow:null,plan:input.match(/(?:[\w.-]+\/)+[\w.-]+\.md\b/u)?.[0],
     tasks:[],dispatches:[],messages:[],decisions:[],outbox:[],requests:[],patches:[]}
 }
 export function workerBinding(r,role,requested){
@@ -80,11 +83,12 @@ export function workerBinding(r,role,requested){
 }
 export function taskSpec(data){
   const id=identity(data.id)
+  check(data.plan===undefined||typeof data.plan==='boolean','plan 需要布尔值')
   const deps=data.dependsOn??[]
   check(Array.isArray(deps)&&new Set(deps).size===deps.length&&deps.length<128,'依赖项无效')
   return {id,title:text(data.title??id,'任务标题',240),group:data.group?text(data.group,'组名',80):'',
     dependsOn:deps.map(identity),scope:data.scope?text(data.scope,'范围'):undefined,status:'pending',revision:0,
-    checks:[],counted:data.counted!==false}
+    checks:[],counted:data.counted!==false,...(data.plan?{plan:true}:{})}
 }
 export function verifyGraph(r) {
   const seen=new Set(),path=new Set()

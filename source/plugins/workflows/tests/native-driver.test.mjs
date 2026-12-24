@@ -882,3 +882,77 @@ test('worker access is capped by both native controls and CLI choice, never rais
   f.saved.nativeApprovalMode='read-only'
   assert.throws(()=>f.d.prepare(sessionId,false,true),/WORKER_READ_ONLY/u)
 })
+
+function withPlan(f){
+  const mode={active:false}
+  f.agent.ctx={get:name=>name!=='planMode'?undefined:{
+    get:a=>{assert.equal(a,f.agent);return {...mode}},
+    set(a,active){
+      assert.equal(a,f.agent)
+      if(mode.ignore)return 'queued'
+      mode.active=active
+      f.emit('plan/mode',{active})
+      return 'committed'
+    }
+  }}
+  return mode
+}
+
+for(const binding of [agy,codex,deepseek])test(binding.provider+' workflow changes logged native Plan at idle and pins approval to its original thread',async()=>{
+  const f=setup(binding)
+  const mode=withPlan(f)
+  await f.create()
+  const send=(id,plan,nativeHash)=>f.d.send({sessionId,requestId:id,binding,prompt,plan,nativeHash})
+  const read=(id,plan,nativeHash)=>f.d.inspect(sessionId,id,binding,prompt,undefined,{plan,nativeHash})
+  await send(requestId,true)
+  assert.equal(mode.active,true)
+  assert.equal(f.d.planMatches(sessionId,true),true)
+  f.begin()
+  f.saved.providerSessionId='worker-native'
+  f.answer()
+  f.end()
+  const first=await read(requestId,true)
+  assert.equal(first.status,'completed',first.code)
+  assert.match(first.nativeHash,/^[a-f0-9]{64}$/u)
+  assert.ok(!JSON.stringify(first).includes('worker-native'))
+  assert.notEqual(f.d.planMatches(sessionId,false,first.nativeHash),true)
+  await assert.rejects(send('next',false),/NATIVE_SESSION_CHANGED/u)
+  await assert.rejects(send('next',false,'wrong'),/NATIVE_SESSION_CHANGED/u)
+  mode.pending=false
+  assert.equal(f.d.planMatches(sessionId,true,first.nativeHash),false)
+  await assert.rejects(send('next',false,first.nativeHash),/NATIVE_PLAN_PENDING/u)
+  delete mode.pending
+  assert.equal(mode.active,true)
+  assert.equal(f.calls.filter(x=>x==='prompt').length,1)
+  await send('next',false,first.nativeHash)
+  assert.equal(f.d.planMatches(sessionId,false,first.nativeHash),true)
+  f.begin('next',2)
+  f.answer('执行结果',2)
+  f.end('completed',2)
+  const reply=await read('next',false,first.nativeHash)
+  assert.equal(reply.status,'completed',reply.code)
+  assert.equal(reply.nativeHash,first.nativeHash)
+  assert.deepEqual(f.events.filter(e=>e.type==='plan/mode').map(e=>e.data.active),[true,false])
+  if(binding!==deepseek){
+    f.saved.providerSessionId='switched'
+    assert.equal(f.d.planMatches(sessionId,false,first.nativeHash),false)
+    assert.notEqual((await read('next',false,first.nativeHash)).status,'completed')
+  }
+})
+test('missing Plan controller, a queued mode switch and unverified native session never authorize implementation',async()=>{
+  const f=setup()
+  await f.create()
+  const send=()=>f.d.send({sessionId,requestId,prompt,binding:agy,plan:true})
+  await assert.rejects(send(),/NATIVE_PLAN_UNAVAILABLE/u)
+  const state=withPlan(f)
+  state.ignore=true
+  await assert.rejects(send(),/NATIVE_PLAN_NOT_COMMITTED/u)
+  assert.ok(!f.calls.includes('prompt'))
+  state.ignore=false
+  await send()
+  f.begin()
+  f.answer()
+  f.end()
+  const reply=await f.d.inspect(sessionId,requestId,agy,prompt,undefined,{plan:true})
+  assert.equal(reply.code,'NATIVE_SESSION_CHANGED')
+})

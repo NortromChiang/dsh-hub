@@ -564,7 +564,39 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     return unknown
   }
 
-  async function inspect(sessionId, requestId, binding, prompt, ownerState) {
+  function planService(sessionId) {
+    const agent=get('agents')?.get(sessionId)
+    const service=agent?.ctx?.get?.('planMode')??get('planMode')
+    must(agent&&typeof service?.get==='function'&&typeof service.set==='function','NATIVE_PLAN_UNAVAILABLE')
+    const state=service.get(agent)
+    must(typeof state?.active==='boolean'&&state.pending===undefined,'NATIVE_PLAN_PENDING')
+    return {agent,service,active:state.active}
+  }
+
+  // Same native service as /plan. Never queue a future switch under an
+  // executing worker, and never accept the UI's optimistic mode as evidence.
+  function planMatches(sessionId,active,nativeHash) {
+    try {
+      const route=routes.get(sessionId)?.route
+      const actual=planService(sessionId)
+      if(actual.active!==active||!route||(!active&&!nativeHash))return false
+      if(nativeHash)ownerIdentity(sessionId,route,{nativeHash})
+      return true
+    } catch { return false }
+  }
+  function selectPlan(sessionId,route,active,nativeHash){
+    const {agent,service,active:before}=planService(sessionId)
+    must(typeof active==='boolean'&&(active||nativeHash),'NATIVE_SESSION_CHANGED')
+    if(nativeHash)ownerIdentity(sessionId,route,{nativeHash})
+    else must(!services().cli.inspect(sessionId)?.providerSessionId,'NATIVE_SESSION_CHANGED')
+    if(before!==active){
+      must(agent.status!=='running','SESSION_BUSY')
+      must(service.set(agent,active)==='committed','NATIVE_PLAN_NOT_COMMITTED')
+    }
+    must(planMatches(sessionId,active,nativeHash),'NATIVE_PLAN_CHANGED')
+  }
+
+  async function inspect(sessionId, requestId, binding, prompt, ownerState, workflow={}) {
     const ids = {sessionId,requestId}
     try {
       const {ctl,cli} = services()
@@ -589,6 +621,13 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
         if (cli.busy(sessionId) || get('agents')?.get(sessionId)?.session.seq !== view.state.cursor + 1)
           return {...ids,status:'running'}
         receipt.ownerState = ownerSnapshot(sessionId,view,route,ownerState,requestId)
+      }
+      if(workflow.plan!==undefined&&receipt.status==='completed'){
+        must(planMatches(sessionId,workflow.plan,workflow.nativeHash),'NATIVE_PLAN_CHANGED')
+        receipt.nativeHash=ownerIdentity(sessionId,route,{nativeHash:workflow.nativeHash},view,true)
+        const cross=get('historyImport')?.crossProvider
+        const native=cross?.supports?.(sessionId)?cross.receipt(sessionId,{rpcId:requestId}):null
+        if(native?.nativeSessionId)must(native.nativeSessionId===cli.inspect(sessionId)?.providerSessionId,'NATIVE_RECEIPT_MISMATCH')
       }
       return {...ids,...receipt}
     } catch (error) {
@@ -633,7 +672,7 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     }
   }
 
-  async function send({sessionId,requestId,prompt,binding,authorize,previousRequestId,ownerState,attachments=[]}) {
+  async function send({sessionId,requestId,prompt,binding,authorize,previousRequestId,ownerState,attachments=[],plan,nativeHash}) {
     must(own(requestId) && own(prompt), 'INVALID_PROMPT')
     if (ownerState !== undefined) {
       checkpoint(ownerState)
@@ -654,6 +693,7 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     must(sameBinding(cli.inspect(sessionId),route), 'BINDING_CHANGED')
     must(get('agents')?.get(sessionId)?.session.seq === view.state.cursor + 1, 'SESSION_CHANGED')
     if (ownerState) ownerSnapshot(sessionId,view,route,ownerState)
+    if(plan!==undefined)selectPlan(sessionId,route,plan,nativeHash)
     authorize?.()
     const result = await ctl.prompt({sessionId,requestId,mode:'queue',
       content:[{type:'text',text:prompt},...attachments],clientTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone},signal())
@@ -672,5 +712,5 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     // No asynchronous boundary between matching the live cursor and cancelling.
     return ctl.cancel({sessionId})
   }
-  return {preflight, selection, currentSelection, authority, prepare, ownerState, nameOwner, create, send, inspect, latest, idle, cancel}
+  return {preflight, selection, currentSelection, authority, prepare, planMatches, ownerState, nameOwner, create, send, inspect, latest, idle, cancel}
 }

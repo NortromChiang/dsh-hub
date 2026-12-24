@@ -7,10 +7,13 @@ import {applicable,cleared,checkFor,dispatchById,freshId,identity,inactive,mail,
   safeToFinish,taskById,taskSpec,text,verifyGraph,workerBinding,workReady} from './team-plan.mjs'
 
 import {adjustRun,changeSource,checkStop,limitOf,reached,validateAppend} from './team-changes.mjs'
+import {attachReview,decidePlan,designInfo,inPlan,planPending,propose,readOnlyTurn,requestPlan,startDesign} from './team-design.mjs'
+
 const see=d=>({id:d.id,task:d.task,worker:d.worker,phase:d.phase,session:d.sessionId,
-  binding:d.binding,check:d.check,repairOf:d.repairOf,commit:!!d.commit,result:d.result})
+  binding:d.binding,check:d.check,repairOf:d.repairOf,commit:!!d.commit,result:d.result,
+  design:designInfo(d),reviewOf:d.reviewOf,revision:d.revision,recheckOf:d.recheckOf,readOnly:readOnlyTurn(d)})
 const progress=t=>({id:t.id,title:t.title,group:t.group,status:t.status,checks:t.checks,
-  dependsOn:t.dependsOn,revision:t.revision,summary:t.summary,patch:t.patch?.commit})
+  plan:t.plan,dependsOn:t.dependsOn,revision:t.revision,summary:t.summary,patch:t.patch?.commit})
 function readResult(r,data,member){
   const d=dispatchById(r,data.dispatch??member.dispatch)
   check(d,'派工不存在')
@@ -20,7 +23,7 @@ function readResult(r,data,member){
       (own.candidate?.dispatch===d.id || own.groupTasks?.includes(d.task)||
         taskById(r,own.task).dependsOn.includes(d.task)))),'无权读取该结果')
   }
-  return see(d)
+  return {...see(d),design:d.design}
 }
 function query(r,{action,data},member,root){
   switch(action){
@@ -34,10 +37,10 @@ function query(r,{action,data},member,root){
       const flow=r.workflow&&r.skills.workflows[r.workflow]
       return {run:r.id,phase:r.phase,round:r.round,actor:lead?r.mode:d?.worker,dispatch:d?.id,
         workflow:flow?.name,instructions:flow?.text,readOnly:lead?!r.authority.coordinatorWrites:d?.readOnly,
-        ...(lead?{version:r.version,changeSource:changeSource(r),stopAfter:r.stopAfter,limits:r.limits??[],
+        ...(lead?{requirePlan:r.requirePlan,version:r.version,changeSource:changeSource(r),stopAfter:r.stopAfter,limits:r.limits??[],
           deferred:r.scopeChanges?.flatMap(c=>c.deferred.map(t=>t.id)),skills:describeSkills(r.skills),roles:r.roles,delivery:r.delivery||r.authority.delivery,
           tasks:r.tasks.map(progress),workers:r.dispatches.map(x=>({...see(x),result:undefined})),patches:r.patches}:
-          {task:d&&progress(taskById(r,d.task)),repair:d?.repair,commit:d?.commit}),
+          {task:d&&progress(taskById(r,d.task)),repair:d?.repair,commit:d?.commit,design:designInfo(d),reviewOf:d?.reviewOf}),
         messages:r.messages.filter(m=>m.to===member.session&&!m.answeredBy).slice(-10)}
     }
   }
@@ -95,19 +98,30 @@ function planDispatch(r,data,root){
   const original=(data.commit||data.repairOf)&&dispatchById(r,t.candidate?.dispatch)
   const chosen=workerBinding(r,role,data.binding??priorCheck?.binding??(original?.worker===role.name?original.binding:undefined))
   if(priorCheck)check(digest(chosen)===digest(priorCheck.binding),'复核须沿用原检查模型及档位')
+  check(data.plan===undefined||typeof data.plan==='boolean','plan 需要布尔值')
   const readOnly=role.access==='read'||data.readOnly===true
   check(readOnly||r.authority.write,'用户或当前工作区未授权写入')
   check(!r.requestFinish&&!t.patch,'任务已经交付')
   const prior=r.dispatches.filter(d=>d.task===t.id)
+  const initial=!readOnly&&!data.commit&&!data.repairOf
+  const designing=initial&&(r.requirePlan||t.plan||data.plan)
+  check(!data.plan||initial,'不能将独立检查、提交或返工改为设计派工')
+  check(!data.reviewOf||!rule&&!data.plan&&!data.repairOf&&!data.commit,'独立评议与交付检查不能混用')
+  check(!initial||!prior.some(x=>x.design&&!inactive(x)),'已有未结束的设计派工，请在原窗口继续')
   const active=r.dispatches.filter(d=>!inactive(d)&&d.phase!=='waiting')
   check(active.length<4,'最多同时安排四个协作者')
-  check(!active.some(d=>!readOnly||!d.readOnly),'写入需要独占工作树，请先等待在途任务')
+  check(!active.some(d=>!(readOnly||designing)||!readOnlyTurn(d)),'写入需要独占工作树，请先等待在途任务')
   check(!active.some(d=>d.task===t.id&&d.worker===role.name&&!role.independent),'同一协作者已有任务在途')
   check(!t.checks.some(c=>c.state==='returned'),'请先逐条裁决退回意见')
   const required=t.checks.find(c=>c.state==='repair-required')
   check(!required||data.repairOf===required.dispatch,'只允许派发已采纳的修复项')
   const d={id:freshId(),task:t.id,worker:role.name,title:role.title,goal:text(data.goal,'任务说明',16000),
     binding:chosen,readOnly,phase:'queued',createdAt:Date.now(),independent:role.independent}
+  if(designing){
+    startDesign(r,d)
+    t.plan=true
+  }
+  if(data.reviewOf)attachReview(r,d,data)
   if(data.commit===true){
     check(!readOnly&&!data.repairOf&&r.delivery&&t.candidate&&t.producer===role.name&&readyChecks(r,t),
       '未满足逐任务提交的授权、执行者或质量条件')
@@ -154,12 +168,15 @@ function planDispatch(r,data,root){
     check(!t.checks.length,'已有检查，请依据裁决派发修复')
     check(!t.producer||!flow.checks.length,'已形成候选，请先按流程检查')
   }
-  if(!role.independent&&data.fresh!==true){
+  if(!role.independent&&data.fresh!==true&&!designing){
     const existing=prior.findLast(prev=>prev.sessionId&&prev.worker===d.worker&&
       prev.phase==='completed'&&prev.readOnly===readOnly&&digest(prev.binding)===digest(d.binding))
     if(existing)d.sessionId=existing.sessionId
   }
   if(original)check(d.sessionId&&d.sessionId===original.sessionId,'提交和返工须回原开发者窗口')
+  if(original?.nativeHash)d.nativeHash=original.nativeHash
+  if(d.repairOf&&(original?.design||original?.approvedDesign))
+    d.approvedDesign=original.design?original.id:original.approvedDesign
   r.dispatches.push(d)
   t.status='running'
   const prompt=assignment(r,d)
@@ -170,7 +187,7 @@ function planDispatch(r,data,root){
 
 function workerAction(r,member,entry,action,data,root){
   const d=dispatchById(r,member.dispatch)
-  check(d&&d.id===entry.dispatchId&&d.sessionId===member.session&&d.phase==='running'&&!d.proposed&&!d.question,
+  check(d&&d.id===entry.dispatchId&&d.sessionId===member.session&&d.phase==='running'&&!d.proposed&&!d.question&&!planPending(d),
     '该派工无法再提交结果')
   if(action==='send')return {message:mail(r,'progress',member.session,r.owner,data.text,{wake:false,dispatch:d.id}).id}
   if(action==='ask'||action==='report_blocker'){
@@ -179,6 +196,9 @@ function workerAction(r,member,entry,action,data,root){
     d.question=msg.id
     return {question:msg.id,wait:true}
   }
+  if(action==='submit_plan')return propose(d,entry,data)
+  if(action==='request_plan')return requestPlan(d,entry,data)
+  check(!inPlan(d)&&!entry.plan,'设计期间只允许读取、协作请示和 submit_plan')
   if(action==='submit_patch'){
     check(d.commit&&r.authority.delivery===d.commit.branch&&!d.readOnly,'无权提交补丁')
     d.proof=submitPatch(root,d.commit)
@@ -270,6 +290,7 @@ function coordinatorAction(r,action,data,root){
         const spec=taskSpec({...t,...data,id:t.id})
         check(!r.scopeChanges?.length||spec.group===t.group&&spec.counted===t.counted&&
           digest(spec.dependsOn)===digest(t.dependsOn),'已限定目标和依赖，请保持检查范围')
+        check(!t.plan||spec.plan,'不能移除已指定的受控设计')
         if(spec.group!==t.group)validateAppend(r,spec)
         Object.assign(t,spec)
         verifyGraph(r)
@@ -277,11 +298,16 @@ function coordinatorAction(r,action,data,root){
       return progress(t)
     }
     case 'dispatch':return planDispatch(r,data,root)
+    case 'decide_plan':return decidePlan(r,data)
     case 'record_decision':return decide(r,data)
     case 'recover_worker':{
       const d=dispatchById(r,data.dispatch)
       check(d?.phase==='failed'&&d.sessionId&&d.recoveries!==1,'只可对已核实结束的失败派工恢复一次')
       const t=taskById(r,d.task)
+      if(d.reviewOf){
+        const source=dispatchById(r,d.reviewOf)
+        check(source?.design?.state==='approval'&&designInfo(source).revision===d.revision,'该版设计已经关闭')
+      }
       check(!t.patch&&!r.dispatches.some(x=>!inactive(x)&&(!d.readOnly||!x.readOnly||x.task===d.task)),
         '请核对已完成交付和在途工作')
       d.phase='queued'
@@ -290,10 +316,13 @@ function coordinatorAction(r,action,data,root){
       delete d.reason
       delete d.endedAt
       delete d.proposed
+      delete d.submission
+      delete d.redesign
       delete d.question
       t.status='running'
       if(d.check)checkFor(r,d).state='running'
       const prompt=['恢复原派工 · '+d.id,'请先核对本窗口已有工作、当前文件和提交，不得重复执行已完成的副作用。',
+        inPlan(d)?'继续原生只读 Plan，核对后补交 submit_plan 或请示。':
         '已执行提交时用 submit_patch 核实相同提交。仅补足未完成工作并调用 complete 报告结果。',
         '前次中断原因 '+d.previousIssue].join('\n')
       makeDelivery(r,{kind:'recovery',sessionId:d.sessionId,dispatchId:d.id,prompt,binding:d.binding})
@@ -302,7 +331,7 @@ function coordinatorAction(r,action,data,root){
     case 'reply':{
       const q=r.messages.find(m=>m.id===data.question&&m.to===r.owner)
       const d=dispatchById(r,q?.dispatch)
-      check(q&&!q.answeredBy&&d?.question===q.id&&d.phase==='waiting','没有对应的未决问题')
+      check(q&&q.kind!=='plan'&&!q.answeredBy&&d?.question===q.id&&d.phase==='waiting','没有对应的未决问题')
       const answer=mail(r,'reply',r.owner,d.sessionId,data.text,{question:q.id,dispatch:d.id})
       q.answeredBy=answer.id
       q.state='answered'
@@ -315,7 +344,7 @@ function coordinatorAction(r,action,data,root){
       const d=dispatchById(r,data.dispatch)
       check(d?.sessionId&&!inactive(d)&&!d.question,'请选择尚在执行的协作者，问题请用 reply 答复')
       check(!d.commit,'提交派工只能提交已确认的候选，不能追加要求')
-      check(!d.proposed,'协作者已上报结果，请先等待本次回复结束')
+      check(!d.proposed&&!planPending(d),'协作者已上报结果，请先等待本次回复结束')
       return {message:mail(r,'note',r.owner,d.sessionId,data.text,{dispatch:d.id}).id,queued:true}
     }
     case 'finish':{
@@ -355,6 +384,7 @@ export function invokeAction(book,root,session,expected,{action,data}) {
   const known=run.requests.find(x=>x.key===key)
   if(known){check(known.hash===digest(data),'同一请求标识的参数已变化');return known.value}
   const event={type:action,session,task:data.task??data.id,dispatch:member.dispatch}
+  if(action==='decide_plan')Object.assign(event,{decision:data.decision,revision:data.revision})
   return book.edit(expected,run.version,event,r=>{
     check(!r.requestFinish||r.stopReached&&action==='finish'&&member.kind==='owner'&&!r.summary,'已在等待本轮原生回复结束')
     let value

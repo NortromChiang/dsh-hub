@@ -1,4 +1,5 @@
 import {check} from './plan.mjs'
+import {inPlan,readOnlyTurn} from './team-design.mjs'
 import {pending,terminal} from './team-journal.mjs'
 import {dispatchById,inactive} from './team-plan.mjs'
 import {acknowledge,batch,claimable,markUnknown,openLease,settle} from './team-mailbox.mjs'
@@ -21,12 +22,12 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
     if(other.some(x=>x.sessionId&&x.sessionId===o.sessionId))return false
     if(d){
       if(other.filter(x=>x.dispatchId).length>=4)return false
-      if(other.some(x=>x.write||!d.readOnly))return false
+      if(other.some(x=>x.write||!readOnlyTurn(d)))return false
     }
     return true
   }
   function canWrite(r,o) {
-    if(o.dispatchId)return !dispatchById(r,o.dispatchId).readOnly
+    if(o.dispatchId)return !readOnlyTurn(dispatchById(r,o.dispatchId))
     return r.authority.coordinatorWrites&&!leases().some(x=>x.id!==o.id)
   }
   function permitted(o) {
@@ -126,6 +127,12 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
           delete job.manual
           book.bindingFor(next,session,{kind:'worker',dispatch:job.id})
         }
+        if(job?.design||job?.nativeHash){
+          entry.plan=inPlan(job)
+          entry.nativeHash=job.nativeHash
+          check(entry.plan||entry.nativeHash,'同一原生线程尚未核实')
+          check(typeof driver.planMatches==='function','本机未提供原生 Plan 协作能力')
+        }
         entry.write=canWrite(next,entry)
         entry.phase='sending'
         entry.startedAt=Date.now()
@@ -137,7 +144,13 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
       bind(session)
       await driver.send({sessionId:session,requestId:key,prompt:delivery.prompt,binding:delivery.binding,
         attachments:delivery.attachments,previousRequestId:delivery.previousRequestId,
-        authorize(){permitted(delivery);attempted=true}})
+        plan:delivery.plan,nativeHash:delivery.nativeHash,
+        authorize(){
+          permitted(delivery)
+          if(delivery.plan!==undefined)check(driver.planMatches(session,delivery.plan,delivery.nativeHash),
+            '派工模式或原生会话不符')
+          attempted=true
+        }})
       edit(id,'accepted',next=>{
         const entry=itemById(next,key)
         if(entry.phase==='sending')entry.phase='sent'
@@ -157,7 +170,11 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
     let result
     try{
       check(member(session),'会话所属项目已变化')
-      result=await driver.inspect(session,key,o.binding,o.attachments?.length||o.observed?undefined:o.prompt)
+      result=await driver.inspect(session,key,o.binding,o.attachments?.length||o.observed?undefined:o.prompt,
+        undefined,{explicit,plan:o.plan,nativeHash:o.nativeHash})
+      if(o.plan!==undefined&&result.status==='completed')check(result.nativeHash&&
+        (!o.nativeHash||result.nativeHash===o.nativeHash)&&driver.planMatches(session,o.plan,result.nativeHash),
+        '不能核实原生 Plan 或同一执行线程')
     }catch(e){result={status:'unknown',code:issue(e)}}
     if(stopped)return
     r=book.read(id)
@@ -192,6 +209,11 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
         entry.endedAt=Date.now()
         if(next.phase==='stopping'&&!next.outbox.some(pending))next.phase='cancelled'
         return
+      }
+      if(entry.plan!==undefined&&result.status==='completed'){
+        const job=dispatchById(next,entry.dispatchId)
+        job.nativeHash=entry.nativeHash=result.nativeHash
+        entry.modeVerified=true
       }
       settle(next,entry,result)
     },{session,request:key,status:result.status})

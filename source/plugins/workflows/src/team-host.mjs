@@ -66,6 +66,12 @@ export function teamHost(ctx,engines){
         const chosen=agent.model.current()
         const provider=scope.adapterId==='dsh'?'deepseek-account':'codingns-cli-'+scope.adapterId
         check(scope.active&&chosen?.provider===provider,'本轮原生路由与工作流不一致')
+        if(scope.plan!==undefined){
+          const service=agent.ctx?.get?.('planMode')??ctx.get('planMode')
+          const state=service?.get?.(agent)
+          check(state?.active===scope.plan&&state.pending===undefined&&(!scope.plan||scope.readOnly),
+            '原生 Plan 已变更或权限不符')
+        }
         if(scope.adapterId==='dsh'){
           const definition=installed.get(id)
           check(system?.section&&definition?.agent===agent,'原生协作工具未安装，请重新打开此会话')
