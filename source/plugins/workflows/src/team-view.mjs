@@ -12,6 +12,7 @@ function projectDesign(r,d){
   if(!inactive(d)){
     if(d.phase==='waiting')status=state==='approval'?'awaiting-decision':'question'
     else if(current?.phase==='unknown')status='unknown'
+    else if(r.phase==='blocked'&&current?.phase==='queued'&&current.reason)status='blocked'
     else if(planPending(d))status='finishing'
     else if(verified)status=state==='approved'?'implementing':state==='revising'?'revising':'designing'
     else status=state==='approved'?'approved':'preparing'
@@ -25,8 +26,11 @@ function projectDesign(r,d){
 function projectWorker(r,d){
   const {id,task,worker,title,goal,phase,sessionId,binding,check,repairOf,commit,result,
     question,reason,createdAt,endedAt,reviewOf,revision,recheckOf}=d
+  const design=projectDesign(r,d)
+  // Approval alone does not release a running or still queued native Plan.
+  const restricted=!!design?.status&&design.status!=='implementing'
   return {id,task,worker,title,goal,phase,sessionId,binding,check,repairOf,commit:!!commit,
-    readOnly:d.readOnly||!!d.commit||inPlan(d),reviewOf,revision,recheckOf,design:projectDesign(r,d),
+    readOnly:d.readOnly||!!d.commit||inPlan(d)||restricted,reviewOf,revision,recheckOf,design,
     question,reason,createdAt,endedAt,result:result&&{summary:result.summary,evidence:result.evidence,
       verdict:result.verdict,findings:result.findings,patch:result.patch?.commit}}
 }

@@ -1533,9 +1533,14 @@
           const worker=run.dispatches?.find(d=>d.id===binding.dispatch)
           const name=worker?.title||run.title||modes[run.mode]
           const state=offline?'未同步':nativeWaitLabel(run,sessionId)||(worker?workerState(worker):phaseOf(run.phase))
-          return h('button',{type:'button',title:'打开工作流 · 第 '+run.round+' 轮 · '+state,
+          const restricted=!offline&&!closed(run)&&(worker?!['completed','cancelled','failed'].includes(worker.phase)&&
+            (worker.commit||worker.readOnly):run.mode==='dispatcher')
+          const limit=restricted?(worker?.commit?'仅限指定补丁':worker?.design?.mode==='plan'?'Plan 只读':'本轮只读'):''
+          const hint=limit?'。本次工作流'+(worker?.commit?'仅允许提交已核对的补丁。':'仅限读取项目，窗口的基础权限设置保持不变。'):''
+          return h('button',{type:'button',title:'打开工作流 · 第 '+run.round+' 轮 · '+state+hint,
+            'aria-label':name+' · '+state,'aria-description':limit||undefined,
             onClick:()=>show(sessionId),style:{...actionStyle,border:0,whiteSpace:'nowrap',color:accent}},
-            name+' · '+state)
+            name+' · '+state,limit&&h('span',{style:{marginInlineStart:5,fontWeight:600}},limit))
         }
         function Control({route,view}){
           const {run:r,busy,offline}=view
@@ -1651,7 +1656,12 @@
                 c.limits?.map(x=>block(x.target+' · '+x.rule+' 返工上限 '+x.repairs+' 次',x.rule+x.target))))),
             !owner&&tool('打开主控对话',()=>jump(route,r.owner),false,true),
             owner&&!historical&&h(Control,{route,view}),
-            r.reason&&block(r.reason),
+            r.reason&&block(({__proto__:null,NATIVE_PLAN_UNAVAILABLE:'当前角色的原生 Plan 服务不可用，未发送任务。请检查角色预设后继续。',
+              NATIVE_PLAN_PENDING:'原生模式切换尚未结束。请等待会话空闲后继续。',
+              NATIVE_PLAN_NOT_COMMITTED:'原生模式切换没有生效，任务已暂停。',
+              NATIVE_PLAN_CHANGED:'原生模式与本轮要求不一致，请先核对角色窗口。',
+              WORKFLOW_PLAN_ADAPTER_REQUIRED:'当前订阅插件不支持工作流中的原生 Plan，请核对安装版本。',
+              NATIVE_SESSION_CHANGED:'无法确认原生会话是否延续，已暂停派发。'})[r.reason]||r.reason),
             !historical&&r.outbox.filter(o=>o.phase==='sent'&&o.input).map(o=>{
               const job=r.dispatches.find(d=>d.id===o.dispatchId)
               const name=job?job.task+' · '+job.title:r.title

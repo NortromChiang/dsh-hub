@@ -747,6 +747,9 @@ for(const problem of ['mode','binding','permission'])test('no switch to implemen
   h.submit('原方案')
   await h.end(s)
   h.decide(1)
+  const queued=(await h.run()).dispatches[0]
+  assert.equal(queued.design.status,'approved')
+  assert.equal(queued.readOnly,true)
   if(problem==='mode')h.driver.badPlan=true
   if(problem==='binding')h.sessions.get(s).thread='other'
   if(problem==='permission')h.driver.revoked=s
@@ -754,6 +757,8 @@ for(const problem of ['mode','binding','permission'])test('no switch to implemen
   const run=await h.run()
   assert.equal(run.phase,'blocked')
   assert.equal(h.sends.length,before+1)
+  assert.equal(run.dispatches[0].design.status,'blocked')
+  assert.equal(run.dispatches[0].readOnly,true)
   assert.equal(h.scope(s).active,false)
   assert.equal(run.tasks[0].revision,0)
 })

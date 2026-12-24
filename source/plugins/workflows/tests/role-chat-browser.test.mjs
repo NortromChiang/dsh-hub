@@ -318,13 +318,15 @@ test('rc.4 submit machine and composer chain • native input ownership, draft r
     assert.equal(await native.isVisible(),true)
   }
   let version=10
-  for(const [status,label] of [['preparing','设计排队中'],['designing','设计中'],['awaiting-decision','等待总师审批'],
+  for(const [status,label] of [['preparing','设计排队中'],['blocked','受阻'],['designing','设计中'],['awaiting-decision','等待总师审批'],
     ['revising','设计修改中'],['approved','已批准待实施'],['implementing','实施中']]){
     await page.evaluate(values=>window.designState(...values),[status,++version])
     await page.getByText('1. 设计开发 · '+label,{exact:true}).waitFor()
     assert.equal(await page.getByRole('button',{name:'设计开发 · '+label,exact:true}).count(),1)
     assert.equal(await native.isVisible(),true)
     assert.equal(await page.getByText('原生 Plan · 只读',{exact:true}).count(),Number(['designing','revising'].includes(status)))
+    assert.equal(await page.getByRole('button',{name:'设计开发 · '+label,exact:true}).getByText('Plan 只读',{exact:true}).count(),
+      Number(['designing','revising'].includes(status)))
   }
   await page.getByText('方案第 1 版 · 已退回 · 独立评议 1 份',{exact:true}).click()
   await page.getByText('兼容此前的数据格式',{exact:true}).waitFor()
