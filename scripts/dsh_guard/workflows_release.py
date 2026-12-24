@@ -36,6 +36,8 @@ TEAM_TESTS = {'tests/'+name+'.test.mjs' for name in (
     'collaboration-bridge', 'project', 'skills', 'team-actions', 'team-host', 'team-engine',
     'team-journal', 'role-chat-browser', 'ui-browser',
 )}
+PLAN_RUNTIME = {'src/team-changes.mjs', 'src/team-design.mjs', 'skills/workers/design-reviewer/SKILL.md',
+                'tests/native-driver.test.mjs'}
 FORMAT = 'dsh-workflows-candidate-v1'
 HERE = Path(__file__).resolve()
 HUB = next((p for p in HERE.parents if (p / 'source/plugins').is_dir()), None)
@@ -92,7 +94,9 @@ def inspect_source(src):
             re.fullmatch(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?', pkg['version']),
             'Unexpected package identity')
     if int(pkg['version'].split('.')[0]) >= 1:
-        missing = (TEAM_RUNTIME | TEAM_TESTS) - tree.keys()
+        version = tuple(map(int, pkg['version'].split('.')[:2]))
+        required = TEAM_RUNTIME | TEAM_TESTS | (PLAN_RUNTIME if version >= (1, 1) else set())
+        missing = required - tree.keys()
         require(not missing, f'Missing collaboration files: {sorted(missing)}')
     require(pkg['main'] == pkg['exports']['.'] == ENTRY['main'] and
             pkg['exports']['./client'] == ENTRY['client'] and

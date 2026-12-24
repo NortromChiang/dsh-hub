@@ -59,7 +59,8 @@ export function apply(ctx){
       if(p?.action==='workflows/health'){
         for(const item of config.workspaces)if(item.workspaceId)attach(ctx.workspaceRegistry.get(item.workspaceId))
         const models=ctx.get?.('codingNsSessionModels')
-        return json(200,{version,workflowTools:!!services&&models?.workflowTools===1,sessionModels:models?.version===1&&typeof models.select==='function'&&typeof models.track==='function',execution:config.workspaces[0]?.execution,
+        return json(200,{version,workflowTools:!!services&&models?.workflowTools===1,
+          workflowPlan:!!services&&models?.workflowTools===1&&models?.workflowPlan===1,sessionModels:models?.version===1&&typeof models.select==='function'&&typeof models.track==='function',execution:config.workspaces[0]?.execution,
           workspaces:[...engines.values()].map(engine=>engine.health?.()).filter(Boolean)})
       }
       check(allowed.has(p?.action)&&typeof p.workspaceId==='string'&&typeof p.sessionId==='string','无效操作')

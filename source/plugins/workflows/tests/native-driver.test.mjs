@@ -884,6 +884,7 @@ test('worker access is capped by both native controls and CLI choice, never rais
 })
 
 function withPlan(f){
+  f.services.codingNsSessionModels.workflowPlan=1
   const mode={active:false}
   f.agent.ctx={get:name=>name!=='planMode'?undefined:{
     get:a=>{assert.equal(a,f.agent);return {...mode}},
@@ -949,6 +950,9 @@ test('missing Plan controller, a queued mode switch and unverified native sessio
   await assert.rejects(send(),/NATIVE_PLAN_NOT_COMMITTED/u)
   assert.ok(!f.calls.includes('prompt'))
   state.ignore=false
+  f.services.codingNsSessionModels.workflowPlan=undefined
+  await assert.rejects(send(),/WORKFLOW_PLAN_ADAPTER_REQUIRED/u)
+  f.services.codingNsSessionModels.workflowPlan=1
   await send()
   f.begin()
   f.answer()

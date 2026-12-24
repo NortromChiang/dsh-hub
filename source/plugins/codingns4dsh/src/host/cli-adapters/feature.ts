@@ -636,6 +636,7 @@ export function createCliAdaptersFeature(options: {
           // project generation; recheck exact native workspace membership here.
           version: 1,
           workflowTools: 1,
+          workflowPlan: 1,
           track: (sessionId: string) => registry.trackScopedSelection(sessionId),
           async select({ workspaceId, workspacePath, sessionId, adapterId, modelId, effortId }: OwnerSessionModelChoice,
             authorize?: () => void) {

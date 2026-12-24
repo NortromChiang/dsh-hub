@@ -624,6 +624,7 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
   }
   function selectPlan(sessionId,route,active,nativeHash){
     const {agent,service,active:before}=planService(sessionId)
+    if(route.adapterId!=='dsh')must(services().models.workflowPlan===1,'WORKFLOW_PLAN_ADAPTER_REQUIRED')
     must(typeof active==='boolean'&&(active||nativeHash),'NATIVE_SESSION_CHANGED')
     if(nativeHash)ownerIdentity(sessionId,route,{nativeHash})
     else must(!services().cli.inspect(sessionId)?.providerSessionId,'NATIVE_SESSION_CHANGED')

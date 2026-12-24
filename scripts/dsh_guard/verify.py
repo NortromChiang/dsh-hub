@@ -133,6 +133,8 @@ def workflow_bundle(manifest):
     if int(version.split('.')[0]) >= 1:
         ux=re.search(r'\.ux\.(\d+)$',profiles['mac'][CODING]['version'])
         check(ux and int(ux[1])>=30,'Collaboration requires scoped subscription tools')
+        if tuple(map(int,version.split('.')[:2])) >= (1,1):
+            check(int(ux[1])>=31,'Native Plan requires the scoped workflow Plan adapter')
     return spec
 
 def verify_bundles(manifest):

@@ -32,6 +32,7 @@ data/build/dist/host/auth-session.js
 data/build/dist/host/features/auth.js
 data/build/dist/shared/contracts/auth.js
 data/build/dist/host/cli-adapters/automatic-turn.js
+data/build/dist/host/cli-adapters/workflow-turn.js
 data/build/dist/host/cli-adapters/ordinary-goal.js
 data/build/dist/host/cli-adapters/background-turn-delivery.js
 data/build/dist/host/cli-adapters/background-turn.js
@@ -676,8 +677,10 @@ data/build/dist/shared/contracts/auth.d.ts.map
 data/build/dist/host/features/auth.js.map
 data/build/dist/shared/contracts/auth.js.map
 data/build/dist/host/cli-adapters/automatic-turn.d.ts.map
+data/build/dist/host/cli-adapters/workflow-turn.d.ts.map
 data/build/dist/host/cli-adapters/ordinary-goal.d.ts.map
 data/build/dist/host/cli-adapters/automatic-turn.js.map
+data/build/dist/host/cli-adapters/workflow-turn.js.map
 data/build/dist/host/cli-adapters/ordinary-goal.js.map
 data/build/dist/host/cli-adapters/background-turn-delivery.d.ts.map
 data/build/dist/host/cli-adapters/background-turn-delivery.js.map
@@ -1886,6 +1889,7 @@ data/build/dist/host/auth-session.d.ts
 data/build/dist/host/features/auth.d.ts
 data/build/dist/shared/contracts/auth.d.ts
 data/build/dist/host/cli-adapters/automatic-turn.d.ts
+data/build/dist/host/cli-adapters/workflow-turn.d.ts
 data/build/dist/host/cli-adapters/ordinary-goal.d.ts
 data/build/dist/host/cli-adapters/background-turn-delivery.d.ts
 data/build/dist/host/cli-adapters/background-turn.d.ts

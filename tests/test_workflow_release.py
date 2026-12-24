@@ -19,6 +19,9 @@ def packages(ux=30, version='1.0.0'):
 class CollaborationRelease(unittest.TestCase):
     def test_rejects_an_incomplete_pair_and_accepts_the_original_rollback(self):
         self.assertEqual(verify.workflow_bundle(packages())['version'], '1.0.0')
+        self.assertEqual(verify.workflow_bundle(packages(31, '1.1.0'))['version'], '1.1.0')
+        with self.assertRaisesRegex(RuntimeError, 'workflow Plan adapter'):
+            verify.workflow_bundle(packages(30, '1.1.0'))
         self.assertEqual(verify.workflow_bundle(packages(29, '0.3.2'))['version'], '0.3.2')
         with self.assertRaisesRegex(RuntimeError, 'scoped subscription tools'):
             verify.workflow_bundle(packages(29))
@@ -30,7 +33,7 @@ class CollaborationRelease(unittest.TestCase):
     def test_roles_and_bridge_modules_and_tests_are_required(self):
         root = ROOT/'source/plugins/workflows'
         _, tree = release.inspect_source(root)
-        for path in release.TEAM_RUNTIME | release.TEAM_TESTS:
+        for path in release.TEAM_RUNTIME | release.TEAM_TESTS | release.PLAN_RUNTIME:
             with self.subTest(path=path), patch.object(release, 'files', return_value={k:v for k,v in tree.items() if k != path}):
                 with self.assertRaisesRegex(ValueError, 'Missing collaboration files'):
                     release.inspect_source(root)
@@ -44,6 +47,13 @@ class CollaborationRelease(unittest.TestCase):
             mac.validate_services(report)
             del report['services'][1]['workflowTools']
             with self.assertRaisesRegex(RuntimeError, 'workflow-tools-unavailable'):
+                mac.validate_services(report)
+        for item in report['services']:
+            item.update(version='1.1.0', workflowTools=True, workflowPlan=True)
+        with patch.object(mac, 'manifest', return_value=packages(31, '1.1.0')):
+            mac.validate_services(report)
+            del report['services'][0]['workflowPlan']
+            with self.assertRaisesRegex(RuntimeError, 'workflow-plan-unavailable'):
                 mac.validate_services(report)
         for item in report['services']:
             item.update(version='0.3.2')
