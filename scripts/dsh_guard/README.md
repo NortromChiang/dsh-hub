@@ -39,6 +39,8 @@ python3 -B "$guard/replay.py" --fleet
 
 在隔离项目的空白主会话中选中 `/workflow` 标签，检查模式选择和取消。编辑或取消时不派工。首轮直接发送后核实主会话身份，完成后用无前缀指令在同一原生线程续派。分轮回读原文、角色模型、文件和回执，确认本轮提交授权和临时选模不会自动延续。
 
+Workflows 1.1 起需配套 Codingns4DSH UX31 或兼容更新版本。核对 `workflows/health` 的 `workflowPlan`。在隔离环境演练原生 Plan、退回改稿和同线程批准实施，验证协作工具能使用、写操作被拒绝。再验证调整范围及返工上限、独立复核、从后台恢复和线程不符时的保护。适配器声明只能证明可用性，实际执行仍要查原生日志。
+
 检查两个本地工作区和每个远端项目的授权 `workflows/health`，确认登记的工作区一致，执行模式为 `native` 且 `sessionModels`、`workflowTools` 均为真。用 `workflows/team` 的 `includeSkills` 和 `workflows/preview` 核对角色权限、流程摘要、订阅、模型和强度。正式预设缺失时应明确提示，不能自动改用默认值。
 
 按[协作验收清单](../../docs/design/universal-workflows/acceptance.md)区分总师直接写入、调度员只读与委派、中途请示和独立检查。模拟一项一提交时，逐项复核开发者最终说明、变更集、分支和父链。恢复前检查未决请求及原生回执，确认没有重复派工或重复提交。
