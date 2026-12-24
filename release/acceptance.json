@@ -13,17 +13,18 @@
   "runtimeSha256": "5e0ca30a34548a01a9c8cbb0203a957ffd1d36269a93996251d4c2aecaca2a54",
   "runtimeLockSha256": "31100435f87bc399ee9d62f313d317f0eec3cee68893b83c227c030503937cda",
   "macSha256": "f471d98b2b1568e134fe593510e8d3cbec0d26621ceae6a47c7ccdd09ecdfef2",
-  "status": "verified-with-limitations",
-  "release": "workflows-1.0.0",
+  "status": "candidate",
+  "release": "workflows-1.0.4",
   "dates": [
     "2026-12-24"
   ],
-  "sourceCommit": "af845c5a9e33e5f348ceb62e240eef7a9f953834",
-  "manifestSha256": "d9428097ceb46738cd9b6fdb7d3c23b22c6fda629308a0d0a2e809924ed97062",
-  "packageSetSha256": "4d9faa311fee07ba2ce669c033a7e5b4d3b73cc03e7c11cb09658c53e1e62161",
+  "sourceCommit": "2d59d0a368a408939abf455329ba0dd2651d426d",
+  "manifestSha256": "04173f5de628e882c190011195d8547af9e4d5a6cf6d4139afd37a1fb90713f3",
+  "packageSetSha256": "8219abbd7dcdfdea2cee1b2a51d3f9528e262661375640cb4a3475cf54894afc",
   "tests": {
-    "workflowTests": 258,
+    "workflowTests": 271,
     "rebuiltPackages": 9,
+    "unchangedPackages": 8,
     "codingns": 105,
     "runtime": {
       "linuxRuntime": {
@@ -51,36 +52,100 @@
         "todo": 0
       }
     },
+    "linuxPlanSupplement": {
+      "platform": "linux-arm64",
+      "node": "24.21.0",
+      "tests": 4,
+      "passed": 4,
+      "skipped": 0,
+      "isolated": true
+    },
     "isolatedNative": {
       "finalArchive": {
-        "directTurns": 2
-      },
-      "sameExecutableFiles": {
-        "fiveTaskTurns": 35,
-        "windows": 13,
-        "taskReviews": 5,
-        "stageChecks": 2,
-        "localCommits": 5,
-        "dispatcherReadOnly": true
-      },
-      "developmentSnapshots": {
-        "mixedTurns": 16,
-        "customRoleTurns": 5,
-        "arbitrationTurns": 13,
+        "turns": 19,
+        "userRounds": 1,
+        "exactBranch": true,
+        "prefixUnchanged": true,
+        "windows": 6,
         "reviewRepairs": 1,
-        "stageRepairs": 1
+        "stageRepairs": 1,
+        "reviewAccepted": 1,
+        "reviewRejected": 1,
+        "stageAccepted": 1,
+        "localCommits": 2,
+        "originalDeveloper": true,
+        "originalThreads": true,
+        "groupScope": 2,
+        "archivedGroupView": true
+      },
+      "followup": {
+        "turns": 4,
+        "userRounds": 2,
+        "previousRoundUnchanged": true,
+        "workerReadOnly": true,
+        "oneResult": true,
+        "noExtraDispatch": true,
+        "completionCalls": 2,
+        "originalOwnerThread": true,
+        "defaultRoles": true,
+        "priorGrantCleared": true,
+        "originalWorkerThread": true,
+        "headUnchanged": true,
+        "changedWorkflow": true,
+        "noteDelivered": true,
+        "acknowledgedCompletion": true,
+        "priorCommitsRecalled": true,
+        "dismissalRecalled": true,
+        "newIdentifier": true
+      },
+      "busyWorker": {
+        "version": "1.0.4",
+        "turns": 6,
+        "windows": 2,
+        "sameThread": true,
+        "jobs": 1,
+        "readOnly": true,
+        "noteBeforeAsk": true,
+        "answerFirst": true,
+        "oneWake": true,
+        "oneResult": true,
+        "verifiedSummary": true,
+        "fixtureUntouched": true
+      },
+      "priorBranchTrial": {
+        "version": "1.0.2",
+        "turns": 13,
+        "userRounds": 1,
+        "exactBranch": true,
+        "prefixUnchanged": true,
+        "windows": 4,
+        "reviewRepairs": 1,
+        "stageRepairs": 1,
+        "reviewAccepted": 1,
+        "reviewRejected": 1,
+        "stageAccepted": 1,
+        "localCommits": 1,
+        "originalDeveloper": true,
+        "originalThreads": true
+      },
+      "priorUITrial": {
+        "version": "1.0.1",
+        "turns": 14,
+        "userRounds": 2,
+        "followupFromContext": true,
+        "noInheritedGrant": true,
+        "windows": 4,
+        "reviewRepairs": 1,
+        "stageRepairs": 1,
+        "reviewAccepted": 1,
+        "reviewRejected": 1,
+        "stageAccepted": 1,
+        "localCommits": 1,
+        "originalDeveloper": true,
+        "originalThreads": true,
+        "workerVerdicts": true,
+        "reopenedReview": true
       }
-    },
-    "extendedRegression": {
-      "originalFailures": 13,
-      "candidateFailures": 13,
-      "sameFailureSignatures": true,
-      "skipped": 32
-    },
-    "linuxInstalled": {
-      "hosts": 6,
-      "workspaces": 18,
-      "rolePreviews": 108
     }
   },
   "mac": {
@@ -92,22 +157,6 @@
       "agy": {
         "version": "1.6.0"
       }
-    },
-    "installedHost": {
-      "signatureVerified": true,
-      "executableSha256": "48d788d269d9e3b077f08e9c688c7168081aa51aff0cdfa453558b2ede196902",
-      "asarSha256": "bc349f7148dc57bac364650196fb4d1a117bffa0eba4f0df2288e17bf28560e4"
-    },
-    "desktop": {
-      "localWorkspaces": 2,
-      "normalRestarts": 2,
-      "versionSwitches": 1,
-      "packages": 6,
-      "activeSchedules": 0,
-      "journalsVerified": 2,
-      "isolatedChecks": 2,
-      "pluginPageRunning": true,
-      "allFilesByteExact": true
     }
   },
   "linux": {
@@ -120,20 +169,6 @@
         "agy": {
           "version": "1.6.3"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListTeamSkillsVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "rolePreviews": 18,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r2": {
@@ -145,20 +180,6 @@
         "agy": {
           "version": "1.6.3"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListTeamSkillsVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "rolePreviews": 18,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r3": {
@@ -170,20 +191,6 @@
         "agy": {
           "version": "1.6.3"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListTeamSkillsVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "rolePreviews": 18,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r4": {
@@ -195,20 +202,6 @@
         "agy": {
           "version": "1.6.3"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListTeamSkillsVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "rolePreviews": 18,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r5": {
@@ -220,20 +213,6 @@
         "agy": {
           "version": "1.6.3"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListTeamSkillsVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "rolePreviews": 18,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     },
     "r6": {
@@ -245,30 +224,10 @@
         "agy": {
           "version": "1.6.3"
         }
-      },
-      "validation": {
-        "workspaceHealth": 3,
-        "verifiedPackages": 5,
-        "commandTests": 14,
-        "workspaceListTeamSkillsVerified": 3,
-        "workspaceLedgerUnchanged": true,
-        "rolePreviews": 18,
-        "idleBefore": true,
-        "unsettledAfter": 0,
-        "historySearch": true,
-        "unchangedPreset": true,
-        "confirmedCatalogReadsPerAdapter": 2,
-        "servedClientMatches": true
       }
     }
   },
   "limitations": [
-    "Production desktop activation was observed on the installed plugin page and by a journal audit. Signed API startup checks used a separate private profile.",
-    "The first normal desktop quit reopened the prior version before activation. A second idle check, backup and normal quit preceded the single version switch.",
-    "An isolated Web trial supplied no macOS banner receipt. Physical phone display was not tested.",
-    "The supplementary upstream suite kept the same 13 pre-existing failures and 32 skips. The focused workflow, adapter and required Host checks passed.",
-    "The independent AGY text-search probe obtained no eligible samples on six Hosts. AGY ACP and live catalog checks passed.",
-    "The project exercise is recorded independently of the package rollout."
-  ],
-  "macSha256Source": "Previously pinned Host archive. Installed signed executable and ASAR independently measured before and after activation."
+    "Candidate. Verification pending. Previous acceptance in notes/workflows-1.0.0.json."
+  ]
 }
