@@ -1,3 +1,4 @@
+import { assertWorkflowTurn } from './workflow-turn.js'
 import { spawn, spawnSync, type SpawnOptions } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
@@ -41,14 +42,15 @@ export function antigravityPlanServerName(sessionId: string): string {
   return `dsp_${createHash('sha256').update(sessionId).digest('hex').slice(0, 16)}`
 }
 
-function antigravityPlanPrompt(prompt: string, serverName: string, plan: boolean): string {
+function antigravityPlanPrompt(prompt: string, serverName: string, plan: boolean, managed = false): string {
   const example = { ServerName: serverName, ToolName: PLAN_READONLY_TOOL, Arguments: { command: 'pwd && ls' } }
   return [
     `${plan ? '本轮处于只读计划模式。' : '本轮具有只读权限。'}需要调查工作区时，直接调用原生工具 call_mcp_tool，并传入如下参数：`,
     JSON.stringify(example),
     "在 Arguments.command 中按需使用 pwd、ls [-a] [相对目录]、grep -R -l -F '字面文本' 相对目录、cat 相对文件、大文件用 sed -n '1,120p' 相对文件 分段读取、超长单行用 read_bytes 相对文件 0 4096（偏移量从 0 起，长度按字节）、git status、git status --short、git log --oneline -n N、git diff、git show HEAD、echo '标题'。",
     '从已知目录逐层执行 ls，或用 grep 在限定目录中只查找匹配文件的路径。可以用 && 合并最多 8 条查询。不要用终端、run_command 或 shell 管道，也无需读取 MCP 的配置、说明文件或工具定义。',
-    plan ? '调查完成后给出计划，等待用户确认。' : '调查完成后回答用户。',
+    managed ? '调查后调用工作流的 submit_plan 将完整方案交给主控，等待审批。不要请求退出计划模式。' :
+      plan ? '调查完成后给出计划，等待用户确认。' : '调查完成后回答用户。',
     '',
     prompt,
   ].join('\n')
@@ -390,6 +392,7 @@ export class AntigravityDriver extends StandardStreamDriver implements CodingNsC
   }
 
   async *executeTurn(input: CodingNsCliTurnInput): AsyncIterable<CodingNsAgentEvent> {
+    assertWorkflowTurn(input, this.subscriptionOnly)
     if (this.subscriptionOnly) input.onNativeReceipt?.({ kind: 'preparing' })
     if (input.sideSnapshot === true && (input.providerSessionId !== undefined || input.forkSession === true)) {
       throw new Error('Antigravity 侧聊快照必须使用独立的原生会话。')
@@ -521,7 +524,7 @@ export class AntigravityDriver extends StandardStreamDriver implements CodingNsC
     if (!this.subscriptionOnly && command !== null) this.autoUpdater.check(command, this.resolvedEnvironment ?? commandEnvironment(command))
     const attachments = input.attachments ?? []
     // 图片内联；普通文件保持与 stream-json 相同的 @路径 引用，避免改变文件读取行为。
-    const continuation = input.subscriptionReadOnly === true ? undefined : await antigravityPlanContinuation(input)
+    const continuation = input.subscriptionReadOnly === true || input.workflowServer ? undefined : await antigravityPlanContinuation(input)
     const turnPrompt = continuation === undefined ? input.prompt
       : `本轮已切换到执行模式。读取已提交的计划请使用 ${JSON.stringify(continuation.file)}。本会话的 Antigravity 工件目录为 ${JSON.stringify(continuation.directory)}，计划阶段的临时路径已清理。\n\n${input.prompt}`
     const prompt = promptWithAttachmentPaths(turnPrompt, attachments.filter((attachment) => attachment.kind !== 'image'), input.translationLanguage)
@@ -541,7 +544,7 @@ export class AntigravityDriver extends StandardStreamDriver implements CodingNsC
         ? { ...(readonlyServerName ? { planReadonlyServerName: readonlyServerName, planReadonlyEntry: this.planReadonlyEntry } : {}),
           planGeminiDir: isolation.geminiDir }
         : {}),
-      prompt: readonlyServerName === undefined ? workflowPrompt : antigravityPlanPrompt(workflowPrompt, readonlyServerName, input.plan === true),
+      prompt: readonlyServerName === undefined ? workflowPrompt : antigravityPlanPrompt(workflowPrompt, readonlyServerName, input.plan === true, input.workflowServer?.plan === true),
       attachments: attachments.filter((attachment) => attachment.kind === 'image'),
       acpAddDirectories: [...new Set(attachments.filter((attachment) => attachment.kind !== 'image').map((attachment) => dirname(attachment.path)))],
     }
@@ -572,7 +575,7 @@ export class AntigravityDriver extends StandardStreamDriver implements CodingNsC
       }
       let silentPermissionDenial = false
       const acpEvents = this.acp.executeTurn(acpInput)
-      const events = isolation === undefined || input.plan !== true ? acpEvents : publishAntigravityPlanLinks(acpEvents, isolation, providerSessionId, input.onNativeReceipt)
+      const events = isolation === undefined || input.plan !== true || input.workflowServer ? acpEvents : publishAntigravityPlanLinks(acpEvents, isolation, providerSessionId, input.onNativeReceipt)
       for await (let event of events) {
         if (event.type === 'session-binding') {
           providerSessionId = event.providerSessionId
@@ -1186,7 +1189,7 @@ function subscriptionAntigravityFullAccess(
 function planReadonlyMcpServers(input: AntigravityTurnInput): readonly Record<string, unknown>[] | undefined {
   if (input.sideSnapshot && !input.sideProjectRead) return []
   const grant = input.workflowServer
-  if (grant && (input.sideSnapshot || input.plan || !input.cwd)) throw new Error('不允许在当前回合注入工作流工具。')
+  if (grant && !canUseWorkflow(input)) throw new Error('不允许在当前回合注入工作流工具。')
   const servers = grant ? [{ name: 'dsh_collab_' + grant.id, command: process.execPath, args: [grant.entry],
     env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }, { name: 'DSH_COLLAB_PORT', value: String(grant.port) }, { name: 'DSH_COLLAB_TOKEN', value: grant.token }] }] : []
   if (!lockedAntigravityTurn(input)) return grant ? servers : undefined
@@ -1195,8 +1198,14 @@ function planReadonlyMcpServers(input: AntigravityTurnInput): readonly Record<st
     env: [{ name: 'CODINGNS_PLAN_CWD', value: input.cwd }] }]
 }
 
+function canUseWorkflow(input: CodingNsCliTurnInput): boolean {
+  if (!input.workflowServer || !input.cwd || input.sideSnapshot) return false
+  return input.plan === true ? input.workflowServer.plan === true && input.permission?.nativeApprovalMode === 'read-only'
+    : input.workflowServer.plan !== true
+}
+
 function isWorkflowToolRequest(message: JsonRpcMessage, input: CodingNsCliTurnInput): boolean {
-  if (!input.workflowServer || input.sideSnapshot || input.plan) return false
+  if (!input.workflowServer || !canUseWorkflow(input)) return false
   const params = isRecord(message.params) ? message.params : {}
   const call = isRecord(params.toolCall) ? params.toolCall : {}
   const raw = isRecord(call.rawInput) ? call.rawInput : {}

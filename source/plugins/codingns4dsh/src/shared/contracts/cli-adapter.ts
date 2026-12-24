@@ -339,7 +339,7 @@ export interface DispatchContext {
 /** 传给 CLI 驱动的一轮完整上下文。 */
 export interface CodingNsCliTurnInput {
   /** Issued by the local workflow service only. Never part of a session preference or public RPC. */
-  readonly workflowServer?: Readonly<{ entry: string; id: string; port: number; token: string }>
+  readonly workflowServer?: Readonly<{ entry: string; id: string; port: number; token: string; plan?: boolean }>
   readonly sessionId: string
   /** Destination verified by the Host, independent of the originating vendor's history binding. */
   readonly subscriptionTarget?: Pick<CodingNsHistoryBinding, 'adapterId' | 'cwd' | 'accountScope' | 'storeId'>

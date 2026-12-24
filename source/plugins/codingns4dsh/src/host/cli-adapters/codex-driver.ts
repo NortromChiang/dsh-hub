@@ -1,3 +1,4 @@
+import { assertWorkflowTurn } from './workflow-turn.js'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
@@ -436,6 +437,7 @@ export class CodexAppServerDriver implements CodingNsCliDriver {
   }
 
   private async *executeRawTurn(input: CodingNsCliTurnInput): AsyncIterable<CodingNsAgentEvent> {
+    assertWorkflowTurn(input, this.subscriptionOnly)
     const target = input.subscriptionTarget ?? input.historyBinding
     if (input.sideSnapshot && (target?.adapterId !== 'codex' || !input.cwd
       || resolve(input.cwd) !== target.cwd || input.providerSessionId || input.forkSession || input.resumeSegmentedTurn)) {
@@ -1302,7 +1304,10 @@ export class CodexAppServerDriver implements CodingNsCliDriver {
     const options = { signal: input.signal, killOnAbort: false }
     const link = input.historyBinding
     const identity = link ?? input.subscriptionTarget
+    assertWorkflowTurn(input, this.subscriptionOnly)
     const resumeThreadId = input.providerSessionId ?? session.resumeThreadId
+    if (input.workflowServer?.plan !== undefined && session.threadId && resumeThreadId && session.threadId !== resumeThreadId)
+      throw new Error('Codex 工作流线程已变更。')
     let originalProvider = 'openai'
     if (identity && !input.resumeSegmentedTurn) {
       const wrongTarget = input.sideSnapshot
@@ -1335,8 +1340,7 @@ export class CodexAppServerDriver implements CodingNsCliDriver {
         ? Object.fromEntries(Object.keys(servers ?? {}).map(name => [name, { enabled: false }])) : {}
       const workflow = input.workflowServer
       if (workflow) {
-        if (input.plan || input.sideSnapshot || !this.subscriptionOnly || !input.cwd ||
-            (servers && Object.hasOwn(servers, 'dsh_collaboration'))) throw new Error('Codex 工作流工具冲突。')
+        if (servers && Object.hasOwn(servers, 'dsh_collaboration')) throw new Error('Codex 工作流工具冲突。')
         scopedServers.dsh_collaboration = {
           command: process.execPath, args: [workflow.entry],
           env: { ELECTRON_RUN_AS_NODE: '1', DSH_COLLAB_PORT: String(workflow.port), DSH_COLLAB_TOKEN: workflow.token },
@@ -1362,6 +1366,8 @@ export class CodexAppServerDriver implements CodingNsCliDriver {
       : await session.rpc.request('thread/start', threadParams, options)
     this.checkSubscriptionProvider(thread, originalProvider)
     const nativeId = readId(thread)
+    if (input.workflowServer?.plan !== undefined && (!nativeId || (resumeThreadId && nativeId !== resumeThreadId)))
+      throw new Error('Codex 未返回相同的工作流线程。')
     if (input.sideSnapshot && (!nativeId || nativeId === link?.nativeSessionId)) throw new Error('Codex 未返回独立的侧聊会话。')
     if (link && !input.sideSnapshot && nativeId !== link.nativeSessionId) throw new Error('Codex 返回了另一条原生会话。')
     session.threadId = nativeId ?? input.providerSessionId ?? input.sessionId

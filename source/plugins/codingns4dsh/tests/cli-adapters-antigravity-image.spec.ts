@@ -1249,3 +1249,43 @@ test('subscription workflow exposes only bound MCP actions in addition to any sc
     } finally { driver.dispose() }
   }
 })
+
+test('a scoped design grant can only accompany read-only ACP Plan, then resume in the same native session', async () => {
+  const server = { id: 'design', entry: '/plugin/src/collaboration-stdio.mjs', token: 'scoped', port: 12450, plan: true }
+  const tool = (id: number, name: string) => ({
+    jsonrpc: '2.0', id, method: 'session/request_permission', params: {
+      sessionId: 'agy-acp-session', options: commandApproval.params.options,
+      toolCall: { kind: 'execute', name: 'call_mcp_tool', toolCallId: 'call-' + id,
+        rawInput: { ServerName: name, ToolName: 'dsh_collaborate', Arguments: { action: 'submit_plan' } } },
+    },
+  })
+  for (const reader of [true, false]) {
+    const { driver, calls, requests, replies } = acpDriver({ resumeAdvertised: true,
+      serverRequests: [tool(71, 'dsh_collab_design'), tool(72, 'dsh_collab_other'), commandApproval] },
+      { subscriptionOnly: true, planReadonlyAvailable: () => reader, planReadonlyEntry: fileURLToPath(import.meta.url),
+        planIsolationFactory: async () => ({ geminiDir: '/isolated', async dispose() {} }) })
+    try {
+      const input = { sessionId: 'plan-case', cwd: process.cwd(), messages: [], prompt: 'Design', plan: true, workflowServer: server,
+        permission: { nativeApprovalMode: 'read-only', sandboxMode: 'read-only', approvalPolicy: 'never' } as const }
+      for (const diff of [{ permission: {} }, { sideSnapshot: true }, { plan: false }, { workflowServer: { ...server, plan: undefined } }])
+        await assert.rejects(collect(driver, { ...input, ...diff }), /工作流/u)
+      assert.equal(calls.length, 0)
+      await collect(driver, input)
+      const open = requests.find(r => r.method === 'session/new')!
+      assert.equal(open.params.mcpServers.length, reader ? 2 : 1)
+      assert.equal(open.params.mcpServers[0].name, 'dsh_collab_design')
+      assert.ok(calls[0]!.includes('--sandbox'))
+      assert.ok(calls[0]!.includes('--gemini-dir'))
+      const settings = JSON.parse(calls[0]![calls[0]!.indexOf('--settings') + 1]!)
+      assert.ok(settings.permissions.deny.includes('write_file(*)') && settings.permissions.deny.includes('command(*)'))
+      assert.equal(replies.get(71)?.result.outcome.optionId, 'approve-this-command')
+      for (const id of [72, 91]) assert.equal(replies.get(id)?.result.outcome.optionId, 'deny-this-command')
+      const approved = { ...input, plan: false, workflowServer: { ...server, id: 'next', plan: false },
+        permission: { nativeApprovalMode: 'full-access', sandboxMode: 'danger-full-access', approvalPolicy: 'never' } as const }
+      await assert.rejects(collect(driver, approved), /原生会话/u)
+      await collect(driver, { ...approved, providerSessionId: 'agy-acp-session' })
+      assert.deepEqual(requests.filter(r => r.method === 'session/set_mode').map(r => r.params.modeId), ['plan', 'default'])
+      assert.deepEqual(requests.filter(r => r.method === 'session/prompt').map(r => r.params.sessionId), ['agy-acp-session', 'agy-acp-session'])
+    } finally { driver.dispose() }
+  }
+})

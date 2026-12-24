@@ -1283,7 +1283,10 @@ export function createCliAdaptersFeature(options: {
           }) as { readOnly: boolean; instructions: string; server: NonNullable<import('../../shared/contracts/cli-adapter.js').CodingNsCliTurnInput['workflowServer']> } | undefined : undefined
           if (grant) {
             const { entry, id, port, token } = grant.server
-            if (!['codex', 'antigravity'].includes(config.adapterId) || activePlan === true || automaticBatch ||
+            const declared = grant.server.plan
+            const modeMatches = declared === undefined ? activePlan !== true :
+              declared === activePlan && (declared ? grant.readOnly === true : Boolean(config.providerSessionId))
+            if (!['codex', 'antigravity'].includes(config.adapterId) || !modeMatches || automaticBatch ||
                 !entry.startsWith('/') || !entry.endsWith('/src/collaboration-stdio.mjs') ||
                 !/^[0-9a-f]{16}$/u.test(id) || !/^[0-9a-f]{64}$/u.test(token) ||
                 !Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('工作流工具通道无效。')
@@ -1308,7 +1311,13 @@ export function createCliAdaptersFeature(options: {
                 if (activePlan !== await readActivePlan(context.services.dshContext, nativeSessions, sessionId))
                   throw new Error('目标计划模式已变化，未派发。')
                 checkGoal?.()
-              } } : root ? { verifyExecutionRoot } : {}),
+              } } : grant?.server.plan !== undefined ? {
+                verifyExecutionRoot: async () => {
+                  await verifyExecutionRoot()
+                  if (grant.server.plan !== await readActivePlan(context.services.dshContext, nativeSessions, sessionId))
+                    throw new Error('工作流的原生 Plan 状态已变化，未派发。')
+                },
+              } : root ? { verifyExecutionRoot } : {}),
             ...(onNativeTurnAccepted === undefined ? {} : { onNativeTurnAccepted, onNativeReceipt: journalEvent }),
             ...(turnOptions.forkSession === true ? { forkSession: true } : {}),
             ...(turnOptions.enableAskUserQuestion === true ? { enableAskUserQuestion: true } : {}),

@@ -388,3 +388,52 @@ test('workflow grants are scoped to one subscription thread and never reopen amb
     d.dispose()
   }
 })
+
+test('workflow Plan disables ambient writes and resumes the exact Codex thread only on a fresh implementation grant', async () => {
+  const calls: { method: string; params: any }[] = []
+  let resumed = 'original-plan'
+  JsonRpcProcess.prototype.request = async function(method, params) {
+    calls.push({ method, params })
+    if (method === 'account/read') return { account: { type: 'chatgpt' }, requiresOpenaiAuth: true }
+    if (method === 'config/read') return { config: { mcp_servers: { ambient: { enabled: true } } } }
+    if (method === 'collaborationMode/list') return { data: [{ mode: 'plan' }] }
+    if (method.startsWith('thread/')) return { thread: { id: resumed, modelProvider: 'openai' } }
+    if (method === 'turn/start') return { turn: { id: 'native-turn' } }
+    return {}
+  }
+  const driver = new CodexAppServerDriver({ subscriptionOnly: true, planReadonlyAvailable: () => true })
+  const server = { entry: '/plugin/src/collaboration-stdio.mjs', token: 'scoped', id: 'draft', port: 12450, plan: true }
+  const drafting = { ...base, modelId: 'gpt-6.1-terra', effortId: 'medium', plan: true, workflowServer: server,
+    permission: { nativeApprovalMode: 'read-only', sandboxMode: 'read-only', approvalPolicy: 'never' } }
+  try {
+    const first = await driver.getSession(drafting, 'codex')
+    for (const diff of [{ permission: full }, { workflowServer: { ...server, plan: undefined } }, { plan: false },
+      { sideSnapshot: true }, { forkSession: true }, { externalTurnId: 'x' }])
+      await assert.rejects(driver.prepareTurnThread(first, { ...drafting, ...diff }), /工作流/u)
+    assert.equal(calls.some(call => call.method === 'thread/start'), false)
+    await driver.prepareTurnThread(first, drafting)
+    await driver.startTurn(first, drafting)
+    const draftServers = calls.find(c => c.method === 'thread/start')!.params.config.mcp_servers
+    assert.deepEqual(draftServers.ambient, { enabled: false })
+    assert.deepEqual(draftServers.dsh_collaboration.enabled_tools, ['dsh_collaborate'])
+    assert.deepEqual(draftServers.dsh_plan_readonly.enabled_tools, ['read_only_command'])
+    const plan = calls.find(c => c.method === 'turn/start')!.params
+    assert.equal(plan.collaborationMode.mode, 'plan')
+    assert.deepEqual(plan.sandboxPolicy, { type: 'readOnly', networkAccess: false })
+    const approved = { ...drafting, permission: full, plan: false, providerSessionId: 'original-plan',
+      workflowServer: { ...server, token: 'implementation', id: 'approved', plan: false } }
+    const next = await driver.getSession(approved, 'codex')
+    assert.notEqual(next, first)
+    await assert.rejects(driver.prepareTurnThread(next, { ...approved, providerSessionId: undefined }), /原生会话/u)
+    resumed = 'different'
+    await assert.rejects(driver.prepareTurnThread(next, approved), /相同的工作流线程/u)
+    assert.equal(calls.filter(c => c.method === 'turn/start').length, 1)
+    resumed = 'original-plan'
+    await driver.prepareTurnThread(next, approved)
+    await driver.startTurn(next, approved)
+    const request = calls.filter(c => c.method === 'thread/resume').at(-1)!.params
+    assert.equal(request.threadId, 'original-plan')
+    assert.equal(request.config.mcp_servers.dsh_collaboration.env.DSH_COLLAB_TOKEN, 'implementation')
+    assert.equal(calls.filter(c => c.method === 'turn/start').at(-1)!.params.collaborationMode.mode, 'default')
+  } finally { driver.dispose() }
+})
