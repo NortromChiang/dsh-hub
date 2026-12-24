@@ -1,7 +1,7 @@
 import {check} from './plan.mjs'
 import {pending,terminal} from './team-journal.mjs'
 import {dispatchById,inactive} from './team-plan.mjs'
-import {acknowledge,batch,markUnknown,openLease,settle} from './team-mailbox.mjs'
+import {acknowledge,batch,claimable,markUnknown,openLease,settle} from './team-mailbox.mjs'
 
 export const itemById=(run,id)=>run.outbox.find(x=>x.id===id)
 export const sessionLease=(run,sessionId)=>run?.outbox.find(o=>o.sessionId===sessionId&&openLease(o))
@@ -205,7 +205,7 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
         for(const o of book.read(id).outbox.filter(openLease))await watch(id,o.id)
         const latest=book.read(id)
         if(stopped||latest.phase!=='running')continue
-        const addressees=new Set(latest.messages.filter(m=>m.state==='pending').map(m=>m.to))
+        const addressees=new Set(latest.messages.filter(m=>claimable(latest,m)).map(m=>m.to))
         for(const session of addressees){
           if(latest.outbox.some(o=>o.sessionId===session&&pending(o)))continue
           if(member(session)&&await driver.idle(session))edit(id,'messages_claimed',run=>batch(run,session),{session})

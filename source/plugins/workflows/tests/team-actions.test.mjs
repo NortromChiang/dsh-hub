@@ -252,6 +252,7 @@ test('five real commits correspond to five goals, stage gates and the requested 
       h.enter()
     }
     const commit=h.give(id,'developer',{commit:true})
+    assert.throws(()=>h.call('send',{dispatch:commit,text:'请顺便修改'},'boss'),/提交派工/u)
     h.done()
     assert.equal(h.enter(commit),worker)
     const receipt=h.call('submit_patch',{},worker)

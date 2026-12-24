@@ -268,12 +268,15 @@ function coordinatorAction(r,action,data,root){
       q.state='answered'
       d.question=null
       d.phase='queued'
+      refreshTaskStatus(r,taskById(r,d.task))
       return {message:answer.id,queued:true}
     }
     case 'send':{
       const d=dispatchById(r,data.dispatch)
       check(d?.sessionId&&!inactive(d)&&!d.question,'请选择尚在执行的协作者，问题请用 reply 答复')
-      return {message:mail(r,'note',r.owner,d.sessionId,data.text,{dispatch:d.id}).id}
+      check(!d.commit,'提交派工只能提交已确认的候选，不能追加要求')
+      check(!d.proposed,'协作者已上报结果，请先等待本次回复结束')
+      return {message:mail(r,'note',r.owner,d.sessionId,data.text,{dispatch:d.id}).id,queued:true}
     }
     case 'finish':{
       safeToFinish(r)
