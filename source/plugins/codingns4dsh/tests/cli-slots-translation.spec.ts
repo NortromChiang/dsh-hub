@@ -1131,3 +1131,31 @@ test('空白外部 Agent 会话停用 Team 不需要确认，开启也不需要�
     assert.deepEqual(probe.calls.filter((call) => call.endpoint === 'cli/team/mode').map((call) => call.payload), [{ sessionId: probe.sessionId, enabled: false }])
   } finally { renderer.dispose(); probe.dispose() }
 })
+
+test('active and resumed model slots follow the verified Host selection without changing the model', async () => {
+  const probe=createProbe('antigravity',{modelId:'current',modelGroups:[{id:'a',name:'A',models:[
+    { id:'current', name:'Current', efforts:['high'] },
+    { id:'restored', name:'Restored', efforts:['low'] },
+  ]}]})
+  const slot=probe.registered.get('codingns4dsh-model')!
+  let native='current'
+  const snapshot=()=>({ sessionId:probe.sessionId, blank:false, running:true, modelSelection:{ model:native } })
+  const renderer=createHookRenderer(slot.component,{...slot.props,useSession:(fn: any)=>fn(snapshot())},{checkHookOrder:true})
+  const label=()=>elementWhere(renderer.render(),element=>element.type==='button'&&element.props['aria-haspopup']==='menu')?.props['aria-label']
+  const original=probe.rpc.call.bind(probe.rpc)
+  probe.rpc.call=async (...args)=>{
+    const res=await original(...args)
+    if(args[1]==='cli/session/get'&&native==='restored')
+      return {ok:true as const,value:{adapterId:'antigravity',modelId:'restored',effortId:'low'}}
+    return res
+  }
+  try{
+    for(let i=0;i<4;i++){renderer.render();await flush()}
+    assert.match(label(),/Current/u)
+    native='restored'
+    for(let i=0;i<4;i++){renderer.render();await flush()}
+    assert.match(label(),/Restored/u)
+    assert.ok(probe.calls.filter(c=>c.endpoint==='cli/session/get').length>=2)
+    assert.equal(probe.calls.filter(c=>c.endpoint==='cli/session/set').length,0)
+  }finally{renderer.dispose();probe.dispose()}
+})

@@ -286,8 +286,10 @@ function useSelection(sessionId: string | undefined, rpc: CodingNsRpcClient): [S
     const promise = callCliRpc<CodingNsCliSessionConfig>(rpc, 'session/set', { sessionId, ...next })
     const settled = promise
       .then((normalized) => {
-        rememberCliSessionConfig(rpc, sessionId, normalized)
-        if (selectionUpdates.get(sessionId)?.revision === revision) publishSelection(sessionId, normalized)
+        if (selectionUpdates.get(sessionId)?.revision === revision) {
+          rememberCliSessionConfig(rpc, sessionId, normalized)
+          publishSelection(sessionId, normalized)
+        }
         return true
       })
       .catch(() => {
@@ -792,6 +794,38 @@ function ModelSlot(props: CliSlotProps & { readonly subscriptionOnly?: boolean }
   const session = props.useSession?.((value) => value)
   const sessionId = props.sessionId ?? session?.sessionId
   const [selection, update] = useSelection(sessionId, props.rpc)
+  // The Host may restore a pinned role while its composer is backgrounded.
+  // Reconcile the label without issuing session/set or racing a newer local edit.
+  const native = session?.modelSelection as { provider?: string; model?: string; reasoningEffort?: string } | undefined
+  const busy = !!(session?.running || session?.queue?.length)
+  const lockedSession = isSessionLocked(session)
+  useEffect(() => {
+    if (!sessionId) return
+    let generation = 0
+    const sync = (): void => {
+      const prior = selections.get(sessionId)
+      if (!prior || selectionUpdates.has(sessionId) || handoffModels.has(sessionId)) return
+      const ticket = ++generation
+      const revision = cliSessionSelectionRevision(sessionId)
+      void loadCliSessionConfig(props.rpc, sessionId, { force: true }).then(value => {
+        if (generation !== ticket || selectionUpdates.has(sessionId) || selections.get(sessionId) !== prior
+          || revision !== cliSessionSelectionRevision(sessionId) || handoffModels.has(sessionId)) return
+        publishSelection(sessionId, value)
+      }).catch(() => undefined)
+    }
+    sync()
+    if (typeof window !== 'undefined') {
+      window.addEventListener?.('focus', sync)
+      window.addEventListener?.('pageshow', sync)
+    }
+    return () => {
+      generation++
+      if (typeof window !== 'undefined') {
+        window.removeEventListener?.('focus', sync)
+        window.removeEventListener?.('pageshow', sync)
+      }
+    }
+  }, [props.rpc, sessionId, native?.provider, native?.model, native?.reasoningEffort, busy])
   const { nativeApprovalMode: _permission, ...modelSelection } = selection
   const teamMode = useTeamModeToggle(props, sessionId, selection.adapterId, isSessionLocked(session))
   const [catalogState, setCatalogState] = useState<ModelCatalogState | null>(null)
@@ -887,13 +921,13 @@ function ModelSlot(props: CliSlotProps & { readonly subscriptionOnly?: boolean }
         if (!active) return
         setCatalogState({ sessionId, adapterId, value })
         const normalize = (): void => {
-          if (!active || value.nativeRefreshPending === true || value.fallback === true) return
+          if (!active || busy || value.nativeRefreshPending === true || value.fallback === true) return
           // session/set 可能正在回填适配器级记忆值；必须等它完成后再补默认值，
           // 否则目录第一项会先写入 Host，随后覆盖真正的记忆选择。
           const currentSelection = sessionId === undefined
             ? selection
             : selections.get(sessionId) ?? selection
-          if (currentSelection.adapterId !== adapterId) return
+          if (currentSelection.adapterId !== adapterId || (lockedSession && currentSelection.modelId)) return
           const model = currentSelection.modelId === undefined
             ? firstModel(value)
             : findModel(value, currentSelection.modelId)
@@ -935,7 +969,7 @@ function ModelSlot(props: CliSlotProps & { readonly subscriptionOnly?: boolean }
     return () => {
       active = false
     }
-  }, [props.rpc, selection.adapterId, sessionId, catalogRetry])
+  }, [props.rpc, selection.adapterId, sessionId, catalogRetry, busy, lockedSession])
 
   useEffect(() => {
     setPane('root')
