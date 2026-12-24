@@ -13,7 +13,7 @@
   "runtimeSha256": "5e0ca30a34548a01a9c8cbb0203a957ffd1d36269a93996251d4c2aecaca2a54",
   "runtimeLockSha256": "31100435f87bc399ee9d62f313d317f0eec3cee68893b83c227c030503937cda",
   "macSha256": "f471d98b2b1568e134fe593510e8d3cbec0d26621ceae6a47c7ccdd09ecdfef2",
-  "status": "candidate",
+  "status": "verified-with-limitations",
   "release": "workflows-1.0.4",
   "dates": [
     "2026-12-24"
@@ -146,6 +146,39 @@
         "workerVerdicts": true,
         "reopenedReview": true
       }
+    },
+    "linuxInstalled": {
+      "hosts": 6,
+      "workspaces": 18,
+      "rolePreviews": 108
+    },
+    "productionExercise": {
+      "archiveVersion": "1.0.0",
+      "input": "selected-command",
+      "dismissed": 0,
+      "independentRepeatChecks": 0,
+      "developerMessages": true,
+      "treeAndParentsVerified": true,
+      "humanSignoffOutstanding": true,
+      "completionBannerSamples": 2,
+      "archivedViewVerifiedAfterUpgrade": true
+    },
+    "agySearch": {
+      "hostsChecked": 6,
+      "readableMainSamples": 0,
+      "supportedSearchSample": false,
+      "syntheticHistorySuitePasses": {
+        "linux": 4,
+        "mac": 4
+      }
+    },
+    "extendedRegression": {
+      "originalFailures": 13,
+      "candidateFailures": 13,
+      "sameFailureSignatures": true,
+      "skipped": 32,
+      "evidenceFrom": "workflows-1.0.0",
+      "sameAdapterArchive": true
     }
   },
   "mac": {
@@ -157,6 +190,22 @@
       "agy": {
         "version": "1.6.0"
       }
+    },
+    "installedHost": {
+      "signatureVerified": true,
+      "executableSha256": "48d788d269d9e3b077f08e9c688c7168081aa51aff0cdfa453558b2ede196902",
+      "asarSha256": "bc349f7148dc57bac364650196fb4d1a117bffa0eba4f0df2288e17bf28560e4"
+    },
+    "desktop": {
+      "localWorkspaces": 2,
+      "normalRestarts": 1,
+      "versionSwitches": 1,
+      "packages": 6,
+      "activeSchedules": 0,
+      "journalsVerified": 2,
+      "isolatedChecks": 2,
+      "pluginPageRunning": true,
+      "allFilesByteExact": true
     }
   },
   "linux": {
@@ -169,6 +218,20 @@
         "agy": {
           "version": "1.6.3"
         }
+      },
+      "validation": {
+        "workspaceHealth": 3,
+        "verifiedPackages": 5,
+        "commandTests": 14,
+        "workspaceListTeamSkillsVerified": 3,
+        "workspaceLedgerUnchanged": true,
+        "rolePreviews": 18,
+        "idleBefore": true,
+        "unsettledAfter": 0,
+        "historySearch": true,
+        "unchangedPreset": true,
+        "confirmedCatalogReadsPerAdapter": 2,
+        "servedClientMatches": true
       }
     },
     "r2": {
@@ -180,6 +243,20 @@
         "agy": {
           "version": "1.6.3"
         }
+      },
+      "validation": {
+        "workspaceHealth": 3,
+        "verifiedPackages": 5,
+        "commandTests": 14,
+        "workspaceListTeamSkillsVerified": 3,
+        "workspaceLedgerUnchanged": true,
+        "rolePreviews": 18,
+        "idleBefore": true,
+        "unsettledAfter": 0,
+        "historySearch": true,
+        "unchangedPreset": true,
+        "confirmedCatalogReadsPerAdapter": 2,
+        "servedClientMatches": true
       }
     },
     "r3": {
@@ -191,6 +268,20 @@
         "agy": {
           "version": "1.6.3"
         }
+      },
+      "validation": {
+        "workspaceHealth": 3,
+        "verifiedPackages": 5,
+        "commandTests": 14,
+        "workspaceListTeamSkillsVerified": 3,
+        "workspaceLedgerUnchanged": true,
+        "rolePreviews": 18,
+        "idleBefore": true,
+        "unsettledAfter": 0,
+        "historySearch": true,
+        "unchangedPreset": true,
+        "confirmedCatalogReadsPerAdapter": 2,
+        "servedClientMatches": true
       }
     },
     "r4": {
@@ -201,6 +292,27 @@
         },
         "agy": {
           "version": "1.6.3"
+        }
+      },
+      "validation": {
+        "workspaceHealth": 3,
+        "verifiedPackages": 5,
+        "commandTests": 14,
+        "workspaceListTeamSkillsVerified": 3,
+        "workspaceLedgerUnchanged": true,
+        "rolePreviews": 18,
+        "idleBefore": true,
+        "unsettledAfter": 0,
+        "historySearch": true,
+        "unchangedPreset": true,
+        "confirmedCatalogReadsPerAdapter": 2,
+        "servedClientMatches": true,
+        "afterOpeningRecords": {
+          "initialProbe": "ConfigurationError",
+          "completeRepeat": true,
+          "newModelTurns": 0,
+          "unchangedJournals": 3,
+          "originalContentPreserved": true
         }
       }
     },
@@ -213,6 +325,20 @@
         "agy": {
           "version": "1.6.3"
         }
+      },
+      "validation": {
+        "workspaceHealth": 3,
+        "verifiedPackages": 5,
+        "commandTests": 14,
+        "workspaceListTeamSkillsVerified": 3,
+        "workspaceLedgerUnchanged": true,
+        "rolePreviews": 18,
+        "idleBefore": true,
+        "unsettledAfter": 0,
+        "historySearch": true,
+        "unchangedPreset": true,
+        "confirmedCatalogReadsPerAdapter": 2,
+        "servedClientMatches": true
       }
     },
     "r6": {
@@ -224,10 +350,29 @@
         "agy": {
           "version": "1.6.3"
         }
+      },
+      "validation": {
+        "workspaceHealth": 3,
+        "verifiedPackages": 5,
+        "commandTests": 14,
+        "workspaceListTeamSkillsVerified": 3,
+        "workspaceLedgerUnchanged": true,
+        "rolePreviews": 18,
+        "idleBefore": true,
+        "unsettledAfter": 0,
+        "historySearch": true,
+        "unchangedPreset": true,
+        "confirmedCatalogReadsPerAdapter": 2,
+        "servedClientMatches": true
       }
     }
   },
   "limitations": [
-    "Candidate. Verification pending. Previous acceptance in notes/workflows-1.0.0.json."
-  ]
+    "Production desktop activation was observed on the installed plugin page and by a journal audit. Signed API startup checks used a separate private profile.",
+    "The isolated Web profile supplied no macOS banner. Two completion banners were confirmed independently for the signed desktop project on 1.0.0. No physical phone test.",
+    "The unchanged UX30 archive had 13 pre-existing failures and 32 skipped cases in the supplementary upstream comparison. Failure names, types and error codes match the prior baseline.",
+    "The independent AGY text-search probe obtained no eligible samples on six Hosts. AGY ACP and live catalog checks passed.",
+    "The project exercise used 1.0.0. The same record was reopened on 1.0.4. Final-archive live tests used separate fixtures. A project-level manual signoff is still outstanding."
+  ],
+  "macSha256Source": "Previously pinned Host archive. Installed signed executable and ASAR independently measured before and after activation."
 }
