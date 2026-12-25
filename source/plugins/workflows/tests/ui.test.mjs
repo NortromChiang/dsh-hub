@@ -66,7 +66,7 @@ function rig(sessionStorage) {
     return {ok:true,json:async()=>api.response?.(req) ?? {}}
   }
   const win={__ModuleLoader__:{load:m=>{assert.equal(m.id,'@local/dsh-workflows');m.factory(()=>({})).apply(ctx)}}}
-  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post,selectProvider,sessionView,teamChannel,nativeWaitLabel}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch,crypto,queueMicrotask,sessionStorage})
+  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post,selectProvider,sessionView,teamChannel,nativeWaitLabel,watchSend,activityLabels}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch,crypto,queueMicrotask,sessionStorage})
   return {api,state,workspace,workspaces,entry:api.trigger,tools:win.helpers,ctx}
 }
 
@@ -334,6 +334,14 @@ test('opening a real session waits for workspace publication and never sends a p
   services.sessions.refresh=async()=>{current=false}
   await assert.rejects(openTask(ctx,'from','to',()=>current),/来源会话/)
   assert.deepEqual(opened,['to'])
+  state.items.pop()
+  origin.sessionIds.push('to')
+  services.sessions.list.getSnapshot=()=>({phase:'ready',byId:{to:{},from:{}}})
+  services.sessions.refresh=async()=>assert.fail('must not block a confirmed task on a historical refresh')
+  await openTask(ctx,'from','to',()=>true)
+  assert.deepEqual(opened,['to','to'])
+  state.archivedSessionIds=['to']
+  await assert.rejects(openTask(ctx,'from','to',()=>true),/归档/)
 })
 test('one-run smoke selection keeps the unselected role and all daily settings intact',()=>{
   const {smokeRoles}=rig().tools
@@ -425,6 +433,51 @@ test('an old poll cannot rebind a session, controls use the current run and no e
   assert.equal(sends[0].mode,'dispatcher')
   workspace.sessionIds=[]
   await assert.rejects(route.submit('新输入'),/切换/u)
+})
+
+test('native send status triggers a read only, and a late snapshot cannot revert a control receipt',async()=>{
+  const {tools,ctx,api}=rig()
+  const route=tools.teamChannel(ctx,'local','here')
+  api.response=()=>response()
+  await route.refresh()
+  let listen,phase='plain'
+  const off=tools.watchSend({state:{subscribe:f=>{listen=f;return ()=>{listen=null}},
+    getSnapshot:()=>({phase,get draft(){assert.fail('private editor')}})}},route)
+  phase='sending'
+  listen()
+  assert.equal(route.getSnapshot().nativeSending,true)
+  const slow=Promise.withResolvers()
+  api.response=()=>slow.promise
+  phase='plain'
+  listen()
+  assert.equal(route.getSnapshot().nativeSending,false)
+  assert.equal(route.getSnapshot().refreshing,true)
+  const reading=route.refresh()
+  const accepted=response()
+  Object.assign(accepted.run,{phase:'paused',version:10})
+  api.response=()=>accepted
+  await route.control('pause')
+  assert.equal(route.getSnapshot().run.version,10)
+  slow.resolve(response())
+  await reading
+  assert.deepEqual(api.requests.map(r=>r.action),['workflows/team','workflows/team','workflows/control'])
+  api.response=()=>response()
+  await route.refresh()
+  assert.equal(route.getSnapshot().offline,true)
+  assert.equal(route.getSnapshot().run.version,10)
+  assert.ok(route.getSnapshot().syncedAt)
+  off()
+  assert.equal(listen,null)
+})
+
+test('owner and worker queues distinguish a pending wake, an unconfirmed claim and actual acceptance',()=>{
+  const {activityLabels}=rig().tools
+  const run={title:'总师',owner:'main',outbox:[{sessionId:'main',phase:'sending'},{dispatchId:'a',phase:'opening'},
+    {dispatchId:'b',phase:'queued'},{dispatchId:'c',phase:'sent',input:'approval'},{dispatchId:'d',phase:'sent'}]}
+  assert.deepEqual([...activityLabels(run)],['总师 · 准备投递','协作者已接收 1','协作者待输入 1','协作者排队 1','创建窗口 1'])
+  run.outbox=[]
+  run.messages=[{state:'pending',to:'main'}]
+  assert.deepEqual([...activityLabels(run)],['总师 · 有新消息待处理','未投递消息 1'])
 })
 
 test('reload retains the pending activation id without saving image bytes or resending automatically',async()=>{

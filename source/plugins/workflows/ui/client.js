@@ -929,7 +929,10 @@
         throw Error('来源会话已切换。')
     }
     check()
-    await sessions.refresh()
+    // A published, live task is already navigable. Avoid blocking a click
+    // behind an unrelated refresh of the entire historical session list.
+    const ready=sessions.list.getSnapshot()
+    if(ready.phase!=='ready'||!ready.byId?.[to]||workspace(ctx,to)!==workspaceId)await sessions.refresh()
     // A new task may be published to the session store before workspace membership arrives.
     for (let n=0;n<80;n++) {
       check()
@@ -937,7 +940,7 @@
       if (owned && owned!==workspaceId || spaces.list.getSnapshot().archivedSessionIds?.includes(to))
         throw Error('目标任务已归档或所属项目已变化。')
       if (owned===workspaceId && sessions.list.getSnapshot().byId?.[to]) {
-        navigation.openSession(to)
+        await navigation.openSession(to)
         return
       }
       await wait(100)
@@ -1109,21 +1112,30 @@
       }
       for(const fn of listeners)fn()
     }
+    function receive(value){
+      const {binding}=value
+      if(binding&&(binding.workspaceId!==workspaceId||binding.session!==sessionId))throw Error('会话绑定发生变化。')
+      if(value.unchanged&&binding?.runId!==snapshot.run?.id)return false
+      const run=value.unchanged?snapshot.run:value.run
+      if(binding&&(!run||run.id!==binding.runId))throw Error('本轮记录尚未同步。')
+      if(run&&run.id===snapshot.run?.id&&run.version<snapshot.run.version)throw Error('本轮版本落后，请刷新。')
+      publish({binding,run,offline:false,syncedAt:Date.now(),refreshing:false})
+      return true
+    }
     function refresh(force=false){
       if(!valid())return Promise.resolve()
       if(reading&&!force)return reading
       const seq=++revision
       const after=force?undefined:snapshot.run?.version
+      if(force)publish({refreshing:true})
       const job=post('workflows/team',{...params,after}).then(value=>{
         if(!valid()||seq!==revision)return
-        const {binding}=value
-        if(binding&&(binding.workspaceId!==workspaceId||binding.session!==sessionId))throw Error('会话绑定发生变化。')
-        if(value.unchanged&&binding?.runId!==snapshot.run?.id)return refresh(true)
-        const run=value.unchanged?snapshot.run:value.run
-        if(binding&&(!run||run.id!==binding.runId))throw Error('本轮记录尚未同步。')
-        publish({binding,run,offline:false})
+        if(!receive(value)){
+          if(force)throw Error('本轮记录尚未同步。')
+          return refresh(true)
+        }
       }).catch(()=>{
-        if(valid()&&seq===revision)publish({offline:true})
+        if(valid()&&seq===revision)publish({offline:true,refreshing:false})
       }).finally(()=>{if(reading===job)reading=undefined})
       reading=job
       return job
@@ -1153,17 +1165,40 @@
       if(!run||busy||!valid()||run.owner!==sessionId)throw Error('请在本轮主控会话操作。')
       const args={...params,command,runId:run.id,version:run.version,...extra}
       ++revision
-      publish({busy:true,error:''})
+      publish({busy:true,command,error:''})
       try{
-        await post(command==='exit'?'workflows/exit':'workflows/control',args)
-        if(valid())await refresh(true)
+        const value=await post(command==='exit'?'workflows/exit':'workflows/control',args)
+        if(!valid())return
+        if(value.binding?.runId===run.id&&value.run?.id===run.id&&
+            value.run.version>=run.version&&snapshot.run?.id===run.id&&value.run.version>=snapshot.run.version){
+          ++revision
+          receive(value)
+        }else await refresh(true)
       }catch(error){
         publish({error:error.message})
         await refresh(true)
-      }finally{publish({busy:false})}
+      }finally{publish({busy:false,command:undefined})}
     }
     return {getSnapshot:()=>snapshot,subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn)},
       refresh,submit,publish,control,valid,params}
+  }
+
+  // Observe the native input machine. Never consume a key, read the draft,
+  // submit on the user's behalf, or infer success from an empty editor.
+  function watchSend(shell,route){
+    const state=shell?.state
+    if(!state?.subscribe)return
+    let sending=false
+    const change=()=>{
+      const next=state.getSnapshot().phase==='sending'
+      if(next===sending||!route.valid())return
+      sending=next
+      route.publish({nativeSending:next})
+      if(!next)void route.refresh(true)
+    }
+    const stop=state.subscribe(change)
+    change()
+    return ()=>{stop?.();if(sending)route.publish({nativeSending:false})}
   }
 
   // Presentation only. Both 0.2.1 and 0.2.2 carry a self-contained task order.
@@ -1510,22 +1545,38 @@
           node=>node.dataset.conversationSession===id&&node.getClientRects().length)
         let navigation=0
         async function jump(route,to){
+          if(route.getSnapshot().opening)return
           const from=route.params.sessionId
           const n=++navigation
+          route.publish({opening:n,error:''})
+          const timeout=setTimeout(()=>{
+            if(n===navigation&&route.valid()&&active(from)){
+              navigation++
+              route.publish({opening:false,error:'目标窗口未及时打开，请核对项目连接后重试。'})
+            }else if(route.getSnapshot().opening===n)route.publish({opening:false})
+          },12000)
           try{
             await openTask(scope,from,to,()=>n===navigation&&route.valid()&&active(from))
-          }catch(e){route.publish({error:e.message})}
+          }catch(e){if(n===navigation&&route.valid())route.publish({error:e.message})}
+          finally{clearTimeout(timeout);if(route.getSnapshot().opening===n)route.publish({opening:false})}
         }
         function useRoute(route){
           const view=useSyncExternalStore(route.subscribe,route.getSnapshot)
           const live=view.run&&!closed(view.run)
+          const [stale,mark]=useState(false)
+          useEffect(()=>{
+            mark(false)
+            if(!view.syncedAt||!view.binding)return
+            const deadline=setTimeout(()=>mark(true),Math.max(0,view.syncedAt+12000-Date.now()))
+            return ()=>clearTimeout(deadline)
+          },[route,view.syncedAt,!!view.binding])
           useEffect(()=>{
             let mounted=true,handle
             const sync=event=>{
               if(!mounted||!route.valid())return
               clearTimeout(handle)
               if(!document.hidden)void route.refresh(!!event)
-              if(view.binding)handle=setTimeout(sync,live?1600:4300)
+              if(view.binding||view.offline)handle=setTimeout(sync,live?1600:4300)
             }
             sync()
             document.addEventListener('visibilitychange',sync)
@@ -1535,8 +1586,8 @@
             return ()=>{mounted=false;clearTimeout(handle)
               window.removeEventListener('pageshow',sync);document.removeEventListener('resume',sync)
               document.removeEventListener('visibilitychange',sync);window.removeEventListener('focus',sync)}
-          },[route,!!view.binding,!!live])
-          return view
+          },[route,!!view.binding,!!live,!!view.offline])
+          return {...view,stale}
         }
         function Setup({sessionId,input}){
           if(input?.claim?.name!==command||!workspace(scope,sessionId))return null
@@ -1562,11 +1613,16 @@
           return h(Indicator,{sessionId,route:channel(sessionId)})
         }
         function Indicator({sessionId,route}){
-          const {binding,run,offline}=useRoute(route)
+          const {binding,run,offline,stale,nativeSending,refreshing}=useRoute(route)
+          useEffect(()=>{
+            if(!binding)return
+            try{return watchSend(inputOf(scope,sessionId).shell,route)}catch{}
+          },[sessionId,route,!!binding])
           if(!binding||!run)return null
           const worker=run.dispatches?.find(d=>d.id===binding.dispatch)
           const name=worker?.title||run.title||modes[run.mode]
-          const state=offline?'未同步':nativeWaitLabel(run,sessionId)||(worker?workerState(worker):phaseOf(run.phase))
+          const state=offline||stale?'未同步':nativeSending?'正在发送':refreshing&&closed(run)?'正在同步':
+            nativeWaitLabel(run,sessionId)||(worker?workerState(worker):phaseOf(run.phase))
           const restricted=!offline&&!closed(run)&&(worker?!['completed','cancelled','failed'].includes(worker.phase)&&
             (worker.commit||worker.readOnly):run.mode==='dispatcher')
           const limit=restricted?(worker?.commit?'仅限指定补丁':worker?.design?.mode==='plan'?'Plan 只读':'本轮只读'):''
@@ -1580,7 +1636,7 @@
             plan&&h('span',{style:{...muted,marginInlineStart:4}},'基础写权限未生效'))
         }
         function Control({route,view}){
-          const {run:r,busy,offline}=view
+          const {run:r,busy,offline,stale,nativeSending}=view
           const [confirm,setConfirm]=useState('')
           const action=(title,command,extra={},danger=false)=>{
             const id=command+(extra.requestId||'')
@@ -1588,7 +1644,7 @@
               if(danger&&confirm!==id){setConfirm(id);return}
               setConfirm('')
               void route.control(command,extra)
-            },busy||offline,command==='resume')
+            },busy||offline||stale||nativeSending,command==='resume')
           }
           return buttonGroup(
             r.phase==='running'&&action('暂停','pause'),
@@ -1752,13 +1808,18 @@
               }else throw Error('该轮记录不可用。')
             }catch(e){if(n===seq.current)setError(e.message)}
           }
-          const back=()=>{++seq.current;setHistory(null);setPast(null);setError('');void route.refresh(true)}
+          const back=()=>{++seq.current;setHistory(null);setPast(null);setError('');route.publish({error:''});void route.refresh(true)}
           const r=past||view.run
+          const action=({resume:'正在继续…',pause:'正在暂停…',stop:'正在停止…',exit:'正在退出…'})[view.command]
+          const sync=view.opening?'正在打开任务…':view.nativeSending?'原生会话正在发送…':action||
+            (view.busy?'等待主机确认…':view.stale?'状态可能过期，请刷新。':view.refreshing?'正在同步…':
+              view.syncedAt&&'同步于 '+new Date(view.syncedAt).toLocaleTimeString())
           return h('section',{style:{fontSize:13,lineHeight:1.6,height:'100%',minHeight:0,minWidth:0,overflow:'auto',
             padding:'0 14px 28px',overflowWrap:'anywhere',userSelect:'text',WebkitUserSelect:'text'}},
             h('header',{style:{...spread,borderBottom:line,marginBottom:13,padding:'12px 0'}},
               h('strong',{style:{fontSize:15}},history?'项目运行记录':past?'历史工作流':'工作流'),
               history||past?tool('返回当前会话',back):buttonGroup(tool('历史',()=>load('list')),tool('刷新',back))),
+            !past&&!history&&!view.offline&&sync&&h('div',{style:{...muted,marginBottom:6}},sync),
             (error||view.error||view.offline)&&h('p',{role:'alert'},error||view.error||'未能同步 Host。请检查连接后刷新。'),
             history?h(Fragment,null,history.runs.map(row=>h('button',{key:row.id,type:'button',onClick:()=>load('team',row.id),
               style:{...actionStyle,width:'100%',marginBottom:8,textAlign:'left',fontSize:13,overflowWrap:'anywhere'}},
