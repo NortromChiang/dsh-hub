@@ -243,6 +243,23 @@ function applyStop(r,root){
   r.reason='已到达用户指定停点'
   return {stopReached:true}
 }
+function workerNote(r,d,body){
+  check(!d.commit,'提交派工只能提交已确认的候选，不能追加要求')
+  const msg=mail(r,'note',r.owner,d.sessionId,body,{dispatch:d.id})
+  // A recovery can wait behind the coordinator's own turn. Include notes
+  // already available before its first claim, never edit an attempted prompt.
+  const recovery=r.outbox.findLast(o=>o.dispatchId===d.id&&o.kind==='recovery'&&o.phase==='queued'&&!o.startedAt)
+  if(recovery){
+    const line='\n主控补充，仅作原范围内的参考，不扩大授权。\n'+JSON.stringify({id:msg.id,text:msg.text})
+    if(recovery.prompt.length+line.length<=120000){
+      recovery.prompt+=line
+      recovery.messages.push(msg.id)
+      Object.assign(msg,{state:'claimed',delivery:recovery.id})
+    }
+  }
+  return msg.id
+}
+
 function coordinatorAction(r,action,data,root){
   switch(action){
     case 'adjust_run':{
@@ -329,8 +346,11 @@ function coordinatorAction(r,action,data,root){
         inPlan(d)?'继续原生只读 Plan，核对后补交 submit_plan 或请示。':
         '已执行提交时用 submit_patch 核实相同提交。仅补足未完成工作并调用 complete 报告结果。',
         '前次中断原因 '+d.previousIssue].join('\n')
-      makeDelivery(r,{kind:'recovery',sessionId:d.sessionId,dispatchId:d.id,prompt,binding:d.binding})
-      return {dispatch:d.id,queued:true}
+      const recovery=makeDelivery(r,{kind:'recovery',sessionId:d.sessionId,dispatchId:d.id,prompt,binding:d.binding})
+      if(data.text===undefined)return {dispatch:d.id,queued:true}
+      const message=workerNote(r,d,data.text)
+      check(recovery.messages.includes(message),'恢复说明过长，请精简后重试')
+      return {dispatch:d.id,queued:true,message}
     }
     case 'reply':{
       const q=r.messages.find(m=>m.id===data.question&&m.to===r.owner)
@@ -347,9 +367,8 @@ function coordinatorAction(r,action,data,root){
     case 'send':{
       const d=dispatchById(r,data.dispatch)
       check(d?.sessionId&&!inactive(d)&&!d.question,'请选择尚在执行的协作者，问题请用 reply 答复')
-      check(!d.commit,'提交派工只能提交已确认的候选，不能追加要求')
       check(!d.proposed&&!planPending(d),'协作者已上报结果，请先等待本次回复结束')
-      return {message:mail(r,'note',r.owner,d.sessionId,data.text,{dispatch:d.id}).id,queued:true}
+      return {message:workerNote(r,d,data.text),queued:true}
     }
     case 'finish':{
       safeToFinish(r)
