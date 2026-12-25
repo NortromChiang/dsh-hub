@@ -985,8 +985,8 @@
           } catch (error) {
             // The native notice is transient. Keep this attempt's reason in
             // the command dock only while the original draft is still there.
-            route?.publish({commandError:{draftRev,text:error.message}})
-            return {kind:'error',text:error.message}
+            route?.publish({commandError:{draftRev,text:issueText(error.message)}})
+            return {kind:'error',text:issueText(error.message)}
           }
         }}
     }
@@ -1051,6 +1051,40 @@
     const item=pending.find(o=>o.sessionId===sessionId&&(!dispatchId||o.dispatchId===dispatchId))
     if(item)return item.input==='approval'?'待审批':item.input==='question'?'待回答':'待输入'
     if(sessionId===run.owner&&pending.length&&run.phase==='running')return '有 '+pending.length+' 项待处理'
+  }
+  // Delivery state is distinct from a worker's assignment and the native
+  // window's last completed turn. A claim is not proof the Host received it.
+  function activityLabels(run){
+    const all=run.outbox||[]
+    const owner=all.find(o=>o.sessionId===run.owner&&!o.dispatchId)
+    const phases={queued:'排队中',opening:'正在创建窗口',sending:'准备投递',sent:'已接收，等待回执',unknown:'待核对'}
+    const waiting=(run.messages||[]).filter(m=>m.state==='pending')
+    const status=owner?(owner.input?nativeWaitLabel(run,run.owner):phases[owner.phase]):
+      waiting.some(m=>m.to===run.owner)?'有新消息待处理':'当前无请求'
+    const workers=all.filter(o=>o.dispatchId)
+    const count=where=>workers.filter(where).length
+    const part=(label,n)=>n?label+' '+n:''
+    return [run.title+' · '+status,part('协作者已接收',count(o=>o.phase==='sent'&&!o.input)),
+      part('协作者待输入',count(o=>o.phase==='sent'&&o.input)),
+      part('协作者排队',count(o=>o.phase==='queued')),part('创建窗口',count(o=>o.phase==='opening')),
+      part('协作者准备投递',count(o=>o.phase==='sending')),part('待核对',count(o=>o.phase==='unknown')),
+      part('未投递消息',waiting.length)].filter(Boolean)
+  }
+  const issueText=code=>({__proto__:null,
+    LIVE_CATALOG_REQUIRED:'未能核实当前订阅的实时模型列表。请检查账号、连接和模型档位，核对后继续。',
+    LIVE_CATALOG_TIMEOUT:'实时模型列表多次超时，本次请求尚未发送。请检查连接，恢复后重试。',
+    CODINGNS_CLI_MODEL_UNAVAILABLE:'订阅端未确认指定的模型或思考档位。请核对原选择后继续。',
+    NATIVE_MODEL_REJECTED:'订阅端未识别所选模型，原生回执确认本次未发送。请核对模型与连接后继续。',
+    TURN_NOT_DISPATCHED:'原生回执确认本次未发送。请检查原窗口的错误和连接后继续。',
+    TURN_ERROR:'原生回合出错。请先核对原窗口、工具和已有改动，再决定是否继续。'
+  })[code]||code
+  function notificationText(m){
+    if(m.kind==='plan'&&Number.isSafeInteger(m.revision))
+      return '方案第 '+m.revision+' 版'+(m.answeredBy?'已处理':'已提交')
+    if(m.kind==='continue')return '用户要求继续本轮。'
+    if(m.kind==='result'&&m.text.startsWith('结果较长，请调用 read_result'))return '已交付较长的结果，可在工作台查看。'
+    if(m.kind==='failure')return issueText(m.text)
+    return m.text
   }
 
   function teamChannel(ctx,workspaceId,sessionId){
@@ -1177,7 +1211,7 @@
       let rows
       try {rows=lines.slice(2,-1).map(line=>JSON.parse(line))} catch {return}
       if (!rows.length || rows.some(row=>!uuid(row?.id)||typeof row.text!=='string')) return
-      return {title:lines[0],body:rows.map(row=>[row.task,row.worker,row.text].filter(Boolean).join(' · ')).join('\n')}
+      return {title:lines[0],body:rows.map(row=>[row.task,row.worker,notificationText(row)].filter(Boolean).join(' · ')).join('\n')}
     }
   }
   function taskView(text) {
@@ -1536,11 +1570,14 @@
           const restricted=!offline&&!closed(run)&&(worker?!['completed','cancelled','failed'].includes(worker.phase)&&
             (worker.commit||worker.readOnly):run.mode==='dispatcher')
           const limit=restricted?(worker?.commit?'仅限指定补丁':worker?.design?.mode==='plan'?'Plan 只读':'本轮只读'):''
-          const hint=limit?'。本次工作流'+(worker?.commit?'仅允许提交已核对的补丁。':'仅限读取项目，窗口的基础权限设置保持不变。'):''
+          const plan=worker?.design?.mode==='plan'&&!offline&&!closed(run)
+          const hint=plan?'。原生 Plan 已生效，只能读取项目。窗口显示的基础权限在方案获批并退出 Plan 后才适用。':
+            limit?'。本次工作流'+(worker?.commit?'仅允许提交已核对的补丁。':'仅限读取项目，窗口的基础权限设置保持不变。'):''
           return h('button',{type:'button',title:'打开工作流 · 第 '+run.round+' 轮 · '+state+hint,
-            'aria-label':name+' · '+state,'aria-description':limit||undefined,
-            onClick:()=>show(sessionId),style:{...actionStyle,border:0,whiteSpace:'nowrap',color:accent}},
-            name+' · '+state,limit&&h('span',{style:{marginInlineStart:5,fontWeight:600}},limit))
+            'aria-label':name+' · '+state,'aria-description':plan?hint.slice(1):limit||undefined,
+            onClick:()=>show(sessionId),style:{...actionStyle,border:0,maxWidth:'100%',color:accent}},
+            name+' · '+state,limit&&h('span',{style:{marginInlineStart:5,fontWeight:600}},limit),
+            plan&&h('span',{style:{...muted,marginInlineStart:4}},'基础写权限未生效'))
         }
         function Control({route,view}){
           const {run:r,busy,offline}=view
@@ -1601,7 +1638,7 @@
                 h('div',{style:muted},[labelRole(d.binding),d.design?.mode==='plan'?'原生 Plan':'',
                   d.commit?'仅限指定补丁':d.readOnly?'只读':''].filter(Boolean).join(' · ')),
                 d.design&&h(DesignHistory,{design:d.design}),
-                d.reason&&block(d.reason),
+                d.reason&&block(issueText(d.reason)),
                 fold('任务说明'+(result?'与结果':''),h(Fragment,null,block(d.goal),
                   result&&block(result.summary),result?.evidence?.map((e,i)=>block(e,i)),
                   result?.findings?.map(f=>block(f.id+(f.hard?'（硬性条件）':'')+'　'+f.text,f.id)))),
@@ -1612,6 +1649,12 @@
               block(t.patch.actualMessage||t.patch.message),block(t.patch.commit),block(t.patch.files.join('\n')))),
             !t.patch&&t.summary&&fold('交付摘要',block(t.summary)))
         }
+        function messageText(m,job){
+          const label=job?[job.task,job.title].filter(Boolean).join(' · '):''
+          const human=notificationText(m)
+          return h(Fragment,null,block([label,human].filter(Boolean).join(' · ')),
+            human!==m.text&&h(Protocol,{summary:'查看原始协作消息'},m.text))
+        }
         function Timeline({run:r}){
           const actions={plan:'待审方案',plan_decision:'方案决定',redesign:'重新设计',ask:'请示',report_blocker:'阻塞',reply:'答复',user:'用户输入',failure:'失败',
             progress:'进展',note:'补充要求',continue:'继续'}
@@ -1621,7 +1664,7 @@
               const job=r.dispatches.find(d=>d.id===m.dispatch)
               return h('div',{key:m.id,style:{borderTop:line,padding:'7px 0'}},
                 h('div',{style:muted},[job?.task,job?.title,actions[m.kind]||m.kind,phaseOf(m.state)].filter(Boolean).join(' · ')),
-                block(m.text))
+                messageText(m))
             })),
             fold('运行记录 · 第 '+r.version+' 版',r.events.slice().reverse().map(e=>
               h('div',{key:e.version,style:{...spread,padding:'3px 0',fontSize:12}},
@@ -1643,6 +1686,9 @@
             h('div',{style:spread},h('strong',null,r.title+' · 第 '+r.round+' 轮'),
               h('span',{style:{color:accent}},phaseOf(r.phase))),
             h('div',{style:{...muted,marginTop:4}},[flow?.title,labelRole(r.selection)].filter(Boolean).join(' · ')),
+            !closed(r)&&h('div',{style:{...strip,marginTop:6},'aria-label':'投递状态'},
+              ...activityLabels(r).map(label=>h('span',{style:{...muted,border:line,padding:'1px 6px',borderRadius:6},key:label},label))),
+            !closed(r)&&h('div',{style:muted},'项目树显示单次会话回合，整轮进度以工作流为准。'),
             fold('本轮指令',block(r.text)),
             r.stopAfter&&h('div',{style:muted},(r.stopReached?'已到停点　':'本轮停点　')+r.stopAfter),
             r.limits?.map(x=>{
@@ -1661,7 +1707,7 @@
               NATIVE_PLAN_NOT_COMMITTED:'原生模式切换没有生效，任务已暂停。',
               NATIVE_PLAN_CHANGED:'原生模式与本轮要求不一致，请先核对角色窗口。',
               WORKFLOW_PLAN_ADAPTER_REQUIRED:'当前订阅插件不支持工作流中的原生 Plan，请核对安装版本。',
-              NATIVE_SESSION_CHANGED:'无法确认原生会话是否延续，已暂停派发。'})[r.reason]||r.reason),
+              NATIVE_SESSION_CHANGED:'无法确认原生会话是否延续，已暂停派发。'})[r.reason]||issueText(r.reason)),
             !historical&&r.outbox.filter(o=>o.phase==='sent'&&o.input).map(o=>{
               const job=r.dispatches.find(d=>d.id===o.dispatchId)
               const name=job?job.task+' · '+job.title:r.title
@@ -1671,9 +1717,10 @@
                   tool('前往处理',()=>jump(route,o.sessionId),false,true))
             }),
             questions.map(m=>h('div',{key:m.id,style:{borderLeft:'3px solid '+accent,padding:'4px 10px',marginTop:10}},
-              h('strong',null,m.kind==='plan'?'等待总师审批':'待主控处理'),block(m.text))),
+              h('strong',null,m.kind==='plan'?'等待总师审批':'待主控处理'),
+              messageText(m,r.dispatches.find(d=>d.id===m.dispatch)))),
             n>0&&h('div',{style:{padding:'12px 0 4px'}},h('div',{style:spread},
-              h('strong',null,'目标完成　'+done+' / '+n),h('span',{style:muted},'在途 '+r.active+' · 补丁 '+r.patches.length)),
+              h('strong',null,'目标完成　'+done+' / '+n),h('span',{style:muted},'本地补丁 '+r.patches.length)),
               h('progress',{max:n,value:done,'aria-label':'目标完成进度',style:{width:'100%',height:6,accentColor:accent}})),
             groups.map(group=>h('div',{key:group},
               group&&h('strong',{style:{display:'block',marginTop:12}},group),

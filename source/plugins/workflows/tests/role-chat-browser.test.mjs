@@ -227,6 +227,10 @@ test('rc.4 submit machine and composer chain • native input ownership, draft r
           task:'fact',sessionId,readOnly:draft,design:{status,mode:draft?'plan':undefined,versions:[revision]}}
         const next={...run,id:'design-run',version,owner:'other',phase:'running',stopAfter:'调研',
           limits:[{rule:'accept',target:'调研',repairs:2}],
+          outbox:[{phase:'sent',sessionId:'other'},{phase:'queued',dispatchId:'later'}],
+          reason:status==='blocked'?'LIVE_CATALOG_TIMEOUT':undefined,
+          messages:status==='awaiting-decision'?[{id:'approval',kind:'plan',dispatch:job.id,state:'waiting',
+            revision:2,text:'请用 read_result 核对全文，使用 decide_plan 批准或退回。'}]:[],
           scopeChanges:[{kept:['fact'],deferred:['later'],reason:'本轮只做第一项',stopAfter:'调研'}],
           tasks:[{...run.tasks[0],checks:[{dispatch:'c',rule:'accept',level:'group',state:'recheck-required',repairsLeft:1}]}],
           dispatches:[job]}
@@ -323,6 +327,16 @@ test('rc.4 submit machine and composer chain • native input ownership, draft r
     await page.evaluate(values=>window.designState(...values),[status,++version])
     await page.getByText('1. 设计开发 · '+label,{exact:true}).waitFor()
     assert.equal(await page.getByRole('button',{name:'设计开发 · '+label,exact:true}).count(),1)
+    assert.equal(await page.getByText('总师 · 已接收，等待回执',{exact:true}).count(),1)
+    assert.equal(await page.getByText('协作者排队 1',{exact:true}).count(),1)
+    if(status==='blocked')await page.getByText(/实时模型列表多次超时/u).waitFor()
+    if(status==='awaiting-decision'){
+      await page.getByText('fact · 设计开发 · 方案第 2 版已提交',{exact:true}).first().waitFor()
+      assert.equal(await page.getByText(/decide_plan/).count(),0)
+      await page.getByText('查看原始协作消息').first().click()
+      await page.getByText(/decide_plan/).waitFor()
+    }
+    assert.equal(await page.getByText('基础写权限未生效').count(),Number(['designing','revising'].includes(status)))
     assert.equal(await native.isVisible(),true)
     assert.equal(await page.getByText('原生 Plan · 只读',{exact:true}).count(),Number(['designing','revising'].includes(status)))
     assert.equal(await page.getByRole('button',{name:'设计开发 · '+label,exact:true}).getByText('Plan 只读',{exact:true}).count(),

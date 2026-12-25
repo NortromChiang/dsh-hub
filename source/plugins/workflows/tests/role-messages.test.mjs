@@ -249,6 +249,10 @@ test('new assignment and mailbox projections never parse an ordinary assistant b
   assert.equal(replyView(task.role,[text('{"kind":"pass","text":"示例"}')],false),undefined)
   const note='工作流消息 · 请处理以下进展并决定下一步\n以下为同一轮的引用数据。\n'+JSON.stringify({id,text:'问题'})+'\n收到'
   assert.equal(taskView(note).body,'问题')
+  const msg={id,task:'A1',kind:'plan',revision:2,text:'请用 read_result 核对，使用 decide_plan 批准或退回。'}
+  assert.equal(taskView(note.replace(JSON.stringify({id,text:'问题'}),JSON.stringify(msg))).body,'A1 · 方案第 2 版已提交')
+  const ask={...msg,kind:'ask'}
+  assert.match(taskView(note.replace(JSON.stringify({id,text:'问题'}),JSON.stringify(ask))).body,/read_result/u)
 })
 
 test('group checks identify the whole group to a worker and keep the last candidate distinct',()=>{
