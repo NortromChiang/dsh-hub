@@ -144,6 +144,30 @@ function finishWorker(r,d,now) {
   mail(r,'result',d.sessionId,r.owner,result.summary,{dispatch:d.id})
 }
 
+// A rejected transport attempt never reached the worker. Keep the failed
+// receipt and reserve this dispatch and window until the user resumes it.
+function holdUnsentWorker(run,d,item,receipt){
+  if(receipt.status!=='failed'||receipt.undelivered!==true||receipt.executionIssue||
+    !['assignment','wake','recovery'].includes(item.kind)||!item.sessionId||item.sessionId!==d.sessionId||
+    d.phase!=='running'||d.question||d.submission||d.redesign||d.proposed)return false
+  const messages=item.messages.map(id=>run.messages.find(m=>m.id===id))
+  if(messages.some(m=>m?.delivery!==item.id||m.to!==d.sessionId||m.dispatch!==d.id||m.state!=='delivered'))return false
+  const {kind,sessionId,dispatchId,prompt,binding}=item
+  const next=makeDelivery(run,{kind,sessionId,dispatchId,prompt,binding,messages:[...item.messages]})
+  item.undelivered=true
+  next.retryOf=item.id
+  next.awaitResume=true
+  next.reason=receipt.code||'TURN_NOT_DISPATCHED'
+  for(const m of messages)Object.assign(m,{delivery:next.id,state:'claimed'})
+  d.phase='queued'
+  // Keep any outstanding owner notification eligible for the same resume.
+  if(run.phase!=='blocked'){
+    run.phase='blocked'
+    run.reason=next.reason
+  }
+  return true
+}
+
 // A tool response alone never closes a dispatch. Native completion, tool
 // result and optional repository evidence have to agree on the same attempt.
 export function settle(run,item,receipt) {
@@ -162,6 +186,7 @@ export function settle(run,item,receipt) {
   }
   if(d){
     if(!inactive(d)){
+      if(holdUnsentWorker(run,d,item,receipt))return true
       if(receipt.status!=='completed'||receipt.executionIssue){
         failWorker(run,d,receipt.code||receipt.executionIssue||'协作者被停止或执行失败')
       }else finishWorker(run,d,now)
@@ -206,6 +231,7 @@ export function control(run,command,reason){
   }
   if(command==='resume'){
     check(['paused','blocked'].includes(run.phase)&&!run.outbox.some(o=>o.phase==='unknown'),'请先核对未确认的投递')
+    for(const o of run.outbox)if(o.phase==='queued'&&o.awaitResume)delete o.awaitResume
     // Restore only the notifications from the last proven unsubmitted
     // owner wake. The failed native turn stays settled in the audit trail.
     const last=run.outbox.findLast(o=>o.sessionId===run.owner)

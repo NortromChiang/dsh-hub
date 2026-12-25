@@ -140,7 +140,7 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
     const entries=messages.filter(user).map(input)
     if(!entries.length)return
     const {run:r,binding,dispatch:d}=affiliation
-    const delivery=sessionLease(r,session)
+    const delivery=sessionLease(r,session)??r.outbox.find(o=>o.sessionId===session&&o.phase==='queued'&&o.retryOf)
     const last=entries.at(-1)
     check(last.id,'缺少原生请求号')
     if(delivery&&entries.length===1&&last.id===delivery.id){
@@ -178,7 +178,9 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
           const slot=itemById(next,delivery.id)
           slot.phase='closedByOwner'
           slot.supersededBy=last.id
-          acknowledge(next,slot)
+          if(slot.retryOf&&!slot.startedAt){
+            for(const m of next.messages)if(m.delivery===slot.id&&m.state==='claimed')m.state='stale'
+          }else acknowledge(next,slot)
         }
         if(job){
           next.reason='用户介入协作者窗口，请先核对该任务的范围和结果'
@@ -193,7 +195,7 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
           }
           job.phase='running'
           if(!job.readOnly)next.phase='paused'
-        }else if(next.phase==='blocked'&&!next.outbox.some(o=>o.phase==='unknown')){
+        }else if(next.phase==='blocked'&&!next.outbox.some(o=>o.phase==='unknown'||o.phase==='queued'&&o.awaitResume)){
           next.phase='running'
           next.reason=''
         }

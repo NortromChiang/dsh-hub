@@ -66,7 +66,7 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
   }
   async function send(id,key){
     let r=book.read(id),o=itemById(r,key)
-    if(stopped||o?.phase!=='queued'||r.phase!=='running'||!available(r,o))return
+    if(stopped||o?.phase!=='queued'||o.awaitResume||r.phase!=='running'||!available(r,o))return
     let attempted=false,opening=false,draft
     try{
       const d=dispatchById(r,o.dispatchId)
@@ -127,6 +127,9 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
         if(next.phase!=='running'||entry.phase!=='queued'||!available(next,entry))return
         const job=dispatchById(next,entry.dispatchId)
         const previous=next.outbox.findLast(x=>x.id!==key&&x.sessionId===session&&x.phase==='settled')
+        if(entry.retryOf)check(previous?.id===entry.retryOf&&previous.undelivered&&
+          previous.dispatchId===entry.dispatchId&&(!previous.thread||previous.thread===before.thread),
+          '请核对原派工的原生会话和未送达回执')
         const expected=dispatchById(next,entry.dispatchId)?.manual??previous?.id??entry.previousRequestId??null
         check((before.requestId??null)===expected,'原会话出现未核对的输入')
         if(job){

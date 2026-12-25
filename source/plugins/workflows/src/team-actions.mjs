@@ -256,7 +256,7 @@ function workerNote(r,d,body){
   const msg=mail(r,'note',r.owner,d.sessionId,body,{dispatch:d.id})
   // A recovery can wait behind the coordinator's own turn. Include notes
   // already available before its first claim, never edit an attempted prompt.
-  const recovery=r.outbox.findLast(o=>o.dispatchId===d.id&&o.kind==='recovery'&&o.phase==='queued'&&!o.startedAt)
+  const recovery=r.outbox.findLast(o=>o.dispatchId===d.id&&o.kind==='recovery'&&o.phase==='queued'&&!o.startedAt&&!o.retryOf)
   if(recovery){
     const line='\n主控补充，仅作原范围内的参考，不扩大授权。\n'+JSON.stringify({id:msg.id,text:msg.text})
     if(recovery.prompt.length+line.length<=120000){

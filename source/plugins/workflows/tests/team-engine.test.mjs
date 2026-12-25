@@ -785,6 +785,177 @@ test('long Markdown survives revision and restart, peers see only their assigned
   assert.equal(h.decide(2).decision,'approve')
 })
 
+async function rejectBeforeSend(h,proven=true){
+  const failed=h.sends.at(-1)
+  const inspect=h.driver.inspect
+  h.driver.inspect=async(s,id)=>id===failed.requestId?
+    {status:'failed',code:'NATIVE_MODEL_REJECTED',undelivered:proven}:inspect(s,id)
+  await h.recover()
+  h.finish(failed.sessionId,'failed')
+  await h.step()
+  return failed
+}
+
+test('a worker retry keeps the exact Plan assignment, reply or recovery pending until explicit resume',async t=>{
+  for(const kind of ['assignment','reply','recovery']){
+    const h=await designFixture(t)
+    const {s,dispatch}=h
+    if(kind==='reply'){
+      const {question}=h.call('ask',{text:'使用哪种接口？'},s)
+      await h.end(s)
+      h.call('reply',{question,text:'接口二'})
+      await h.end()
+    }else if(kind==='recovery'){
+      h.finish(s,'cancelled')
+      await h.step()
+      h.call('recover_worker',{dispatch,text:'保留之前的设计'})
+      await h.end()
+    }
+    const failed=await rejectBeforeSend(h)
+    assert.equal(failed.sessionId,s)
+    const count=h.sends.length
+    await h.recover()
+    await h.step()
+    const blocked=await h.run()
+    assert.equal(blocked.phase,'blocked',kind+' '+blocked.dispatches[0].phase+' '+blocked.reason)
+    assert.equal(blocked.reason,'NATIVE_MODEL_REJECTED')
+    assert.equal(blocked.dispatches[0].design.status,'blocked')
+    assert.equal(blocked.dispatches[0].phase,'queued')
+    assert.equal(blocked.dispatches[0].readOnly,true)
+    assert.equal(blocked.outbox.length,1)
+    assert.equal(blocked.outbox[0].sessionId,s)
+    assert.equal(blocked.messages.filter(m=>m.kind==='failure').length,Number(kind==='recovery'))
+    assert.equal(h.sends.length,count)
+    await h.control('resume')
+    await h.step()
+    await h.step()
+    const next=h.sends.at(-1)
+    assert.equal(h.sends.length,count+1)
+    assert.notEqual(next.requestId,failed.requestId)
+    assert.equal(next.previousRequestId,failed.requestId)
+    assert.equal(next.sessionId,s)
+    assert.equal(next.prompt,failed.prompt)
+    assert.deepEqual(next.binding,failed.binding)
+    assert.equal(h.scope(s).plan,true)
+    assert.equal(h.scope(s).readOnly,true)
+    assert.equal((await h.run()).dispatches.length,1)
+    if(kind!=='assignment'){
+      const m=(await h.run()).messages.find(m=>m.kind===(kind==='reply'?'reply':'note'))
+      assert.equal(m.delivery,next.requestId)
+      assert.equal(m.state,'delivered')
+    }
+    h.submit('按要求修订')
+    await h.end(s)
+    h.decide(1)
+    await h.end()
+    assert.equal(h.sends.at(-1).sessionId,s)
+    assert.equal(h.scope(s).readOnly,false)
+  }
+})
+
+test('failed worker delivery without non-dispatch evidence still requires an owner decision',async t=>{
+  const h=await designFixture(t)
+  await rejectBeforeSend(h,false)
+  const r=await h.run()
+  assert.equal(r.dispatches[0].phase,'failed')
+  assert.equal(h.sends.at(-1).sessionId,'main')
+  assert.equal(r.messages.filter(m=>m.kind==='failure').length,1)
+})
+
+test('two independent workers can resume a held assignment and the owner notification together',async t=>{
+  const h=fixture(t)
+  await h.start()
+  await h.step()
+  h.call('create_run',{workflow:'independent-review',tasks:[{id:'并行'}]})
+  for(const goal of ['检查输入','检查输出'])h.call('dispatch',{task:'并行',worker:'reviewer',goal})
+  h.finish()
+  await h.step()
+  const [,{sessionId:first},second]=h.sends
+  h.call('complete',{summary:'输入通过',verdict:'pass'},first)
+  h.finish(first)
+  await h.step()
+  const wake=await rejectBeforeSend(h)
+  assert.equal(wake.sessionId,'main')
+  const inspect=h.driver.inspect
+  h.driver.inspect=async(s,id)=>id===second.requestId?
+    {status:'failed',code:'TURN_NOT_DISPATCHED',undelivered:true}:inspect(s,id)
+  await h.recover()
+  h.finish(second.sessionId,'failed')
+  await h.step()
+  assert.equal(h.sends.length,4)
+  assert.equal((await h.run()).outbox.length,1)
+  await h.control('resume')
+  await h.step()
+  assert.deepEqual(h.sends.slice(4).map(x=>x.prompt).sort(),[wake.prompt,second.prompt].sort())
+  assert.deepEqual(h.sends.slice(4).map(x=>x.sessionId).sort(),['main',second.sessionId].sort())
+})
+
+test('a rejected implementation stays pinned to its approved window, preceding request and permissions',async t=>{
+  for(const change of ['thread','history','access','stop','none']){
+    const h=fixture(t)
+    const {driver,sessions}=h
+    driver.latest=async id=>({requestId:sessions.get(id).last,thread:sessions.get(id).thread})
+    await h.recover()
+    await h.start('总师模式，先设计')
+    await h.step()
+    h.call('create_run',{workflow:'investigation',tasks:[{id:'one'}]})
+    const {dispatch}=h.call('dispatch',{worker:'developer',task:'one',goal:'一项调整',plan:true})
+    h.finish()
+    await h.step()
+    const s=h.sends.at(-1).sessionId
+    h.call('submit_plan',{plan:'调整入口'},s)
+    h.finish(s)
+    await h.step()
+    h.call('decide_plan',{dispatch,revision:1,decision:'approve',reason:'确认方案'})
+    h.finish()
+    await h.step()
+    const failed=await rejectBeforeSend(h)
+    assert.equal(failed.plan,false)
+    const n=h.sends.length
+    await h.direct('main','ordinary','请确认状态')
+    h.finish()
+    await h.step()
+    assert.equal((await h.run()).phase,'blocked')
+    assert.equal(h.sends.length,n)
+    if(change==='thread')sessions.get(s).thread='other-thread'
+    if(change==='history')sessions.get(s).last='new-input'
+    if(change==='access')h.driver.revoked='main'
+    await h.control(change==='stop'?'stop':'resume')
+    await h.step()
+    if(change==='none'){
+      assert.equal(h.sends.length,n+1)
+      assert.equal(h.sends.at(-1).sessionId,s)
+      assert.equal(h.sends.at(-1).nativeHash,failed.nativeHash)
+      assert.equal(h.scope(s).readOnly,false)
+      assert.equal(h.scope(s).plan,false)
+    }else{
+      assert.equal(h.sends.length,n)
+      assert.equal((await h.run()).phase,change==='stop'?'cancelled':'blocked')
+    }
+  }
+})
+
+test('manual input in the worker window retires a held transport retry and its unreceived messages',async t=>{
+  const h=await designFixture(t)
+  const {s}=h
+  const {question}=h.call('ask',{text:'接口？'},s)
+  await h.end(s)
+  h.call('reply',{question,text:'保留旧接口'})
+  await h.end()
+  await rejectBeforeSend(h)
+  const n=h.sends.length
+  await h.direct(s,'intervene','请直接说明情况')
+  assert.equal(h.scope(s).readOnly,true)
+  const r=await h.run()
+  assert.equal(r.messages.find(m=>m.kind==='reply').state,'stale')
+  assert.equal(r.outbox.length,1)
+  assert.equal(r.outbox[0].id,'intervene')
+  await h.end(s)
+  await h.control('resume')
+  await h.step()
+  assert.ok(h.sends.slice(n).every(item=>item.sessionId!==s))
+})
+
 test('native Plan, advice, revision, approval, new design and implementation reuse one window and one thread',async t=>{
   const h=await designFixture(t,{prompt:'总师模式，每个任务的开发者必须先进入原生 Plan 模式进行详细设计，评审使用 gpt 6.3 astra ultra',plan:false})
   const {s,dispatch}=h
