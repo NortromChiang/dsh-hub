@@ -127,8 +127,16 @@ function planDispatch(r,data,root){
   }
   if(data.reviewOf)attachReview(r,d,data)
   if(data.commit===true){
-    check(!readOnly&&!data.repairOf&&r.delivery&&t.candidate&&t.producer===role.name&&readyChecks(r,t),
-      '未满足逐任务提交的授权、执行者或质量条件')
+    check(r.delivery,'本轮没有逐任务本地提交授权')
+    check(t.candidate,'尚无开发者交付的完整候选')
+    check(!readOnly&&!data.repairOf&&t.producer===role.name,'请由原开发者单独执行提交派工')
+    const gate=applicable(r,t).find(rule=>!cleared(t,rule))
+    if(gate){
+      const prior=t.checks.findLast(c=>c.rule===gate.id)
+      const stage=gate.level==='group'?'阶段 '+t.group:'任务 '+t.id
+      const todo=prior?.state==='recheck-required'?'需独立复核':prior?'请先核对在途或退回的检查':'请先派发检查'
+      throw Error(stage+' 尚未满足 '+gate.id+'（'+gate.worker+'），'+todo+'。未提交补丁。')
+    }
     checkCandidate(root,t.candidate)
     d.commit=t.candidate
     d.goal='调用 submit_patch 提交指定候选，返回真实提交号。无需手工暂存。禁止推送、改写历史或附带其他文件。'

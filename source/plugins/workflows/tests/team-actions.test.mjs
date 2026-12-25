@@ -228,7 +228,7 @@ test('five real commits correspond to five goals, stage gates and the requested 
     writeFileSync(join(h.root,id),id)
     const worker=h.report(dev,{files:[id],commitMessage:'Deliver '+id,evidence:['Verified '+id]})
     for(const role of ['reviewer',...(['L0c','L1b'].includes(id)?['acceptor']:[])]){
-      assert.throws(()=>h.give(id,'developer',{commit:true}))
+      assert.throws(()=>h.give(id,'developer',{commit:true}),role==='reviewer'?/任务.*reviewer/u:/阶段.*acceptor/u)
       assert.throws(()=>h.give(id,role,{binding:{provider:'agy',model:'other',effort:'low'}}))
       const gate=h.give(id,role)
       assert.equal(dispatchById(h.read(),gate).binding.model,'GPT-6.2 Sol')
