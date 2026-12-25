@@ -288,7 +288,7 @@ export function planController(ctx,agent){
   return agent.ctx?.get?.('planMode')??ctx.get('planMode')
 }
 
-export function nativeDriver(ctx, {readIdentity} = {}) {
+export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(resolve=>setTimeout(resolve,ms))} = {}) {
   const routes = new Map()
   const settling = new Map()
   const get = name => ctx.get(name)
@@ -327,7 +327,29 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     }
   }
 
-  async function resolve(binding) {
+  // Codingns retains a failed subscription probe for five seconds. Only
+  // repeat the read, never a create, native prompt, or uncertain operation.
+  async function liveCatalog(cli,adapterId,binding,initial) {
+    let catalog=initial??await cli.models(adapterId)
+    for(const delay of [5250,7500]){
+      if(!transient(catalog))break
+      await waitForCatalog(delay)
+      await account(binding)
+      catalog=await cli.models(adapterId)
+    }
+    must(!transient(catalog),'LIVE_CATALOG_TIMEOUT')
+    must(Array.isArray(catalog?.groups) && !catalog.fallback && !catalog.nativeRefreshPending &&
+      !catalog.nativeCatalogState && (adapterId !== 'codex' || catalog.officialSubscription === true), 'LIVE_CATALOG_REQUIRED')
+    if(binding.account)await account(binding)
+    return catalog
+  }
+  function transient(catalog){
+    return catalog?.officialSubscription!==false&&
+      (['timeout','cached'].includes(catalog?.nativeCatalogState)||
+        (!catalog?.nativeCatalogState&&catalog?.nativeRefreshPending===true))
+  }
+
+  async function resolve(binding,initial) {
     const {cli} = services()
     const adapterId = adapters.get(binding?.provider)
     must(adapterId, 'PROVIDER_UNAVAILABLE')
@@ -344,9 +366,7 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
       must(config?.provider === providerId && config.model === choice.id && config.reasoningEffort === effortId,
         'EFFORT_UNAVAILABLE')
     } else {
-      const catalog = await cli.models(adapterId)
-      must(Array.isArray(catalog?.groups) && !catalog.fallback && !catalog.nativeRefreshPending &&
-        !catalog.nativeCatalogState && (adapterId !== 'codex' || catalog.officialSubscription === true), 'LIVE_CATALOG_REQUIRED')
+      const catalog = await liveCatalog(cli,adapterId,binding,initial)
       choice = resolveModel(catalog.groups.flatMap(g => g.models ?? []), binding)
       must(Array.isArray(choice.efforts) && choice.efforts.includes(effortId), 'EFFORT_UNAVAILABLE')
     }
@@ -501,18 +521,47 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     return ownerSnapshot(sessionId,await suffix(ctl,sessionId),route,expected)
   }
 
-  async function create({workspaceId,title,binding}) {
-    const {models, registry, ctl} = services()
+  async function create({workspaceId,title,binding,opening,draft,retainDraft}) {
+    const {models, registry, ctl, cli} = services()
     const route = await resolve(binding)
     const path = registry.get(workspaceId)?.path
     workspace(registry, workspaceId, path)
-    const {sessionId} = await ctl.create({workspaceId})
+    opening?.()
+    const {sessionId} = draft??await ctl.create({workspaceId})
     must(own(sessionId), 'CREATE_FAILED')
     const authorize = () => workspace(registry, workspaceId, path, sessionId)
     authorize()
-    await ctl.rename({sessionId,title})
+    if(!draft)await ctl.rename({sessionId,title})
     const {adapterId,modelId,effortId} = route
-    const saved = await models.select({workspaceId,workspacePath:path,sessionId,adapterId,modelId,effortId}, authorize)
+    await loadOwner(workspaceId,sessionId)
+    const view=await suffix(ctl,sessionId)
+    const cursor=draft?.cursor??view.state.cursor
+    const untouched=()=>{
+      ownerHere(workspaceId,path,sessionId,view)
+      must(view.blank&&view.state.cursor===cursor,'SESSION_CHANGED')
+    }
+    const select=()=>models.select({workspaceId,workspacePath:path,sessionId,adapterId,modelId,effortId},untouched)
+    let saved
+    try{
+      untouched()
+      try{saved=await select()}catch(e){
+        // The Host rechecks the catalog before changing the selection. Only
+        // retry an explicit pre-selection rejection backed by a timeout.
+        if(adapterId==='dsh'||e.code!=='CODINGNS_CLI_MODEL_UNAVAILABLE')throw e
+        const probe=await cli.models(adapterId)
+        if(!transient(probe))throw e
+        const live=await resolve(binding,probe)
+        must(live.modelId===modelId&&live.effortId===effortId,'BINDING_CHANGED')
+        untouched()
+        saved=await select()
+      }
+    }catch(e){
+      if(['CODINGNS_CLI_MODEL_UNAVAILABLE','LIVE_CATALOG_TIMEOUT','LIVE_CATALOG_REQUIRED'].includes(e.code)){
+        untouched()
+        retainDraft?.({sessionId,cursor})
+      }
+      throw e
+    }
     must(sameBinding(saved, route), 'SELECTION_REJECTED')
     routes.set(sessionId, {workspaceId,path,route,key:JSON.stringify(binding)})
     await verify(sessionId,binding)
@@ -723,7 +772,7 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     }
   }
 
-  async function send({sessionId,requestId,prompt,binding,authorize,previousRequestId,ownerState,attachments=[],plan,nativeHash}) {
+  async function send({sessionId,requestId,prompt,binding,authorize,beforePlan,previousRequestId,ownerState,attachments=[],plan,nativeHash}) {
     must(own(requestId) && own(prompt), 'INVALID_PROMPT')
     if (ownerState !== undefined) {
       checkpoint(ownerState)
@@ -744,7 +793,10 @@ export function nativeDriver(ctx, {readIdentity} = {}) {
     must(sameBinding(cli.inspect(sessionId),route), 'BINDING_CHANGED')
     must(get('agents')?.get(sessionId)?.session.seq === view.state.cursor + 1, 'SESSION_CHANGED')
     if (ownerState) ownerSnapshot(sessionId,view,route,ownerState)
-    if(plan!==undefined)selectPlan(sessionId,route,plan,nativeHash)
+    if(plan!==undefined){
+      beforePlan?.()
+      selectPlan(sessionId,route,plan,nativeHash)
+    }
     authorize?.()
     const result = await ctl.prompt({sessionId,requestId,mode:'queue',
       content:[{type:'text',text:prompt},...attachments],clientTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone},signal())

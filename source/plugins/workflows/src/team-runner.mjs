@@ -42,7 +42,7 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
       if(now.dispatchId&&worker.full)check(r.authority.full&&owner.full,'主控的审批设置已变更')
     }
   }
-  function hold(run,id,error,uncertain=false){
+  function hold(run,id,error,uncertain=false,draft){
     if(stopped)return
     const now=book.read(run)
     const o=itemById(now,id)
@@ -53,11 +53,12 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
       if(uncertain)return markUnknown(r,item,reason)
       item.phase=r.phase==='stopping'?'cancelled':'queued'
       item.reason=reason
+      if(draft&&item.phase==='queued')item.draft=draft
       const d=dispatchById(r,item.dispatchId)
       if(d&&!inactive(d))d.phase=item.phase
       if(r.phase==='stopping'){
         if(!r.outbox.some(pending))r.phase='cancelled'
-      }else{
+      }else if(r.phase==='running'){
         r.phase='blocked'
         r.reason=reason
       }
@@ -66,7 +67,7 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
   async function send(id,key){
     let r=book.read(id),o=itemById(r,key)
     if(stopped||o?.phase!=='queued'||r.phase!=='running'||!available(r,o))return
-    let attempted=false
+    let attempted=false,opening=false,draft
     try{
       const d=dispatchById(r,o.dispatchId)
       if(d&&!o.sessionId){
@@ -86,12 +87,18 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
         if(!claimed)return
         const group=d.groupTasks?.length?r.tasks.find(t=>t.id===d.task).group:d.task
         const title='工作流 '+r.id.slice(0,6)+' · '+group+' · '+d.title
-        const {sessionId}=await driver.create({workspaceId,title,binding})
+        const {sessionId}=await driver.create({workspaceId,title,binding,draft:o.draft,opening(){
+          const latest=book.read(id)
+          check(!stopped&&latest.phase==='running'&&itemById(latest,key)?.phase==='opening'&&
+            (!o.draft||member(o.draft.sessionId)&&!book.binding(o.draft.sessionId)),'创建前运行状态或窗口已变化')
+          opening=true
+        },retainDraft:window=>{draft=window}})
         check(member(sessionId),'新会话尚未加入工作区')
         edit(id,'worker_created',next=>{
           const item=itemById(next,key)
           const job=dispatchById(next,d.id)
           check(item.phase==='opening'&&!book.binding(sessionId),'新窗口已占用')
+          delete item.draft
           job.sessionId=item.sessionId=sessionId
           book.bindingFor(next,sessionId,{kind:'worker',dispatch:d.id})
           item.phase=next.phase==='stopping'?'cancelled':'queued'
@@ -100,6 +107,7 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
             if(!next.outbox.some(pending))next.phase='cancelled'
           }
         },{session:sessionId,dispatch:d.id})
+        opening=false
         r=book.read(id)
         o=itemById(r,key)
         if(stopped||r.phase!=='running'||o.phase!=='queued')return
@@ -146,6 +154,7 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
       await driver.send({sessionId:session,requestId:key,prompt:delivery.prompt,binding:delivery.binding,
         attachments:delivery.attachments,previousRequestId:delivery.previousRequestId,
         plan:delivery.plan,nativeHash:delivery.nativeHash,
+        beforePlan:()=>permitted(delivery),
         authorize(){
           permitted(delivery)
           if(delivery.plan!==undefined)check(driver.planMatches(session,delivery.plan,delivery.nativeHash),
@@ -160,7 +169,7 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
     }catch(e){
       // The call may have reached the Host. Only the original request in
       // history can resolve it. Never enqueue a speculative replacement.
-      if(!attempted)hold(id,key,e)
+      if(!attempted)hold(id,key,e,opening&&!draft,draft)
     }
   }
   async function watch(id,key,explicit=false) {

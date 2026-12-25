@@ -448,6 +448,79 @@ test('joint role requests never fall back to the available Sol ultra binding',as
   assert.deepEqual(f.calls,[])
 })
 
+test('only transient catalog reads back off before creating or waking one native window',async()=>{
+  for(const binding of [agy,codex]){
+    const f=setup(binding),waits=[]
+    const driver=nativeDriver(f.ctx,{waitForCatalog:async ms=>waits.push(ms)})
+    let reads=0,authorized=0
+    f.services.codingNsSidechat.models=async id=>{
+      const state=['timeout','cached',null,'pending',null][reads++]
+      if(state==='pending')return {...f.catalog[id],nativeRefreshPending:true}
+      if(state)return {...f.catalog[id],fallback:true,nativeCatalogState:state}
+      return f.catalog[id]
+    }
+    await driver.create({workspaceId:'w',title:'fixture',binding,opening:()=>assert.equal(reads,3)})
+    await driver.send({sessionId,requestId,binding,prompt,authorize(){authorized++;assert.equal(reads,5)}})
+    assert.deepEqual(waits,[5250,7500,5250])
+    assert.equal(authorized,1)
+    assert.deepEqual(f.calls.filter(c=>c!=='track'),['create','rename','select','prompt'])
+  }
+})
+
+test('timeout exhaustion never trusts cache, a change of identity or a lower effort',async()=>{
+  const f=setup(codex),binding={...codex,account:'first'}
+  let waits=0,reads=0,who='first'
+  const driver=nativeDriver(f.ctx,{waitForCatalog:async()=>{waits++},readIdentity:async()=>({account:who})})
+  const stale={...f.catalog.codex,fallback:true,nativeCatalogState:'cached'}
+  f.services.codingNsSidechat.models=async()=>{reads++;return stale}
+  assert.equal((await driver.preflight(binding)).code,'LIVE_CATALOG_TIMEOUT')
+  assert.deepEqual([reads,waits],[3,2])
+  f.services.codingNsSidechat.models=async()=>({...stale,officialSubscription:false})
+  assert.equal((await driver.preflight(binding)).code,'LIVE_CATALOG_REQUIRED')
+  assert.equal(waits,2)
+  f.services.codingNsSidechat.models=async()=>{who='other';return stale}
+  assert.equal((await driver.preflight(binding)).code,'ACCOUNT_MISMATCH')
+  who='first'
+  f.catalog.codex.groups[0].models[0].efforts=['low']
+  f.services.codingNsSidechat.models=async()=>++reads===4?stale:f.catalog.codex
+  await assert.rejects(driver.create({workspaceId:'w',title:'fixture',binding}),{code:'EFFORT_UNAVAILABLE'})
+  assert.deepEqual(f.calls,[])
+})
+
+test('a selection timeout reuses only the untouched unbound window, including after restart',async()=>{
+  for(const scenario of ['recheck','restart','other']){
+    const f=setup(codex),service=f.services.codingNsSessionModels
+    const driver=()=>nativeDriver(f.ctx,{waitForCatalog:async()=>{}})
+    let selects=0,reads=0,draft
+    const select=service.select
+    service.select=async(...args)=>{
+      if(++selects===1)throw Object.assign(Error('probe'),{code:'CODINGNS_CLI_MODEL_UNAVAILABLE'})
+      return select(...args)
+    }
+    const base={workspaceId:'w',title:'fixture',binding:codex,retainDraft:value=>{draft=value}}
+    f.services.codingNsSidechat.models=async id=>{
+      if(++reads===1||reads>4||scenario==='recheck'&&reads>2)return f.catalog[id]
+      return {fallback:true,nativeCatalogState:'timeout'}
+    }
+    if(scenario==='recheck'){
+      await driver().create(base)
+      assert.equal(draft,undefined)
+    }else{
+      await assert.rejects(driver().create(base),{code:'LIVE_CATALOG_TIMEOUT'})
+      assert.equal(draft.sessionId,sessionId)
+      if(scenario==='other'){
+        f.emit('model/selection',{model:'other'})
+        await assert.rejects(driver().create({...base,draft}),{code:'SESSION_CHANGED'})
+        assert.equal(selects,1)
+        continue
+      }
+      await driver().create({...base,draft})
+    }
+    assert.equal(selects,2)
+    assert.deepEqual(f.calls,['create','rename','select','track'])
+  }
+})
+
 test('rc.4 task windows validate the selected catalog, effort and live session before prompting',async () => {
   for (const [binding,model] of [[agy,'gemini-4-neon'],[codex,'gpt-6.2-sol'],[deepseek,'deepseek-v4.1-flash']]) {
     const f = setup(binding)

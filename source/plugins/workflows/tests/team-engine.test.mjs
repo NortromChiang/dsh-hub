@@ -138,6 +138,74 @@ test('caller and worker resume exactly once, read-only dispatcher delegates writ
   assert.equal(h.health().unsettled,0)
 })
 
+test('blocked preflight and pre-authorization retain the same request and never replay a wake',async t=>{
+  const h=fixture(t)
+  await h.start()
+  await h.step()
+  launch(h)
+  h.finish()
+  const {preflight,send}=h.driver
+  h.driver.preflight=async()=>({ok:false,code:'LIVE_CATALOG_TIMEOUT'})
+  await h.step()
+  const pending=await h.run()
+  assert.equal(pending.reason,'LIVE_CATALOG_TIMEOUT')
+  assert.equal(h.sessions.size,2)
+  h.driver.preflight=preflight
+  await h.control('resume')
+  await h.step()
+  assert.equal(h.sends[1].requestId,pending.outbox[0].id)
+  const worker=h.sends[1].sessionId
+  h.call('complete',{summary:'待取回的结论'},worker)
+  h.finish(worker)
+  h.driver.send=async()=>{throw Error('LIVE_CATALOG_TIMEOUT')}
+  await h.recover()
+  await h.step()
+  const failed=await h.run()
+  assert.equal(failed.outbox[0].phase,'queued')
+  assert.equal(failed.outbox[0].kind,'wake')
+  assert.equal(failed.phase,'blocked')
+  h.driver.send=send
+  await h.recover()
+  await h.control('resume')
+  await h.step()
+  await h.step()
+  assert.equal(h.sends.length,3)
+  assert.equal(h.sends[2].requestId,failed.outbox[0].id)
+  assert.match(h.sends[2].prompt,/待取回的结论/u)
+})
+
+test('a pause prevents opening, and a rejected selection resumes in its first empty window',async t=>{
+  const h=fixture(t)
+  await h.start()
+  await h.step()
+  launch(h)
+  h.finish()
+  const {create}=h.driver
+  h.driver.create=async p=>{await h.control('pause');p.opening();return create(p)}
+  await h.recover()
+  await h.step()
+  assert.equal((await h.run()).phase,'paused')
+  assert.equal(h.sessions.size,2)
+  h.driver.create=async p=>{
+    p.opening()
+    const {sessionId}=await create(p)
+    p.retainDraft({sessionId,cursor:1})
+    throw Error('LIVE_CATALOG_TIMEOUT')
+  }
+  await h.recover()
+  await h.control('resume')
+  await h.step()
+  assert.equal(h.sessions.size,3)
+  assert.equal((await h.run()).phase,'blocked')
+  h.driver.create=async p=>{p.opening();return p.draft}
+  await h.recover()
+  await h.control('resume')
+  await h.step()
+  assert.equal(h.sends.length,2)
+  assert.equal(h.sends[1].sessionId,'s2')
+  assert.equal(h.sessions.size,3)
+})
+
 test('lost acknowledgement, restart, pause and resume preserve the original request',async t=>{
   const h=fixture(t)
   h.driver.lost='after'
