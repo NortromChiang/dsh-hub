@@ -7,7 +7,7 @@ import {applicable,cleared,checkFor,dispatchById,freshId,identity,inactive,mail,
   safeToFinish,taskById,taskSpec,text,verifyGraph,workerBinding,workReady} from './team-plan.mjs'
 
 import {adjustRun,changeSource,checkStop,limitOf,reached,validateAppend} from './team-changes.mjs'
-import {attachReview,decidePlan,designInfo,inPlan,planPending,propose,readOnlyTurn,requestPlan,startDesign} from './team-design.mjs'
+import {attachReview,decidePlan,designInfo,designResult,inPlan,planPending,propose,readOnlyTurn,readPlanPage,requestPlan,startDesign} from './team-design.mjs'
 
 const see=d=>({id:d.id,task:d.task,worker:d.worker,phase:d.phase,session:d.sessionId,
   binding:d.binding,check:d.check,repairOf:d.repairOf,commit:!!d.commit,result:d.result,
@@ -23,7 +23,11 @@ function readResult(r,data,member){
       (own.candidate?.dispatch===d.id || own.groupTasks?.includes(d.task)||
         taskById(r,own.task).dependsOn.includes(d.task)))),'无权读取该结果')
   }
-  return {...see(d),design:d.design}
+  if(data.revision!==undefined){
+    if(d.reviewOf)check(member.kind==='owner'||member.dispatch===d.id,'无权读取该评议的方案快照')
+    return readPlanPage(d,data)
+  }
+  return {...see(d),design:designResult(d.design)}
 }
 function query(r,{action,data},member,root){
   switch(action){
@@ -370,7 +374,7 @@ export function invokeAction(book,root,session,expected,{action,data}) {
     // Another result can arrive during the owner's current turn, before its
     // notification is claimed. A direct read of that exact result consumes
     // just that pending notification. Never clear questions or other work.
-    if(member.kind==='owner'&&action==='read_result'&&run.messages.some(m=>
+    if(member.kind==='owner'&&action==='read_result'&&data.revision===undefined&&run.messages.some(m=>
       m.to===session&&m.state==='pending'&&m.kind==='result'&&m.dispatch===data.dispatch)){
       book.edit(expected,run.version,{type:'result_read',session,dispatch:data.dispatch},next=>{
         for(const m of next.messages)if(m.to===session&&m.state==='pending'&&m.kind==='result'&&

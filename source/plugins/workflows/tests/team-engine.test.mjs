@@ -596,6 +596,57 @@ async function designFixture(t,option={}){
   return {...h,s,dispatch,submit,decide,end}
 }
 
+test('long Markdown survives revision and restart, peers see only their assigned snapshot',async t=>{
+  const h=await designFixture(t)
+  const {dispatch,s}=h
+  const plan='    code\n'+'界'.repeat(7990)+'🧭'+'\\'.repeat(65000)+'\n'
+  const revision='二'.repeat(96000)
+  assert.match(h.scope(s).instructions,/96000/)
+  for(const bad of [' ','a\0b','\udc01'])assert.throws(()=>h.submit(bad))
+  assert.throws(()=>h.submit(revision+'x'),/96001.*96000/u)
+  assert.equal(h.submit(plan).revision,1)
+  assert.equal(h.submit(plan).revision,1)
+  await h.end(s)
+  const read=(payload,id='main')=>h.call('read_result',payload,id)
+  function whole(id,ref,revision){
+    let next=0,body=''
+    do {
+      const page=read({dispatch:ref,revision,offset:next},id)
+      assert.ok(page.plan.length<=8000&&page.plan.isWellFormed())
+      body+=page.plan
+      next=page.next
+      assert.equal(page.offset+page.plan.length,next??page.total)
+    }while(next!==null)
+    return body
+  }
+  assert.equal(whole('main',dispatch,1),plan)
+  for(const extra of [{revision:2},{revision:1,offset:-1},{revision:1,offset:8000},{revision:1,limit:999999}])
+    assert.throws(()=>read({dispatch,...extra}))
+  const peer=h.call('dispatch',{task:'example',worker:'design-reviewer',reviewOf:dispatch,revision:1,goal:'评议指定版本'})
+  await h.end()
+  const reader=h.sends.at(-1).sessionId
+  assert.match(h.sends.at(-1).prompt,/reviewPlanRef/u)
+  assert.ok(h.sends.at(-1).prompt.length<12000)
+  assert.equal(whole(reader,peer.dispatch,1),plan)
+  assert.throws(()=>read({dispatch,revision:1},reader))
+  assert.throws(()=>read({dispatch:peer.dispatch,revision:2},reader))
+  h.call('complete',{summary:'请修订'},reader)
+  await h.end(reader)
+  h.decide(1,'revise')
+  await h.end()
+  h.submit(revision)
+  await h.end(s)
+  await h.recover()
+  const versions=read({dispatch}).design.versions
+  assert.equal(versions.length,2)
+  assert.equal(versions[1].plan,undefined)
+  assert.equal(versions[1].planLength,96000)
+  assert.equal(whole('main',dispatch,2),revision)
+  assert.equal(whole('main',dispatch,1),plan)
+  assert.equal((await h.run()).dispatches[0].design.versions[1].plan,revision)
+  assert.equal(h.decide(2).decision,'approve')
+})
+
 test('native Plan, advice, revision, approval, new design and implementation reuse one window and one thread',async t=>{
   const h=await designFixture(t,{prompt:'总师模式，每个任务的开发者必须先进入原生 Plan 模式进行详细设计，评审使用 gpt 6.3 astra ultra',plan:false})
   const {s,dispatch}=h

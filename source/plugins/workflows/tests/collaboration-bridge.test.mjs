@@ -93,6 +93,22 @@ for(const adapterId of ['codex','antigravity'])test(adapterId+' native Plan requ
   assert.equal(grant.server.plan,true)
   const invoke=await child(t,grant.server)
   assert.equal((await invoke({action:'submit_plan',data:'{"plan":"设计"}'})).isError,false)
+  const plan='## 中文设计\n\n'+'包括 "引用" \\ 路径、\n表格🧭\n'.repeat(3450)
+  assert.ok(plan.length>60000)
+  const calls=[]
+  scope.invoke=c=>{calls.push(c);return {length:c.data.plan.length}}
+  const direct=await invoke({action:'submit_plan',plan,data:'{"key":"v2"}'})
+  assert.equal(direct.isError,false)
+  assert.equal(JSON.parse(direct.content[0].text).length,plan.length)
+  assert.deepEqual(calls,[{action:'submit_plan',data:{key:'v2',plan}}])
+  for(const args of [
+    {action:'submit_plan',plan,data:'{"plan":"different"}'}, {action:'submit_plan',plan:123},
+    {action:'dispatch',plan}, {action:'submit_plan',plan,data:'{"write":true}'}
+  ])assert.equal((await invoke(args)).isError,true)
+  const invalid=await invoke({action:'submit_plan',data:'{"plan":"PRIVATE_FRAGMENT" , bad}'})
+  assert.match(invalid.content[0].text,/data.*JSON.*plan/u)
+  assert.doesNotMatch(invalid.content[0].text,/PRIVATE_FRAGMENT/u)
+  assert.equal(calls.length,1)
   scope.plan=false
   assert.equal((await invoke()).isError,true)
   scope.epoch='two'
@@ -101,4 +117,13 @@ for(const adapterId of ['codex','antigravity'])test(adapterId+' native Plan requ
   assert.equal(next.server.plan,false)
   assert.notEqual(next.server.id,grant.server.id)
   assert.equal((await invoke()).isError,true)
+})
+
+test('invalid actions, extra arguments and malformed data have distinct safe diagnostics',()=>{
+  assert.throws(()=>parseCall({action:'bad'}),/未知的协作操作/)
+  assert.throws(()=>parseCall({action:'send',scope:'other'}),/额外参数/)
+  assert.throws(()=>parseCall({action:'submit_plan',data:'x'.repeat(96001)}),/96001.*96000.*plan/)
+  assert.throws(()=>parseCall({action:'send',data:'{"invalid":secret}'}),e=>/JSON/.test(e.message)&&!e.message.includes('secret'))
+  const body='中文、"引号"'.repeat(6900)
+  assert.equal(parseCall({action:'submit_plan',data:JSON.stringify({plan:body})}).data.plan,body)
 })

@@ -6,21 +6,36 @@ export const actions = [
   'submit_plan','decide_plan','request_plan','list_workers','list_tasks','read_result','send','ask','reply','complete',
   'report_blocker','recover_worker','submit_patch','record_decision','pause','resume','stop','finish'
 ]
-export const description = 'Operate on the current DSH workflow. Call inspect for your role, permitted actions and examples. Supply action and data (one JSON object encoded as a string). Never include credentials or invent session identifiers.'
+export const description = 'Operate on the current DSH workflow. Call inspect for your role, permitted actions and examples. For submit_plan pass Markdown in plan directly. For other actions pass data as one JSON object encoded as a string. Never include credentials or invent session identifiers.'
+export const planLimit=96000
 export const parameters = {
   type:'object', additionalProperties:false, required:['action'],
   properties:{
     action:{type:'string',enum:actions},
-    data:{type:'string',description:'JSON object. Use {} if empty. Include a stable key for retries.'}
+    data:{type:'string',description:'JSON object. Use {} if empty. Include a stable key for retries.'},
+    plan:{type:'string',description:'Only for submit_plan. Complete Markdown, up to '+planLimit+' UTF-16 code units. Do not JSON-encode twice.'}
   }
 }
 export function parseCall(args) {
-  if (!args || !actions.includes(args.action) || Object.keys(args).some(k=>!['action','data'].includes(k)))
-    throw Error('未知的协作操作')
+  if (!args || !actions.includes(args.action)) throw Error('未知的协作操作，请检查 action 或使用 inspect')
+  const submit=args.action==='submit_plan'
+  if (Object.keys(args).some(k=>k!=='action'&&k!=='data'&&!(submit&&k==='plan')))
+    throw Error('协作操作包含额外参数。仅 submit_plan 可使用顶层 plan，其他参数请放进 data')
   const raw = args.data ?? '{}'
-  if (typeof raw !== 'string' || raw.length > 96000) throw Error('协作参数必须为有界 JSON 字符串')
-  const data = JSON.parse(raw)
+  const hint=submit?'。可直接用顶层 plan 传递 Markdown 正文，省略 data':''
+  if (typeof raw !== 'string') throw Error('data 必须是 JSON 字符串'+hint)
+  if (raw.length>96000) throw Error('data 长度 '+raw.length+'，上限 96000 个 UTF-16 单元'+hint)
+  let data
+  try {data=JSON.parse(raw)} catch {
+    // SyntaxError can include excerpts of private content.
+    throw Error('data 不是有效的 JSON 对象，请检查引号和转义'+hint)
+  }
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('协作参数需要 JSON 对象')
+  if(submit&&Object.hasOwn(args,'plan')){
+    if(typeof args.plan!=='string'||Object.keys(data).some(k=>k!=='key'))
+      throw Error('顶层 plan 必须是字符串，使用时 data 只能包含可选的 key')
+    data.plan=args.plan
+  }
   return {action:args.action,data}
 }
 export function nativeTool(agent,invoke) {

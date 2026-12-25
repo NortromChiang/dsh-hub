@@ -1,4 +1,5 @@
 import {check} from './plan.mjs'
+import {planLimit} from './collaboration-tool.mjs'
 import {dispatchById,inactive,mail,refreshTaskStatus,taskById,text} from './team-plan.mjs'
 
 // A design lives on a dispatch. The plan submitted by a worker is a proposal
@@ -40,8 +41,30 @@ export function attachReview(r,d,data){
 export function propose(d,entry,data){
   check(inPlan(d)&&entry.plan===true&&entry.write===false,'仅能在本次只读原生 Plan 中提交方案')
   const revision=d.design.versions.length+1
-  d.submission={revision,plan:text(data.plan,'设计方案',48000),request:entry.id}
+  const {plan}=data
+  check(typeof plan==='string'&&plan.trim()&&plan.isWellFormed()&&!plan.includes('\0'),'请在 plan 传入非空、完整的 Markdown 方案')
+  check(plan.length<=planLimit,'设计方案长度 '+plan.length+'，上限 '+planLimit+' 个 UTF-16 单元。请精简后整版重交，本次未接收')
+  d.submission={revision,plan,request:entry.id}
   return {dispatch:d.id,revision,awaitingNativeEnd:true}
+}
+
+// The ledger and workbench retain complete immutable versions. Large tool
+// responses advertise exact revision reads instead of a truncated proposal.
+export function designResult(design){
+  if(!design||JSON.stringify(design.versions).length<=64000)return design
+  return {...design,versions:design.versions.map(({plan,...v})=>({...v,planLength:plan.length})),
+    readPlan:'用 read_result 传入 dispatch、revision 和 offset，按 next 读取全文，直到 next 为 null'}
+}
+export function readPlanPage(d,{revision,offset=0,limit=8000}){
+  const plan=d.reviewOf?(revision===d.revision?d.reviewPlan:undefined):
+    d.design?.versions.find(v=>v.revision===revision)?.plan
+  check(typeof plan==='string'&&Number.isSafeInteger(revision),'无法读取这个方案版本')
+  check(Number.isSafeInteger(offset)&&offset>=0&&offset<plan.length&&
+    Number.isSafeInteger(limit)&&limit>=2&&limit<=8000&&!/[\uDC00-\uDFFF]/u.test(plan[offset]),
+    '请使用方案返回的 next 作为 offset，limit 范围 2 至 8000')
+  let end=Math.min(offset+limit,plan.length)
+  if(/[\uD800-\uDBFF]/u.test(plan[end-1]))end--
+  return {dispatch:d.id,revision,plan:plan.slice(offset,end),offset,total:plan.length,next:end<plan.length?end:null}
 }
 export function requestPlan(d,entry,data){
   check((d.design?.state==='approved'||d.approvedDesign)&&entry.plan===false&&entry.write&&!d.commit,'仅可在已批准方案的实施回合中重新请示设计')
