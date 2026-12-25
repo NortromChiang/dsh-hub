@@ -105,8 +105,9 @@ async function suffix(controller, sessionId, trackShell = false) {
   const state = await controller.state({sessionId}, signal())
   must(Number.isSafeInteger(state?.cursor) && state.cursor >= -1, 'STATE_UNAVAILABLE')
   const events = [], tools = []
-  let user, blank = true, lastChange = -1
+  let user, blank = true, lastChange = -1, usedTool = false
   for await (const e of history(controller,sessionId,state.cursor)) {
+    if(e.type==='tool/call'||e.type==='tool/result')usedTool=true
     if (emptySeedEnd(e)) continue
     if (!initial.has(e.type)) blank = false
     if (lastChange < 0 && !titles.has(e.type)) lastChange = e.seq
@@ -115,7 +116,7 @@ async function suffix(controller, sessionId, trackShell = false) {
     if (trackShell && (e.type === 'tool/call' || e.type === 'tool/result')) tools.push(toolEvidence(e))
     if (user && e.type === 'turn/start') break
   }
-  return {state,user,events:events.reverse(),tools:tools.reverse(),blank,lastChange}
+  return {state,user,events:events.reverse(),tools:tools.reverse(),blank,lastChange,usedTool}
 }
 
 function lastInput({state,user,events}) {
@@ -614,6 +615,21 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
         different(receipt.rpcId,requestId) || different(receipt.dshMessageId,view.user?.data.id) ||
         different(receipt.dshTurn,start.data.turn) || different(receipt.dshStartSeq,start.seq)))
       return conflict('NATIVE_RECEIPT_MISMATCH')
+    // A generic turn error never proves non-delivery. Require a terminal,
+    // matching main-channel receipt and a quiet suffix before offering to
+    // recover an undelivered notification. Never expose provider error text.
+    if(result.code==='TURN_ERROR'&&receipt?.phase==='not-dispatched'&&receipt.role==='main'&&
+      receipt.adapterId===route.adapterId&&receipt.rpcId===requestId&&receipt.dshTurn===start.data.turn&&
+      receipt.dshStartSeq===start.seq&&(receipt.openTools===0||receipt.openTools===undefined)&&
+      !view.usedTool&&!view.events.some(e=>e.type==='assistant/message')&&!activity(view.state)){
+      if(get('codingNsSidechat').busy(sessionId)||get('agents').get(sessionId)?.session.seq!==view.state.cursor+1)
+        return {status:'running'}
+      const error=view.events.at(-1)?.data.reason?.error
+      const rejected=route.adapterId==='antigravity'&&error?.code==='PROVIDER_ERROR'&&
+        typeof error.message==='string'&&error.message.trimEnd().endsWith('Unknown model ID: '+route.modelId)
+      settling.delete(sessionId)
+      return {status:'failed',code:rejected?'NATIVE_MODEL_REJECTED':'TURN_NOT_DISPATCHED',undelivered:true}
+    }
     if ((!receipt && result.status !== 'cancelled') || (receipt && !receipt.openTools &&
         (receipt.phase === result.status || (receipt.phase === 'not-dispatched' && result.status !== 'completed')))) {
       settling.delete(sessionId)

@@ -169,6 +169,7 @@ export function settle(run,item,receipt) {
     return true
   }
   if(receipt.status!=='completed'||receipt.executionIssue){
+    if(item.kind==='wake'&&receipt.status==='failed'&&receipt.undelivered===true)item.undelivered=true
     run.phase='blocked'
     run.reason=receipt.code||receipt.executionIssue||'主会话被停止，请核对执行状态'
   }else if(run.phase==='running'){
@@ -205,6 +206,15 @@ export function control(run,command,reason){
   }
   if(command==='resume'){
     check(['paused','blocked'].includes(run.phase)&&!run.outbox.some(o=>o.phase==='unknown'),'请先核对未确认的投递')
+    // Restore only the notifications from the last proven unsubmitted
+    // owner wake. The failed native turn stays settled in the audit trail.
+    const last=run.outbox.findLast(o=>o.sessionId===run.owner)
+    if(run.phase==='blocked'&&last?.undelivered&&last.code===run.reason){
+      for(const m of run.messages){
+        if(m.to===run.owner&&m.delivery===last.id&&!m.answeredBy&&
+          ['waiting','delivered'].includes(m.state)&&last.messages.includes(m.id))m.state='pending'
+      }
+    }
     if(run.stopReached){run.stopAfter='';run.stopReached=false}
     run.phase='running'
     run.reason=''

@@ -402,6 +402,44 @@ test('a queued writer rechecks the owner after dispatch and before starting',asy
   assert.match((await h.run()).reason,/收回写入/u)
 })
 
+test('only explicit resume restores the exact owner notifications backed by a non-dispatch receipt',async t=>{
+  for(const mode of ['ask','result','uncertain']){
+    const h=fixture(t)
+    await h.start()
+    await h.step()
+    launch(h)
+    h.finish()
+    await h.step()
+    const worker=h.sends[1].sessionId
+    if(mode==='ask')h.call('ask',{text:'请确定交付范围'},worker)
+    else h.call('complete',{summary:'待取回的结论'},worker)
+    h.finish(worker)
+    await h.step()
+    const wake=h.sends.at(-1)
+    const inspect=h.driver.inspect
+    h.driver.inspect=async(s,req)=>req===wake.requestId?{
+      status:'failed',code:'NATIVE_MODEL_REJECTED',undelivered:mode!=='uncertain'}:inspect(s,req)
+    await h.recover()
+    h.finish('main','failed')
+    await h.step()
+    assert.equal((await h.run()).phase,'blocked')
+    await h.recover()
+    await h.step()
+    assert.equal(h.sends.length,3)
+    await h.control('resume')
+    await h.step()
+    await h.step()
+    assert.equal(h.sends.length,4)
+    const next=h.sends.at(-1)
+    assert.equal(next.sessionId,'main')
+    assert.notEqual(next.requestId,wake.requestId)
+    assert.equal(next.previousRequestId,wake.requestId)
+    assert.equal(next.prompt===wake.prompt,mode!=='uncertain')
+    assert.equal((await h.run()).messages.filter(m=>['ask','result'].includes(m.kind)).length,1)
+    await assert.rejects(h.control('resume'))
+  }
+})
+
 test('no reply with only waiting workers shows a blocker and resumes the original question once',async t=>{
   const h=fixture(t)
   await h.start()

@@ -656,6 +656,34 @@ test('dispatch rechecks the caller fence and previous request immediately before
   assert.deepEqual(f.calls.slice(-2),['checked','prompt'])
 })
 
+test('only a matching undispatched receipt can distinguish pre-model errors from failed work',async()=>{
+  for(const scenario of ['model','unsent','started','tool','answer','open','foreign','partial','cancel','busy','changed']){
+    const f=setup()
+    await f.create();await f.send();f.begin()
+    const proof={rpcId:requestId,dshTurn:1,dshStartSeq:f.events.find(e=>e.type==='turn/start').seq,
+      adapterId:'antigravity',role:'main',phase:'not-dispatched'}
+    f.services.historyImport={crossProvider:{supports:()=>true,receipt:()=>proof}}
+    if(scenario==='started')proof.phase='failed'
+    if(scenario==='tool')f.emit('tool/call',{turn:1})
+    if(scenario==='answer')f.answer()
+    if(scenario==='open')proof.openTools=1
+    if(scenario==='foreign')proof.rpcId='someone-else'
+    if(scenario==='partial')delete proof.dshStartSeq
+    if(scenario==='busy')f.services.codingNsSidechat.busy=()=>true
+    f.end(scenario==='cancel'?'aborted':'error')
+    if(scenario==='changed')f.agent.session.seq++
+    f.events.at(-1).data.reason.error={code:'PROVIDER_ERROR',
+      message:'private Unknown model ID: '+(scenario==='unsent'?'another':'gemini-4-neon')}
+    const value=await f.inspect()
+    assert.equal(value.undelivered===true,['model','unsent'].includes(scenario),scenario)
+    if(scenario==='model')assert.equal(value.code,'NATIVE_MODEL_REJECTED')
+    if(scenario==='unsent')assert.equal(value.code,'TURN_NOT_DISPATCHED')
+    if(scenario==='foreign')assert.equal(value.code,'NATIVE_RECEIPT_MISMATCH')
+    if(scenario==='cancel')assert.equal(value.status,'cancelled')
+    assert.ok(!JSON.stringify(value).includes('private'))
+  }
+})
+
 test('after restart an edited same-id prompt or mismatched request header cannot pass',async () => {
   const f = setup()
   await f.create(); await f.send()
