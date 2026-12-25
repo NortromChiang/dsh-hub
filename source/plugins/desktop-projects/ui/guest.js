@@ -28,14 +28,52 @@
       if(item.getAttribute('aria-current')!=='true')item.click()
       await find(()=>account()?.getAttribute('aria-current')==='true')
     }
+    // The renderer may open another native task without a tree click. Only
+    // acknowledge the actual, mounted main view in this paired workspace.
+    function followMain(ctx,p,initial,valid,report){
+      const sessions=ctx.get('sessions').list,spaces=ctx.get('workspaces').list
+      let seen=initial,serial=0,timer,stopped=false
+      function sync(attempt=0){
+        clearTimeout(timer)
+        if(stopped||!valid()||document.hidden)return
+        const list=sessions.getSnapshot(),projects=spaces.getSnapshot()
+        if(list.phase!=='ready'||projects.phase!=='ready')return
+        const current=Object.values(list.byId).filter(s=>s.retainedBy?.mainView>0)
+        if(current.length!==1)return
+        const id=current[0].id
+        if(id===seen||!realSessionId(id)||projects.archivedSessionIds?.includes(id)||
+            !workspace(ctx,p)?.sessionIds.includes(id)||projects.items.filter(w=>w.sessionIds.includes(id)).length!==1)return
+        const views=[...document.querySelectorAll('[data-conversation-session]')].filter(node=>node.getClientRects().length)
+        if(views.length===1&&views[0].dataset.conversationSession===id){
+          seen=id
+          report(id,++serial)
+        }else if(attempt<80)timer=setTimeout(()=>sync(attempt+1),100)
+      }
+      const update=()=>sync()
+      const release=[sessions.subscribe(update),spaces.subscribe(update)]
+      document.addEventListener('visibilitychange',update)
+      window.addEventListener('hashchange',update)
+      window.addEventListener('focus',update)
+      update()
+      return ()=>{
+        stopped=true
+        clearTimeout(timer)
+        for(const off of release)off()
+        document.removeEventListener('visibilitychange',update)
+        window.removeEventListener('hashchange',update)
+        window.removeEventListener('focus',update)
+      }
+    }
     function guest(ctx){
       installEdit(ctx)
-      let revision=0,live=true,lastChannel
+      let revision=0,live=true,lastChannel,unfollow
       const css=document.createElement('style')
       const setHash=value=>{location.replace(location.pathname+'#'+value)}
       const enter=async()=>{
         const m=/^#dsh-tree\/([a-f0-9-]{36})\/(.{1,12288})$/.exec(location.hash)
         if(!m||lastChannel===m[1])return
+        unfollow?.()
+        unfollow=undefined
         lastChannel=m[1]
         const version=++revision,valid=()=>live&&version===revision
         try{
@@ -109,6 +147,11 @@
           }
           confirmed=true
           report()
+          if(valid()&&!standalone&&requested.replyIdentity===true&&requested.followMain===true&&realSessionId(selected)){
+            const paired=()=>valid()&&[ '#dsh-open/'+m[1], '#dsh-visit/'+m[1] ].some(prefix=>
+              location.hash===prefix||location.hash.startsWith(prefix+'/'))
+            unfollow=followMain(ctx,p,selected,paired,(id,n)=>setHash('dsh-visit/'+m[1]+'/'+n+'/'+id))
+          }
           if(valid()&&s.sessionId&&requested.selectedEvent)focusTaskEvent(s.sessionId,requested.selectedEvent)
           if(valid()&&s.sessionId&&s.locator)void revealSearchHit(ctx,{p,s},valid)
         }catch{if(valid())setHash('dsh-failed/'+m[1])}
@@ -128,13 +171,13 @@
           if(/^#dsh-open\//.test(location.hash))document.documentElement.dataset.treeGuest='1'
         }
         const detach=listenLinks(href=>{
-          if(!live||!lastChannel||!['#dsh-open/'+lastChannel,'#dsh-link/'+lastChannel+'/'].some(value=>location.hash.startsWith(value)))return false
+          if(!live||!lastChannel||!['#dsh-open/'+lastChannel,'#dsh-link/'+lastChannel+'/','#dsh-visit/'+lastChannel+'/'].some(value=>location.hash.startsWith(value)))return false
           const relay='dsh-link/'+lastChannel+'/'+crypto.randomUUID()+'/'+encodeURIComponent(href)
           setHash(relay)
           setTimeout(()=>{if(live&&location.hash==='#'+relay)setHash('dsh-open/'+lastChannel)},350)
         })
         window.addEventListener('hashchange',activate)
         activate()
-        return ()=>{live=false;detach();window.removeEventListener('hashchange',activate);css.remove();delete document.documentElement.dataset.treeGuest}
+        return ()=>{live=false;unfollow?.();detach();window.removeEventListener('hashchange',activate);css.remove();delete document.documentElement.dataset.treeGuest}
       },'navigation for paired desktop')
     }

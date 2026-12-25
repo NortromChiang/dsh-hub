@@ -117,6 +117,7 @@ def run_tests(cmd, env):
 def run_node(role, names, node, env):
     specs = [TESTS / (name + '.test.mjs') for name in names]
     specs.append(HUB / 'source/plugins/desktop-projects/test/edit.test.mjs')
+    specs.append(HUB / 'source/plugins/desktop-projects/test/guest-selection.test.mjs')
     output = run_tests([node, '--test', '--test-reporter=tap', '--test-concurrency=3', *specs],
                        {**env, 'DSH_GUARD_ROLE': role})
     stats = {k: int(v) for k, v in re.findall(

@@ -123,15 +123,17 @@
       const current=catalog.get().find(p=>p.status==='ready'&&p.generation===target.p.generation&&
         projectKey(p)===projectKey(target.p))
       const row=current?.sessions.find(s=>s.sessionId===id)
-      if(!row)return
+      const follow=reported?.nav===target.nav&&reported.follow
+      if(!row||follow&&row.archived)return
       if(reported?.nav===target.nav&&!reported.confirmed){
         reported.confirmed=true
         confirmVisit(current,{...row,selectedEvent:target.s.selectedEvent})
       }
-      const title=row.title||target.s.title
+      const same=!follow||target.s.sessionId===id
+      const title=row.title||(same?target.s.title:'')
       if(id===target.s.sessionId&&title===target.s.title)return
       if(row.blank)openedDrafts.add('s:'+id+projectKey(current))
-      selection.set({...target,s:{...target.s,...row,title}})
+      selection.set({...target,s:{...(same?target.s:{}),...row,title}})
     }
     catalog.subscribe(refreshSelection)
     function observeSession(target,id){
@@ -139,6 +141,18 @@
       if(target.s.sessionId&&target.s.sessionId!==id)return
       if(reported?.nav===target.nav&&reported.id===id)return
       reported={nav:target.nav,id}
+      refreshSelection()
+    }
+    // A visit can update selection only. Do not navigate again or resolve
+    // the previous task's notification on a different native session.
+    function observeVisit(ctx,request,url){
+      const visit=/^#dsh-visit\/([a-f0-9-]{36})\/([1-9][0-9]{0,8})\/([^/]+)$/u.exec(url.hash)
+      if(!visit||url.origin!==request.origin||url.pathname!=='/'||url.search||!realSessionId(request.visited)||
+          visit[1]!==request.channel||!realSessionId(visit[3])||Number(visit[2])<=(request.sequence||0))return
+      const {target}=request
+      if(selection.get()?.nav!==target.nav||!inPanel(ctx)||!epochOK(target.p))return
+      request.sequence=Number(visit[2])
+      reported={nav:target.nav,id:visit[3],confirmed:true,follow:true}
       refreshSelection()
     }
     const inPanel=ctx=>ctx.layout.panelInfo.getSnapshot().activePanelId===nativePanel
@@ -256,6 +270,7 @@
           if(request.target.s.selectedEvent)value.selectedEvent=request.target.s.selectedEvent
           if(request.target.s.locator&&searchToken(request.target.s.locator))value.locator=request.target.s.locator
           value.replyIdentity=true
+          value.followMain=true
           const dest=request.origin+'/#dsh-tree/'+request.channel+'/'+encodeURIComponent(JSON.stringify(value))
           void web.loadURL(dest).catch(()=>{if(request?.target===current.current)failed()})
         }
@@ -266,6 +281,7 @@
           const url=new URL(web.getURL())
           if(url.origin!==request.origin)return failed()
           if(request.target!==current.current)return
+          if(url.hash.startsWith('#dsh-visit/'))return observeVisit(ctx,request,url)
           const relay=/^#dsh-link\/([a-f0-9-]{36})\/([a-f0-9-]{36})\/([^/]{1,24576})$/u.exec(url.hash)
           if(relay&&url.pathname==='/'&&!url.search&&relay[1]===request.channel&&relay[2]!==lastLink&&
               selection.get()?.nav===request.target.nav&&inPanel(ctx)&&epochOK(request.target.p)){
