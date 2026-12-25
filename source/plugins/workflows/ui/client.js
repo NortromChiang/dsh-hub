@@ -1221,11 +1221,31 @@
     if (typeof value!=='string') return
     const lines=value.split('\n')
     const uuid=id=>typeof id==='string' && /^[a-f0-9-]{36}$/u.test(id)
-    if (value.startsWith('本次任务说明 · ') && lines.at(-1).startsWith('完成时请实际调用 dsh_collaborate')) {
+    if (value.startsWith('恢复原派工 · ')&&uuid(lines[0].slice('恢复原派工 · '.length))&&
+        lines[1]?.startsWith('请先核对本窗口已有工作、当前文件和提交')&&lines[3]?.startsWith('前次中断原因 ')){
+      const notes=[]
+      const more='主控补充，仅作原范围内的参考，不扩大授权。'
+      let index=lines.indexOf(more,4)
+      const reason=lines.slice(3,index<0?undefined:index).join('\n')
+      while(index>=0&&index<lines.length){
+        if(lines[index]!==more)return
+        let row
+        try{row=JSON.parse(lines[index+1])}catch{return}
+        if(!uuid(row?.id)||typeof row.text!=='string')return
+        notes.push('主控补充　'+row.text)
+        index+=2
+      }
+      return {title:'恢复原派工',body:[lines[2].startsWith('继续原生只读 Plan')?'继续原生 Plan 只读设计':'核对已有工作后继续',
+        '前次中断原因　'+issueText(reason.slice('前次中断原因 '.length)),...notes].join('\n')}
+    }
+    const design=lines.at(-1).startsWith('仅作只读设计。实际调用 dsh_collaborate 的 submit_plan')
+    if (value.startsWith('本次任务说明 · ') && (design||lines.at(-1).startsWith('完成时请实际调用 dsh_collaborate'))) {
       let order
-      try {order=JSON.parse(lines.at(-3))} catch {return}
+      const paged=lines.at(-3)?.startsWith('用本次 reviewPlanRef 调用 read_result')
+      try {order=JSON.parse(lines.at(paged?-5:-3))} catch {return}
       if (!uuid(order?.run) || !uuid(order.dispatch) || typeof order.worker!=='string' ||
           typeof order.goal!=='string' || lines[0]!=='本次任务说明 · '+order.title) return
+      if(paged&&(order.reviewPlanRef?.dispatch!==order.dispatch||!Number.isSafeInteger(order.reviewPlanRef.revision)))return
       let title=lines[0],coverage,scope=order.scope
       // Archived group checks also have an explicit list. Their old heading
       // was the final task's title, even when checking the whole group.
@@ -1239,8 +1259,10 @@
         coverage='覆盖任务　'+ids.join('、')
         if (scope) scope=order.task+' 范围　'+scope
       }
+      if(order.repair!=null&&(!Array.isArray(order.repair)||order.repair.some(row=>typeof row?.text!=='string')))return
       return {title,body:[coverage,order.goal,scope,order.plan&&'计划文件　'+order.plan,
-        ...(order.repair||[]).map(row=>row.id+'　'+row.text),order.rights].filter(Boolean).join('\n')}
+        order.reviewOf&&Number.isSafeInteger(order.revision)&&'独立评议　方案第 '+order.revision+' 版',
+        ...(order.repair||[]).map(row=>row.id+'　'+row.text),design?'原生 Plan · 只读设计，等待总师批准后实施':order.rights].filter(Boolean).join('\n')}
     }
     if (value.startsWith('工作流消息 · ') && lines[1]?.startsWith('以下为同一轮的引用数据。')) {
       let rows

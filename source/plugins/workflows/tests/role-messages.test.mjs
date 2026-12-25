@@ -255,6 +255,24 @@ test('new assignment and mailbox projections never parse an ordinary assistant b
   assert.match(taskView(note.replace(JSON.stringify({id,text:'问题'}),JSON.stringify(ask))).body,/read_result/u)
 })
 
+test('design, paged peer reviews and recovery notes keep the protocol out of the visible assignment',()=>{
+  const id='4ff530ce-2d29-4dff-a2b7-cfc7c8d0d36c'
+  const run={id,tasks:[{id:'A',title:'接口',group:'接口',checks:[],dependsOn:[]}]}
+  const job={id,task:'A',worker:'developer',goal:'补充边界',design:{state:'designing',versions:[]}}
+  const design=assignment(run,job)
+  assert.match(design,/submit_plan/)
+  assert.match(taskView(design).body,/原生 Plan · 只读设计/u)
+  const review=assignment(run,{...job,design:undefined,readOnly:true,reviewOf:id,revision:3,reviewPlan:'文'.repeat(80000)})
+  assert.match(review,/reviewPlanRef/)
+  assert.match(taskView(review).body,/方案第 3 版/u)
+  assert.doesNotMatch(taskView(review).body,/read_result|reviewPlanRef|文文/)
+  const recovery=['恢复原派工 · '+id,'请先核对本窗口已有工作、当前文件和提交，不得重复执行已完成的副作用。',
+    '继续原生只读 Plan，核对后补交 submit_plan 或请示。','前次中断原因 TURN_ERROR',
+    '主控补充，仅作原范围内的参考，不扩大授权。',JSON.stringify({id,text:'新的说明'})].join('\n')
+  assert.match(taskView(recovery).body,/只读设计[\s\S]*新的说明/u)
+  assert.equal(taskView(recovery+'bad'),undefined)
+})
+
 test('group checks identify the whole group to a worker and keep the last candidate distinct',()=>{
   const id='4ff530ce-2d29-4dff-a2b7-cfc7c8d0d36c'
   const ids=['A1','A2','A3']
