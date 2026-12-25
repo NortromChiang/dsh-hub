@@ -9,9 +9,11 @@ import {applicable,cleared,checkFor,dispatchById,freshId,identity,inactive,mail,
 import {adjustRun,changeSource,checkStop,limitOf,reached,validateAppend} from './team-changes.mjs'
 import {attachReview,decidePlan,designInfo,designResult,inPlan,planPending,propose,readOnlyTurn,readPlanPage,requestPlan,startDesign} from './team-design.mjs'
 
+// A commit holds the writer slot while its native tools remain read-only.
+const nativeReadOnly=d=>!d||!!d.commit||readOnlyTurn(d)
 const see=d=>({id:d.id,task:d.task,worker:d.worker,phase:d.phase,session:d.sessionId,
   binding:d.binding,check:d.check,repairOf:d.repairOf,commit:!!d.commit,result:d.result,
-  design:designInfo(d),reviewOf:d.reviewOf,revision:d.revision,recheckOf:d.recheckOf,readOnly:readOnlyTurn(d)})
+  design:designInfo(d),reviewOf:d.reviewOf,revision:d.revision,recheckOf:d.recheckOf,readOnly:nativeReadOnly(d)})
 const progress=t=>({id:t.id,title:t.title,group:t.group,status:t.status,checks:t.checks,
   plan:t.plan,dependsOn:t.dependsOn,revision:t.revision,summary:t.summary,patch:t.patch?.commit})
 function readResult(r,data,member){
@@ -20,7 +22,7 @@ function readResult(r,data,member){
   if(member.kind!=='owner'){
     const own=dispatchById(r,member.dispatch)
     check(own && (d.id===own.id || (own.recheckOf===d.id&&own.readOnly&&d.phase==='completed') || (d.phase==='completed'&&d.result?.verdict!=='return'&&
-      (own.candidate?.dispatch===d.id || own.groupTasks?.includes(d.task)||
+      (own.candidate?.dispatch===d.id || (own.commit?.dispatch===d.id&&own.sessionId===d.sessionId) || own.groupTasks?.includes(d.task)||
         taskById(r,own.task).dependsOn.includes(d.task)))),'无权读取该结果')
   }
   if(data.revision!==undefined){
@@ -31,7 +33,13 @@ function readResult(r,data,member){
 }
 function query(r,{action,data},member,root){
   switch(action){
-    case 'read_project':return readProject(root,data,r.patches)
+    case 'read_project':{
+      // The author may inspect its own verified receipt before native end.
+      // Publication to the rest of the team still requires complete + settle.
+      const own=member.kind==='worker'&&dispatchById(r,member.dispatch)
+      const proof=own?.commit&&own.phase==='running'&&own.sessionId===member.session&&own.proof
+      return readProject(root,data,proof?[...r.patches,proof]:r.patches)
+    }
     case 'read_result':return readResult(r,data,member)
     case 'list_tasks':return {tasks:r.tasks.map(progress)}
     case 'list_workers':return {workers:r.dispatches.map(d=>({...see(d),result:undefined}))}
@@ -40,7 +48,7 @@ function query(r,{action,data},member,root){
       const d=dispatchById(r,member.dispatch)
       const flow=r.workflow&&r.skills.workflows[r.workflow]
       return {run:r.id,phase:r.phase,round:r.round,actor:lead?r.mode:d?.worker,dispatch:d?.id,
-        workflow:flow?.name,instructions:flow?.text,readOnly:lead?!r.authority.coordinatorWrites:d?.readOnly,
+        workflow:flow?.name,instructions:flow?.text,readOnly:lead?!r.authority.coordinatorWrites:nativeReadOnly(d),
         ...(lead?{requirePlan:r.requirePlan,version:r.version,changeSource:changeSource(r),stopAfter:r.stopAfter,limits:r.limits??[],
           deferred:r.scopeChanges?.flatMap(c=>c.deferred.map(t=>t.id)),skills:describeSkills(r.skills),roles:r.roles,delivery:r.delivery||r.authority.delivery,
           tasks:r.tasks.map(progress),workers:r.dispatches.map(x=>({...see(x),result:undefined})),patches:r.patches}:
@@ -119,7 +127,9 @@ function planDispatch(r,data,root){
   check(!t.checks.some(c=>c.state==='returned'),'请先逐条裁决退回意见')
   const required=t.checks.find(c=>c.state==='repair-required')
   check(!required||data.repairOf===required.dispatch,'只允许派发已采纳的修复项')
-  const d={id:freshId(),task:t.id,worker:role.name,title:role.title,goal:text(data.goal,'任务说明',16000),
+  let notice
+  const goal=data.repairOf&&data.goal===undefined?'':text(data.goal,'任务说明',16000)
+  const d={id:freshId(),task:t.id,worker:role.name,title:role.title,goal,
     binding:chosen,readOnly,phase:'queued',createdAt:Date.now(),independent:role.independent}
   if(designing){
     startDesign(r,d)
@@ -139,7 +149,8 @@ function planDispatch(r,data,root){
     }
     checkCandidate(root,t.candidate)
     d.commit=t.candidate
-    d.goal='调用 submit_patch 提交指定候选，返回真实提交号。无需手工暂存。禁止推送、改写历史或附带其他文件。'
+    d.goal=['仅可只读核对指定候选，满足提交条件后调用 submit_patch，返回真实提交号。禁止推送、改写历史或附带其他文件。',
+      '主控要求仅限本次核验、提交和回执。无法确认或超出授权时先请示，不得提交。',goal].join('\n')
   }else if(data.repairOf){
     const original=dispatchById(r,data.repairOf)
     check(!readOnly&&required?.dispatch===original?.id&&required?.repairsLeft>0&&t.producer===role.name,
@@ -148,9 +159,11 @@ function planDispatch(r,data,root){
     const adopted=decision.items.filter(o=>o.adopt)
     d.repairOf=original.id
     d.repair=adopted.map(o=>({...original.result.findings.find(f=>f.id===o.id),reason:o.reason}))
-    // No raw reviewer output, comments or user-supplied routing prose enters
-    // the repair handoff. Deliver only the accepted findings and their evidence.
+    // Mixed decisions must never forward unfiltered prose. Each adopted
+    // finding already has a dedicated reason for scoped instructions.
     d.goal='仅处理本次采纳的修复项。自测后提交完整候选路径和更新后的提交信息。'
+    if(goal&&decision.rejected)notice='本次有驳回意见，只传递采纳项及其裁决依据，未转发未分项的 goal。必要时用 send 补充采纳项的核验要求。'
+    else if(goal)d.goal+='\n主控补充，仅限上述采纳范围。\n'+goal
     required.repairsLeft--
     required.state='repairing'
     d.candidate=t.candidate
@@ -194,7 +207,7 @@ function planDispatch(r,data,root){
   const prompt=assignment(r,d)
   check(prompt.length<=120000,'任务说明过长，请分解目标')
   makeDelivery(r,{kind:'assignment',sessionId:d.sessionId,dispatchId:d.id,prompt,binding:d.binding})
-  return {dispatch:d.id,task:t.id,worker:d.worker,queued:true}
+  return {dispatch:d.id,task:t.id,worker:d.worker,queued:true,...(notice?{notice}:{})}
 }
 
 function workerAction(r,member,entry,action,data,root){

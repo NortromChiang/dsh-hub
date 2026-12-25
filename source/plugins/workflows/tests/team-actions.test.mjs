@@ -132,10 +132,18 @@ for(const mode of ['architect','dispatcher'])test(mode+' gates feedback, limits 
     assert.equal(h.read().tasks[0].status,'repair-required')
     assert.equal(h.call('inspect').tasks[0].status,'repair-required')
     assert.equal(h.call('list_tasks').tasks[0].status,'repair-required')
-    const repair=h.give('work','developer',{repairOf:gate,goal:'DO_NOT_SEND'})
+    const supplied=role==='reviewer'
+    const response=h.call('dispatch',{task:'work',worker:'developer',repairOf:gate,...(supplied?{goal:'DO_NOT_SEND'}:{})})
+    const repair=response.dispatch
+    if(mode==='architect'&&supplied)assert.match(response.notice,/只传递采纳项/u)
+    else assert.equal(response.notice,undefined)
     assert.equal(h.read().tasks[0].status,'running')
     const prompt=h.read().outbox.at(-1).prompt
     assert.ok(prompt.includes('fix this'))
+    if(mode==='architect'){
+      assert.ok(prompt.includes('required'))
+      assert.ok(!prompt.includes('not applicable'))
+    }
     assert.equal(prompt.includes('DO_NOT_SEND'),mode==='dispatcher')
     h.done()
     assert.equal(h.report(repair),dev)
@@ -211,6 +219,26 @@ test('incomplete, conflicting or ambiguous branch names cannot arm a commit on a
   assert.equal(h.read().delivery,undefined)
 })
 
+test('an accepted repair carries coordinator verification details without exposing the review transcript',t=>{
+  const h=fixture(t)
+  const developer=develop(h)
+  const gate=h.give('one','reviewer')
+  h.done()
+  h.report(gate,{summary:'private review',verdict:'return',evidence:['private details'],
+    findings:[{id:'e',text:'字节比对缺少证据',hard:true}]})
+  h.call('record_decision',{dispatch:gate,items:[{id:'e',adopt:true,reason:'核对精确字节'}]})
+  const goal='请补齐精确命令、退出码及十六进制序列。\n正确文件无需修改。'
+  const repair=h.give('one','developer',{repairOf:gate,goal})
+  const run=h.read()
+  const d=dispatchById(run,repair)
+  assert.equal(d.sessionId,developer)
+  assert.ok(d.goal.includes(goal))
+  assert.match(d.goal,/仅处理本次采纳/u)
+  assert.ok(run.outbox.at(-1).prompt.includes(goal))
+  assert.doesNotMatch(run.outbox.at(-1).prompt,/private review|private details/u)
+  assert.equal(run.tasks[0].checks[0].repairsLeft,0)
+})
+
 test('five real commits correspond to five goals, stage gates and the requested model effort',t=>{
   const h=fixture(t,{text:'评审与验收均用 GPT-6.2 Sol ultra。图册的每个任务单独提交补丁到本地 develop，采用开发者写的提交说明。'})
   const git=(...args)=>execFileSync('/usr/bin/git',args,{cwd:h.root,encoding:'utf8'}).trim()
@@ -251,11 +279,22 @@ test('five real commits correspond to five goals, stage gates and the requested 
       h.done(reader)
       h.enter()
     }
-    const commit=h.give(id,'developer',{commit:true})
+    const goal='提交前核对最终长度，回报完整字节序列。'
+    const commit=h.give(id,'developer',{commit:true,goal})
+    const order=JSON.parse(h.read().outbox.at(-1).prompt.split('\n').find(l=>l.startsWith('{')))
+    assert.ok(order.goal.includes(goal))
+    assert.match(order.goal,/禁止推送/u)
+    assert.match(order.rights,/只读.*submit_patch/u)
     assert.throws(()=>h.call('send',{dispatch:commit,text:'请顺便修改'},'boss'),/提交派工/u)
     h.done()
     assert.equal(h.enter(commit),worker)
+    assert.equal(h.call('read_result',{dispatch:dev},worker).result.candidate.commitMessage,'Deliver '+id)
+    assert.throws(()=>h.call('read_project',{git:'show',commit:h.read().delivery.base},worker),/本轮已确认/u)
     const receipt=h.call('submit_patch',{},worker)
+    assert.ok(h.call('read_project',{git:'show',commit:receipt.commit},worker).text.includes('+'+id))
+    assert.equal(h.read().patches.length,ids.indexOf(id))
+    assert.equal(h.call('inspect',{},worker).readOnly,true)
+    assert.throws(()=>h.call('read_project',{git:'show',commit:h.read().delivery.base},worker),/本轮已确认/u)
     assert.equal(h.call('submit_patch',{},worker).commit,receipt.commit)
     h.call('complete',{summary:'submitted',commit:receipt.commit},worker)
     h.done(worker)
