@@ -1418,7 +1418,7 @@
   }
 
   function factory(require) {
-    const {createElement:h,Fragment,useState,useEffect,useRef,useMemo,useSyncExternalStore} = require('react')
+    const {createElement:h,Fragment,useState,useEffect,useLayoutEffect,useRef,useMemo,useSyncExternalStore} = require('react')
     const protocolStyle={fontSize:'var(--dsh-content-font-size-secondary, 13px)',lineHeight:1.6,
       color:'var(--dsw-alias-label-secondary, inherit)',marginTop:6,minWidth:0,maxWidth:'100%'}
     const bodyStyle={display:'block',whiteSpace:'pre-wrap',overflowWrap:'anywhere'}
@@ -1470,6 +1470,99 @@
       return h(Fragment,null,
         h(renderer,{...original,node:projected}),
         reply && h(Protocol,{key:node.key,summary:'工作流回执'},reply.raw))
+    }
+    // Group only consecutive, mounted rc.4 rows. A virtual page, another
+    // turn, normal tool, failure or text node always starts a new group.
+    // Keep the original renderer and native controls in their own slots.
+    const lists=new WeakMap(),knownInputs=new WeakMap()
+    function attachTool(element,type,turn,update){
+      const row=element.closest('[data-chat-flow-kind="tool-call"]')
+      const parent=row?.parentElement
+      if(!parent||row.dataset.chatTurn!==String(turn))return
+      let list=lists.get(parent)
+      if(!list){
+        const rows=new Map()
+        let pending=false
+        function schedule(){
+          if(pending)return
+          pending=true
+          queueMicrotask(()=>{
+            pending=false
+            if(!rows.size)return
+            let group=[]
+            function flush(){
+              if(!group.length)return
+              const reads=group.filter(r=>r.type==='read').length
+              const summary=[reads<group.length&&'协作调用 '+(group.length-reads)+' 次',reads&&'只读查询 '+reads+' 次']
+                .filter(Boolean).join(' · ')
+              const open=group.some(r=>r.open)
+              const members=group
+              const toggle=()=>{for(const item of members)item.open=!open;schedule()}
+              for(const item of members){
+                item.open=open
+                const title=item===members[0]?summary:''
+                item.toggle=toggle
+                if(item.displayed?.title===title&&item.displayed.open===open)continue
+                item.displayed={title,open,toggle:()=>item.toggle()}
+                item.update(item.displayed)
+              }
+              group=[]
+            }
+            for(const child of parent.children){
+              const current=rows.get(child)
+              if(!current||group.length&&current.turn!==group[0].turn)flush()
+              if(current)group.push(current)
+            }
+            flush()
+          })
+        }
+        const observer=new MutationObserver(schedule)
+        observer.observe(parent,{childList:true})
+        lists.set(parent,list={rows,schedule,observer})
+      }
+      const item={type,turn,update,open:false}
+      list.rows.set(row,item)
+      list.schedule()
+      return ()=>{
+        if(list.rows.get(row)===item)list.rows.delete(row)
+        if(list.rows.size)return list.schedule()
+        list.observer.disconnect()
+        lists.delete(parent)
+      }
+    }
+    function ToolRows({type,turn,children}){
+      const marker=useRef(null)
+      const [group,setGroup]=useState(null)
+      useLayoutEffect(()=>attachTool(marker.current,type,turn,setGroup),[type,turn])
+      const folded=group&&!group.open&&!group.title
+      return h('div',{ref:marker,hidden:!!folded,'data-workflow-folded':folded||undefined},
+        group?.title&&h(Fragment,null,
+          h('style',null,'[data-chat-flow-kind="tool-call"]:has([data-workflow-folded]){display:none}'),
+          h('button',{type:'button','aria-expanded':group.open,onClick:group.toggle,
+            title:'原生记录的参数为空对象。展开查看原始调用与操作。',
+            style:{...protocolStyle,margin:0,cursor:'pointer',background:'none',border:0,padding:'4px 0',textAlign:'start'}},
+          (group.open?'▾ ':'▸ ')+group.title)),
+        h('div',{hidden:!!group&&!group.open},children))
+    }
+    function TurnTools({original,type,turn,children}){
+      const users=original.useChat(snapshot=>snapshot.nodes.turnDataSource(turn,'user'))
+      const inputs=useSyncExternalStore(users.subscribe,users.getSnapshot)
+      const input=inputs.length===1&&inputs[0]
+      if(!input||typeof input!=='object')return children
+      if(!knownInputs.has(input))knownInputs.set(input,!!taskOf(input))
+      return knownInputs.get(input)?h(ToolRows,{type,turn},children):children
+    }
+    function Tool({renderer,original}){
+      const {node,useChat}=original
+      const root=node.data?.root,turn=node.location?.turn?.turn
+      const native=h(renderer,original)
+      if(!Number.isSafeInteger(turn)||!useChat||root?.kind!=='tool-result'||root.isError!==false||
+        root.error||root.meta?.stopped||root.subCalls?.length||typeof root.call?.argsRaw!=='string'||
+        !/^\s*\{\s*\}\s*$/u.test(root.call.argsRaw))return native
+      const type=({'dsh_collaboration.dsh_collaborate':'collab',
+        'dsh_plan_readonly.read_only_command':'read',__proto__:null})[root.call.name]
+      if(!type||root.name!==root.call.name)return native
+      return h(TurnTools,{key:node.key,original,type,turn},native)
     }
     // rc.4 only grants a component access to its declared child slots. Mirror
     // the selected renderer's actions, reasoning and images under our own names.
@@ -1523,6 +1616,7 @@
       if (ctx.slots.entries && ctx.slots.subscribe) {
         installMessages(ctx.slots,'user',Task)
         installMessages(ctx.slots,'assistant-step',Assistant)
+        installMessages(ctx.slots,'tool-call',Tool)
       }
       ctx.inject(['sidebarRight','sidebarRightTabs','workspaces','sessions','inputTriggers'],scope=>{
         const channels=new Map()

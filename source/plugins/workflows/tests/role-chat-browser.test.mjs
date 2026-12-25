@@ -157,6 +157,81 @@ test('rc.4 chat • late renderer, history backfill, streamed receipt and native
   assert.deepEqual(errors,[])
 })
 
+test('rc.4 tool slots • backfill, batching, native actions, streaming errors and unrelated turns',chromiumOptions,async t=>{
+  const {page,errors}=await setupPage(t)
+  const bundle=execFileSync('tar',['-xOf',archive,'app/node_modules/@deepseek-ai/dsh-client-ui-tool/lib/client.js'],
+    {encoding:'utf8',maxBuffer:4<<20})
+  assert.match(bundle,/key:.tool-call.[\s\S]{1,100}tool\.call\.toolview/u)
+  await page.evaluate(()=>{
+    const {createElement:h}=libs.react
+    const root=libs['react-dom-client'].createRoot(document.querySelector('main'))
+    const slots=new libs['@deepseek-ai/dsh-client-ui-slots'].SlotCore()
+    const name='conversation.chat.node',keyed={kind:'keyed',scope:'session'},body='tool.call.toolview'
+    slots.register({name:'root',children:{[name]:keyed}},()=>null)
+    const cleanup=[]
+    slots.inject=(_,mount)=>cleanup.push(mount())
+    libs['@local/dsh-workflows'].apply({slots,inject(){}})
+    slots.register({name,key:'tool-call',children:{[body]:keyed}},({node,renderSlot})=>renderSlot(body,node.data.root))
+    slots.register({name:body,key:'original'},({callId})=>h('button',{onClick:()=>{window.inspected=callId}},'原始调用 '+callId))
+    const id='4ff530ce-2d29-4dff-a2b7-cfc7c8d0d36c'
+    const prompt='工作流消息 · 请在原任务上继续\n以下为同一轮的引用数据。\n'+JSON.stringify({id,text:'核对'})+'\n收到'
+    const subs=new Set()
+    let users=[]
+    const source={subscribe:f=>{subs.add(f);return ()=>subs.delete(f)},getSnapshot:()=>users}
+    const nodes={turnDataSource:()=>source}
+    window.inputs=valid=>{
+      users=[{source:{kind:'user'},content:[{type:'text',text:valid?prompt:'普通对话'}]}]
+      for(const fn of subs)fn()
+    }
+    window.tools=(extra=0,split=false)=>{
+      const component=slots.entriesOfSlot(name).find(e=>e.options.key==='tool-call').component
+      const props={useChat:f=>f({nodes}),renderSlot:(key,value)=>h(slots.entriesOfSlot(key)[0].component,value)}
+      const tool=(id,type='collab',turn=3)=>{
+        const name=type==='read'?'dsh_plan_readonly.read_only_command':type==='other'?'bash':'dsh_collaboration.dsh_collaborate'
+        const result={callId:id,name,isError:type==='error',kind:type==='live'?undefined:'tool-result',
+          call:{name,argsRaw:type==='args'?'{"id":1}':'{}'},meta:{stopped:type==='stopped'}}
+        const node={key:id,location:{kind:'step',turn:{turn}},data:{root:result}}
+        return h('div',{key:id,'data-chat-flow-kind':'tool-call','data-chat-turn':turn},
+          h('div',{'data-slot':name},h(component,{...props,node})))
+      }
+      root.render(h('div',null,...Array.from({length:100+extra},(_,i)=>tool('a'+i,i<40?'read':'collab')),
+        split&&h('p',null,'中间的说明'),tool('last'),tool('b','collab',4),
+        ...['error','args','live','stopped','other'].map(type=>tool(type,type))))
+    }
+    window.stop=()=>{root.unmount();for(const off of cleanup)off();return subs.size}
+  })
+  const raw=page.getByRole('button',{name:/原始调用/u})
+  await page.evaluate(()=>window.tools())
+  await raw.first().waitFor()
+  assert.equal(await raw.count(),107)
+  await page.evaluate(()=>window.inputs(true))
+  const first=page.getByRole('button',{name:/协作调用 61 次 · 只读查询 40 次/})
+  await first.waitFor()
+  assert.equal(await raw.count(),5)
+  await first.click()
+  const button=page.getByRole('button',{name:'原始调用 a60',exact:true})
+  await button.click()
+  assert.equal(await page.evaluate(()=>window.inspected),'a60')
+  await page.evaluate(()=>window.tools(2,true))
+  const after=page.getByRole('button',{name:/协作调用 62 次 · 只读查询 40 次/})
+  await after.waitFor()
+  assert.equal(await after.getAttribute('aria-expanded'),'true')
+  await after.click()
+  await button.waitFor({state:'hidden'})
+  // A late text row splits the open group. Collapsing the first part
+  // must leave the original last action open in its independent group.
+  assert.equal(await raw.count(),6)
+  await page.getByRole('button',{name:'原始调用 last',exact:true}).waitFor()
+  await page.getByRole('button',{name:/协作调用 1 次$/,expanded:true}).click()
+  await page.getByRole('button',{name:'原始调用 last',exact:true}).waitFor({state:'hidden'})
+  assert.equal(await raw.count(),5)
+  await page.evaluate(()=>window.inputs(false))
+  await button.waitFor()
+  assert.equal(await raw.count(),109)
+  assert.equal(await page.evaluate(()=>window.stop()),0)
+  assert.deepEqual(errors,[])
+})
+
 test('rc.4 submit machine and composer chain • native input ownership, draft retention, approvals, progress and exit',chromiumOptions,async t=>{
   const {page,errors}=await setupPage(t)
   // Exercise the pinned state transitions, including the default-send fallback,
