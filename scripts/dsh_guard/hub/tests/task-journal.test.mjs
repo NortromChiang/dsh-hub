@@ -35,6 +35,11 @@ function ui(fetch){
  return runInNewContext(src+'\n;({triage,visibleQueue,blueTasks,attention,trackTasks,banners,markRead,archiveIssue,taskUnread,confirmVisit,mainPhaseLabel})',
   {require:()=>({}),console,fetch,AbortSignal,document:{},window:{},setTimeout:()=>{},clearTimeout:()=>{},URL,h:()=>{}})
 }
+test('a native turn can complete while a workflow still has outstanding tasks',()=>{
+ const tree=ui()
+ assert.equal(tree.mainPhaseLabel({facts:{mainPhase:'completed'}}),'回合已完成')
+ assert.equal(tree.mainPhaseLabel({facts:{mainPhase:'failed'}}),'执行失败')
+})
 test('failure then success in one poll, 100 repeats, late replay, restart and two windows',async t=>{
  const f=setup(t)
  const end=(seq,kind)=>f.event('turn/end',seq,{turn:seq,reason:{kind}})

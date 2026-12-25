@@ -120,7 +120,8 @@
       if(s.recovery&&!(s.recovery==='unknown'&&viewedReceipt(s)))return s.recovery
       return blueTasks.get().get(taskKey(p,s))
     }
-    const mainPhaseLabel=s=>s.facts?.mainPhase==='uncertain'&&viewedReceipt(s)?'':phaseName(s.facts?.mainPhase)
+    const mainPhaseLabel=s=>s.facts?.mainPhase==='uncertain'&&viewedReceipt(s)?'':
+      s.facts?.mainPhase==='completed'?'回合已完成':phaseName(s.facts?.mainPhase)
     const readStamp=s=>s.pulse?'event:'+s.pulse.seq:'native:'+(s.updatedAt??'unread')
     function taskUnread(p,s){
       const meta=taskMeta(p,s)
@@ -460,7 +461,7 @@
               h('span',{className:'dt-name'},meta.favorite?'★ ':'',title,h('span',{className:'dt-meta'},
                 [meta.pinned?'已置顶':'',vendorLabel(s),flag,!s.sessionId&&s.archived?'归档':'',s.appCopy?'副本':'',
                  s.facts?.worktree?'独立工作树':'',mainPhaseLabel(s),visibleQueue(s)?'队列 '+visibleQueue(s):'',s.facts?.side==='active'?'侧聊中':''].filter(Boolean).join(' · '))),
-              attention(p,s)?h('span',{className:'dt-attention'},hints[attention(p,s)]):h('time',null,dayText(s.at)))
+              attention(p,s)?h('span',{className:'dt-attention'},attention(p,s)==='done'?'回合已完成':hints[attention(p,s)]):h('time',null,dayText(s.at)))
           }),
           phase==='loading'?h('span',{className:'dt-off',role:'status'},'正在汇集历史…'):null,
           phase==='ready'&&pages.partial?h('span',{className:'dt-off'},'部分历史源暂不可用 · 可重试刷新'):null,
