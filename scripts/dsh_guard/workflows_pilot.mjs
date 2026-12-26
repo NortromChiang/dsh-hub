@@ -1,7 +1,7 @@
 import {registeredWorkspace,storedDirectory} from '../../source/common/workspace.mjs'
 // Local acceptance helper. This test-only plugin has no RPC surface and does
 // not supply a production no-tools attestation. A launch never sends a prompt.
-import {readIdentity,smokeEnvironment} from './workflows_smoke.mjs'
+import {codingnsRelease,readIdentity,smokeEnvironment} from './workflows_smoke.mjs'
 import {createHash,randomUUID} from 'node:crypto'
 import {readFileSync,writeFileSync,lstatSync,realpathSync,readdirSync,mkdirSync} from 'node:fs'
 import {execFileSync,spawn} from 'node:child_process'
@@ -14,8 +14,6 @@ const config=join(home,'pilot.json')
 const installed=join(home,'profiles/web/node_modules')
 const hash=data=>createHash('sha256').update(data).digest('hex')
 const launch='/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'
-const ux30='f17b8ec2955a0eeee6d0f317eecce1819ea6fc1c5af101b516947f8fea4a3970'
-const pkg=resolve(import.meta.dirname,'../../release/latest/jingyi0605-codingns4dsh-0.2.3-beta.10.ux.30.tgz')
 function secure(path){
  const st=lstatSync(path)
  assert.equal(realpathSync(path),path)
@@ -23,7 +21,7 @@ function secure(path){
  assert.equal(st.mode&0o077,0)
 }
 function verifyRuntime(){
- assert.equal(hash(readFileSync(pkg)),ux30)
+ const pkg=codingnsRelease()
  for(const name of ['registry','codex-driver','antigravity-driver','acp-cli-driver','feature']){
    const rel='data/build/dist/host/cli-adapters/'+name+'.js'
    const expected=execFileSync('/usr/bin/tar',['-xOf',pkg,'package/'+rel],{maxBuffer:4000000})

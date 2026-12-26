@@ -71,14 +71,21 @@ function python(script, input) {
   }))
 }
 function baseline() {
-  const m = python('from active_releases import CURRENT,manifest;import json;print(json.dumps(dict(root=str(CURRENT),profile=manifest()["profiles"]["mac"])))')
-  check(basename(m.root)==='release' &&
-    m.profile['@jingyi0605/codingns4dsh'].version==='0.2.3-beta.10.ux.30','BASELINE_CHANGED')
+  const m = python('from active_releases import CURRENT,manifest;import json;m=manifest();print(json.dumps(dict(root=str(CURRENT),host=m["host"],profile=m["profiles"]["mac"])))')
+  check(m.root===join(hub,'release') && m.host==='0.4.0-rc.1' &&
+    m.profile['@jingyi0605/codingns4dsh'].version==='0.2.3-beta.10.ux.32','BASELINE_CHANGED')
   return {...m,cli:JSON.parse(readFileSync(join(m.root,'acceptance.json'),'utf8')).mac.cli}
 }
-function unpack(root, spec, subpath) {
-  const file = join(hub,'release/latest',spec.file)
+function releaseFile(spec) {
+  const file=join(hub,'release/latest',spec.file)
   check(realpathSync(file)===file && hash(readFileSync(file))===spec.sha256,'PACKAGE_CHECKSUM')
+  return file
+}
+export function codingnsRelease() {
+  return releaseFile(baseline().profile['@jingyi0605/codingns4dsh'])
+}
+function unpack(root, spec, subpath) {
+  const file = releaseFile(spec)
   execFileSync('/usr/bin/tar',['-xzf',file,'-C',root,'package/package.json','package/'+subpath],
     {env:smokeEnvironment(),stdio:'ignore',timeout:15000})
   check(JSON.parse(readFileSync(join(root,'package/package.json'),'utf8')).version===spec.version,'PACKAGE_VERSION')
@@ -133,7 +140,9 @@ async function probe() {
   const routes={},choices={},report={}
   try {
     const build=unpack(temp,ref.profile['@jingyi0605/codingns4dsh'],'data/build/dist')
-    symlinkSync(join(hub,'plugins/Codingns4DSH/node_modules'),join(temp,'node_modules'),'dir')
+    const modules=python('import sys,json;sys.path.insert(0,"..");from hub_config import load;print(json.dumps(load()["desktop"]["node_modules"]))')
+    check(realpathSync(modules)===modules && lstatSync(modules).isDirectory(),'MODULES_UNAVAILABLE')
+    symlinkSync(modules,join(temp,'node_modules'),'dir')
     for (const kind of ['codex','agy']){
       let driver
       const result=report[kind]={ok:false}
@@ -183,7 +192,7 @@ if (process.argv[1] && resolve(process.argv[1])===import.meta.filename) {
   try {
     const cwd=workspacePath()
     if(process.argv[2]==='--probe'){
-      // Running in a clean child keeps UX30's internal CLI detection isolated.
+      // Running in a clean child keeps the adapter’s internal CLI detection isolated.
       await probe()
     }else{
       const {status,stdout}=await import('node:child_process').then(({spawnSync})=>spawnSync(process.execPath,
