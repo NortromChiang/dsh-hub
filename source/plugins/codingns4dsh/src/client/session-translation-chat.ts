@@ -4,15 +4,12 @@ import { createPortal } from 'react-dom'
 import type { AssistantBlock } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
   DisclosureRow,
-  FileTypeIcon,
   IconCheckOutlineRegular,
   IconCopyOutlineRegular,
   IconThinkOutlineRegular,
   JsonBlock,
   MarkdownText,
   TextShimmer,
-  fileExtension,
-  fileSizeText,
   writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -412,9 +409,6 @@ function UserMessageNodeView(props: any): ReactElement | null {
   const translationRecord = record === undefined ? undefined : inputRecordForAction(record)
   const labels = Array.isArray(data.referenceLabels) ? data.referenceLabels.filter((label: unknown): label is string => typeof label === 'string') : []
   const skillNames = Array.isArray(data.skillNames) ? data.skillNames.filter((name: unknown): name is string => typeof name === 'string') : []
-  const showBubble = parts.text !== '' || parts.rest.length > 0
-  const images = parts.attachments.filter((attachment) => attachment.type === 'image')
-  const compactImages = images.length > 1
   const messageId = `user-${String(data.seq ?? props.node.id ?? 'message')}`
   const chatT = props.t as (key: string, params?: Record<string, unknown>) => string
 
@@ -422,66 +416,12 @@ function UserMessageNodeView(props: any): ReactElement | null {
     'data-chat-flow-kind': 'user',
     style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 },
   },
-  (props.presentation as MessagePresentation).kind === 'factory' ? (props.presentation as MessagePresentation).userContent(props, {
+  (props.presentation as MessagePresentation).userContent(props, {
     text: parts.text,
     attachments: parts.attachments.map(item => item.type === 'image' ? { type: 'image', image: { attachment: item.attachment } } : item),
     extraBlocks: parts.rest,
     referenceLabels: labels,
-  }, { sessionLabels: labels, skillNames }) : createElement('div', {
-    style: {
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'flex-end',
-      gap: 8,
-      minWidth: 0,
-      maxWidth: 'min(calc(var(--dsh-chat-content-width, 748px) * .702), 82%)',
-    },
-  },
-  parts.attachments.length > 0 ? createElement('div', {
-    'data-message-attachments': true,
-    style: { display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, maxWidth: '100%' },
-  }, ...parts.attachments.map((attachment, index) => attachment.type === 'image'
-    ? createElement('div', { key: `image-${index}` }, (props.presentation as MessagePresentation).images(props, { images: [{ attachment: attachment.attachment }], align: 'end', compact: compactImages }))
-    : createFileAttachment(attachment.file, index))) : null,
-  showBubble ? createElement('div', {
-    'data-message-bubble': '',
-    style: {
-      boxSizing: 'border-box',
-      maxWidth: '100%',
-      padding: '10px 16px',
-      borderRadius: 'var(--dsw-radius-xl, 18px)',
-      color: dshThemeColor.labelPrimary,
-      background: 'var(--dsw-specific-bubble, var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.08)))',
-      fontSize: 'var(--dsh-content-font-size, 14px)',
-      lineHeight: 'calc(22px + var(--dsh-content-font-delta, 0px))',
-      whiteSpace: 'pre-wrap',
-      wordBreak: 'break-word',
-    },
-  },
-  (props.presentation as MessagePresentation).projectText(
-    parts.text,
-    labels,
-    skillNames,
-    'skill',
-    typeof props.openFile === 'function' && typeof props.openSkill === 'function'
-      ? { openFile: props.openFile, openSkill: props.openSkill }
-      : undefined,
-  ),
-  ...parts.rest.map((block, index) => createElement(JsonBlock, {
-    key: `extra-${index}`,
-    label: chatT('message.extraBlock'),
-    payload: block,
-    truncatedLabel: (total: number) => chatT('json.truncated', { total }),
-  })),
-  ) : null,
-  labels.length === 0 ? null : createElement('div', {
-    style: {
-      color: dshThemeColor.labelTertiary,
-      fontSize: 'var(--dsh-content-font-size-secondary, 13px)',
-      lineHeight: 'calc(18px + var(--dsh-content-font-delta-secondary, 0px))',
-    },
-  }, chatT('message.referenceSummary', { labels: labels.join(chatT('message.referenceSeparator')) })),
-  ),
+  }, { sessionLabels: labels, skillNames }),
   createElement('div', {
     style: {
       display: 'flex',
@@ -532,33 +472,6 @@ export function WorkspaceMcpMessageOrigin({ services, sessionId, messageId, t }:
       style: { ...recoveryButtonStyle, padding: '2px 6px', fontSize: uiFontSize(11) },
     }, t('workspaceMcp.messageOrigin')),
     expanded ? createElement('span', { style: { overflowWrap: 'anywhere' } }, t('workspaceMcp.messageAgentId', { id: origin.agentId })) : null,
-  )
-}
-
-function createFileAttachment(file: Record<string, unknown>, index: number): ReactElement {
-  const name = typeof file.name === 'string' ? file.name : ''
-  const bytes = typeof file.bytes === 'number' ? file.bytes : 0
-  return createElement('span', {
-    key: `file-${index}`,
-    title: name,
-    style: {
-      display: 'inline-flex',
-      alignItems: 'center',
-      minWidth: 0,
-      maxWidth: '100%',
-      gap: 8,
-      padding: '8px 10px',
-      border: `1px solid ${dshThemeColor.border}`,
-      borderRadius: 8,
-      color: dshThemeColor.labelPrimary,
-      background: dshThemeColor.surfaceSubtle,
-    },
-  },
-  createElement(FileTypeIcon, { path: name, style: { flex: 'none' } } as never),
-  createElement('span', { style: { display: 'flex', flexDirection: 'column', minWidth: 0, textAlign: 'left' } },
-    createElement('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, name),
-    createElement('span', { style: { color: dshThemeColor.labelSecondary, fontSize: 11 } }, [fileExtension(name).toUpperCase().slice(0, 8), fileSizeText(bytes)].filter(Boolean).join(' ')),
-  ),
   )
 }
 

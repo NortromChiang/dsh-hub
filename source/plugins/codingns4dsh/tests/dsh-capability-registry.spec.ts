@@ -71,10 +71,10 @@ test('FeatureRegistry 根据能力要求阻止、禁用或允许降级', async (
   assert.equal(registry.getSnapshot('optional').state, 'disabled')
 })
 
-test('capability matrix contains minimum-gated routes and historical compatibility routes', () => {
+test('capability matrix keeps the supported settings routes and rejects expired entries', () => {
   const settingsRoutes = DSH_CAPABILITY_MATRIX.filter((route) => route.capability === 'settings.store')
-  assert.ok(settingsRoutes.some((route) => route.supportedDsh.includes('0.1.5-rc.3')))
-  assert.ok(settingsRoutes.some((route) => route.supportedDsh.includes('0.1.7-rc.2')))
+  assert.ok(DSH_CAPABILITY_MATRIX.every(route => !route.supportedDsh.startsWith('>=0.1.')))
+  assert.ok(DSH_CAPABILITY_MATRIX.every(route => !route.supportedDsh.endsWith('<=0.2.1-alpha.2')))
   assert.ok(settingsRoutes.some((route) => route.supportedDsh === SUPPORTED_DSH_COMPATIBILITY))
   assert.ok(settingsRoutes.every((route) => route.consumers.length > 0))
 })
@@ -110,8 +110,7 @@ test('PeerHost 八项能力已进入矩阵并覆盖支持版本', () => {
     const routes = DSH_CAPABILITY_MATRIX.filter((route) => route.capability === capability)
     assert.ok(routes.length > 0)
     assert.ok(routes.every((route) => route.consumers.length > 0))
-    assert.ok(routes.some((route) => route.supportedDsh.includes('0.1.5-rc.3')))
-    assert.ok(routes.some((route) => route.supportedDsh.includes('0.1.7-rc.2')))
+    assert.ok(routes.every((route) => route.supportedDsh === SUPPORTED_DSH_COMPATIBILITY))
   }
 })
 
@@ -161,27 +160,29 @@ test('pre-boot Transport 按页面 shim 状态解析：已安装即 ready，缺�
 })
 
 test('PeerHost 未注入适配器时生成不可用诊断', () => {
-  const host = createDshCapabilityRegistry('0.1.6-alpha.2', 'host', {}).getProfile({})
-  const client = createDshCapabilityRegistry('0.1.6-alpha.2', 'client', {}).getProfile({})
+  const host = createDshCapabilityRegistry(SUPPORTED_DSH_VERSION, 'host', {}).getProfile({})
+  const client = createDshCapabilityRegistry(SUPPORTED_DSH_VERSION, 'client', {}).getProfile({})
   assert.equal(host.capabilities.get('peer-host.store')?.status, 'unavailable')
   assert.equal(client.capabilities.get('peer-host.native-navigation')?.status, 'unavailable')
 })
 
-test('三个 DSH fixture 都能解析到集中式设置路由', () => {
+test('低于兼容下界的设置与 RPC 不再按同名旧接口激活', () => {
   const fixtures = [
-    ['0.1.5-rc.3', { settings: { register: () => undefined }, connection: {} }, 'settings-scope'],
-    ['0.1.6-alpha.2', { settings: { register: () => undefined }, connection: {} }, 'settings-scope'],
-    ['0.1.7-rc.2', { settings: { describe: () => [], mutate: async () => undefined }, connection: {} }, 'config-settings'],
+    ['0.1.5-rc.3', { settings: { register: () => undefined }, connection: {} }],
+    ['0.1.6-alpha.2', { settings: { register: () => undefined }, connection: {} }],
+    ['0.1.7-rc.2', { settings: { describe: () => [], mutate: async () => undefined }, connection: {} }],
   ] as const
-  for (const [version, context, routeId] of fixtures) {
+  for (const [version, context] of fixtures) {
     const profile = createDshCapabilityRegistry(version, 'host', context).resolve(context)
-    assert.equal(profile.capabilities.get('settings.store')?.routeId, routeId)
-    assert.notEqual(profile.capabilities.get('connection.rpc')?.status, 'unavailable')
+    for (const id of ['settings.store', 'connection.rpc'] as const) {
+      assert.equal(profile.capabilities.get(id)?.status, 'unavailable')
+      assert.ok(profile.diagnostics.some(item => item.capability === id && item.code === 'CAPABILITY_VERSION_UNSUPPORTED'))
+    }
   }
 })
 
 test('PeerHost 三版本 fixture 明确区分原生导航、Remote Web Context 和 Relay', () => {
-  const versions = ['0.1.5-rc.3', '0.1.6-alpha.2', '0.1.7-rc.2'] as const
+  const versions = [minimumVersion, '0.3.0-rc.4', SUPPORTED_DSH_VERSION] as const
   for (const version of versions) {
     const hostContext = {
       peerHostStore: {},
@@ -194,12 +195,12 @@ test('PeerHost 三版本 fixture 明确区分原生导航、Remote Web Context �
     assert.equal(hostProfile.capabilities.get('peer-host.store')?.status, 'ready')
     assert.equal(hostProfile.capabilities.get('peer-host.relay-route')?.status, 'unavailable')
 
-    const clientContext = version === '0.1.7-rc.2'
-      ? { peerHostNativeNavigation: {} }
-      : { peerHostRemoteWebContextFallback: {} }
-    const clientProfile = createDshCapabilityRegistry(version, 'client', clientContext).getProfile(clientContext)
-    assert.equal(clientProfile.capabilities.get('peer-host.remote-web-context-fallback')?.status, version === '0.1.7-rc.2' ? 'unavailable' : 'ready')
-    assert.equal(clientProfile.capabilities.get('peer-host.native-navigation')?.status, version === '0.1.7-rc.2' ? 'ready' : 'unavailable')
+    for (const native of [false, true]) {
+      const clientContext = native ? { peerHostNativeNavigation: {} } : { peerHostRemoteWebContextFallback: {} }
+      const client = createDshCapabilityRegistry(version, 'client', clientContext).getProfile(clientContext)
+      assert.equal(client.capabilities.get('peer-host.remote-web-context-fallback')?.status, native ? 'unavailable' : 'ready')
+      assert.equal(client.capabilities.get('peer-host.native-navigation')?.status, native ? 'ready' : 'unavailable')
+    }
   }
 })
 
@@ -399,7 +400,7 @@ test('0.1.7 fixture 即使携带同名结构也不会误解析 0.2 专属能力'
     agents: {},
   }
   const profile = createDshCapabilityRegistry('0.1.7-rc.2', 'host', context).getProfile(context)
-  assert.equal(profile.capabilities.get('settings.store')?.routeId, 'config-settings')
+  assert.equal(profile.capabilities.get('settings.store')?.status, 'unavailable')
   for (const capability of ['typert.context', 'typert.stream', 'session.format-v4', 'subagent.continuable', 'agent-team.native'] as const) {
     assert.equal(profile.capabilities.get(capability)?.status, 'unavailable', capability)
   }

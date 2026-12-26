@@ -36,6 +36,7 @@ function createSlotsProbe(): {
 } {
   const registered = new Map<string, { component: ComponentType<any>; priority: number }>()
   const slots = {
+    registerFactory() {},
     inject(_key: string, callback: () => () => void) { return callback() },
     register(options: Record<string, unknown>, component: ComponentType<any>) {
       registered.set(String(options.key), { component, priority: Number(options.priority ?? 0) })
@@ -47,7 +48,7 @@ function createSlotsProbe(): {
 
 function createServices(slots: CodingNsClientServices['slots']): CodingNsClientServices {
   return {
-    dshVersion: '0.2.1-alpha.2',
+    dshVersion: '0.4.0-rc.1',
     settings: {} as CodingNsClientServices['settings'],
     rpc: {} as CodingNsClientServices['rpc'],
     peerHost: {} as CodingNsClientServices['peerHost'],
@@ -60,13 +61,12 @@ function createServices(slots: CodingNsClientServices['slots']): CodingNsClientS
 
 function captureRenderers(): Map<string, { component: ComponentType<any>; priority: number }> {
   const probe = createSlotsProbe()
-  registerSessionTranslationChatUi(createServices(probe.slots), { primitives: { projectUserText: (text: string) => text } })
+  registerSessionTranslationChatUi(createServices(probe.slots))
   return probe.registered
 }
 
 test('alpha.3 renders ordinary and translated user content through native factories without removed owner callbacks', () => {
   const probe = createSlotsProbe()
-  Object.assign(probe.slots!, { registerFactory() {} })
   const services = { ...createServices(probe.slots), dshVersion: '0.2.1-alpha.3' }
   const dispose = registerSessionTranslationChatUi(services, { primitives: {} })
   const calls: { name: string; props: any }[] = []
@@ -151,7 +151,12 @@ test('alpha.3 translation follows late factory declarations, reloads and disposa
 })
 
 function render(component: ComponentType<any>, props: Record<string, unknown>): string {
-  return renderToStaticMarkup(createElement(component, { t: chatT, translationT, services: {}, ...props }))
+  const renderFactorySlot = (name: string, data: any) => {
+    assert.equal(name, 'conversation.chat.user.content')
+    assert.deepEqual(data.content.referenceLabels, data.facts.sessionLabels)
+    return createElement('span', { 'data-native-content': true }, data.content.text, data.facts.sessionLabels.join('、'))
+  }
+  return renderToStaticMarkup(createElement(component, { t: chatT, translationT, services: {}, renderFactorySlot, ...props }))
 }
 
 const inputRecord = {
@@ -377,7 +382,7 @@ test('input and reply history pass translation metrics and sanitized failure dia
     }],
   ] as const) {
     const component = renderers.get(key)!.component as (props: any) => ReactElement
-    const renderer = createHookRenderer(component, { node, t: chatT, translationT, services: {}, sessionId: 'metrics' })
+    const renderer = createHookRenderer(component, { node, t: chatT, translationT, services: {}, sessionId: 'metrics', renderFactorySlot: () => null })
     try {
       const tree = renderer.render()
       const content = elements(tree).find(element => typeof element.type === 'function' && element.props.translationRecord !== undefined)
@@ -419,7 +424,7 @@ test('会话翻译渲染器在无翻译记录时仍渲染用户消息与 AI 正�
     sessionId: 'translation-chat',
   })
   assert.ok(userHtml.includes('对话测试'), `无翻译记录的用户消息必须渲染正文：${userHtml}`)
-  assert.match(userHtml, /data-message-bubble=""/u)
+  assert.match(userHtml, /data-native-content="true"/u)
   assert.equal(userHtml.includes('data-codingns-translation-action'), false)
 
   // AI 正文同理：没有 codingnsTranslation 记录时也要完整渲染 text / reasoning 块。
@@ -480,7 +485,7 @@ test('会话翻译渲染器在有翻译记录时保留翻译入口与引用汇�
     sessionId: 'translation-chat',
   })
   assert.ok(userHtml.includes('data-codingns-translation-action'), '有输入翻译记录时必须保留翻译入口')
-  assert.ok(userHtml.includes('引用会话 · 会话 A、会话 B'), `引用汇总需与原生一致：${userHtml}`)
+  assert.ok(userHtml.includes('会话 A、会话 B'), `引用必须按顺序转交原生渲染器：${userHtml}`)
 
   const assistantHtml = render(assistantView, {
     node: {
