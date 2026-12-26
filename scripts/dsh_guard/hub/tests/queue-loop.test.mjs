@@ -20,7 +20,7 @@ const [{Context}, {AgentRegistry}, {SessionStore}, {PersistedSessionDataService}
 ].map(name => import(join(runtime, name, 'lib/index.js'))))
 
 function fixture(t) {
-  const root = mkdtempSync(join(temp, 'rc4-queue-'))
+  const root = mkdtempSync(join(temp, 'queue-040-'))
   t.after(() => rmSync(root, { recursive:true, force:true }))
   return root
 }
@@ -64,7 +64,7 @@ async function host(root, {guarded=true, assemble, anchor=entry} = {}) {
     close:()=>ctx.fiber.dispose() }
 }
 
-test('exact unpatched rc.4 loses both queues on a normal root shutdown', async t=>{
+test('exact unpatched 0.4.0-rc.1 loses both queues on a normal root shutdown', async t=>{
   const root = fixture(t), instance = await host(root,{guarded:false})
   const {agent} = await instance.create()
   agent.inject(message('notice','schedule'))
@@ -74,7 +74,7 @@ test('exact unpatched rc.4 loses both queues on a normal root shutdown', async t
   assert.deepEqual(keys(agent),[[],[]])
 })
 
-test('30 independent rc.4 shutdown/reopen cycles preserve exact order, IDs and bytes, without a wake', async t=>{
+test('30 independent 0.4.0-rc.1 shutdown/reopen cycles preserve exact order, IDs and bytes, without a wake', async t=>{
   const root = fixture(t), sessionId = sid()
   let stable
   for(let i=0;i<=30;i++){
@@ -93,7 +93,7 @@ test('30 independent rc.4 shutdown/reopen cycles preserve exact order, IDs and b
     await instance.ctx.parallel('session/flush',agent.session)
     const before=raw(root)
     if(i===1){
-      // The first true resume of an unsealed log adds the one rc.4 seed
+      // The first true resume of an unsealed log adds the one 0.4.0-rc.1 seed
       // marker. Check the full byte prefix and exact delta before shutdown.
       assert.deepEqual(before.subarray(0,stable.length),stable)
       const seal=JSON.parse(zstdDecompressSync(before.subarray(stable.length)).toString())

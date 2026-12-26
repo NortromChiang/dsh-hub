@@ -1,5 +1,5 @@
 /**
- * rc.4 disposes a ready Agent with keepInbox: !ready, even if idle. Once
+ * 0.4.0-rc.1 disposes a ready Agent with keepInbox: !ready, even if idle. Once
  * clear() appends a canceled splice, its discarded notification is too late.
  * Interpose only at this version's per-instance lifecycle cancellation.
  * Do not patch a shared prototype, re-enqueue inputs or rewrite session logs.
@@ -9,14 +9,14 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 
-const VERSION = '0.3.0-rc.4'
-const LOOP_SHA = '0fd3fdba8bc06c1b88e364495b93ee19809f6ea55eb9d00ab52268b2dc3c14d0'
-const marker = Symbol.for('@local/dsh-history-catalog.rc4-queue-guard-v1')
+const VERSION = '0.4.0-rc.1'
+const LOOP_SHA = 'cdaa75fcde86dc1e6b7380862b8d38257114bef24338096434b9c570e4058b6c'
+const marker = Symbol.for('@local/dsh-history-catalog.040rc1-queue-guard-v1')
 const hash = value => createHash('sha256').update(value).digest('hex')
 const matches = (method, digest) => typeof method === 'function' &&
   hash(Function.prototype.toString.call(method)) === digest
 
-// Compare the installed package *and* the loaded implementation. In rc.4
+// Compare the installed package *and* the loaded implementation. In 0.4.0-rc.1
 // initializeAgent aborts lifetimeSignal before cancel. wakeDriver checks that
 // signal before any new turn, and turn returns an unopened claim on abort.
 function checkHost(ctx, entry) {
@@ -25,7 +25,7 @@ function checkHost(ctx, entry) {
   const loop = ctx.get('agentLoop')?.[Symbol.for('cordis.original')]
   return name === '@deepseek-ai/dsh-agent-loop' && version === VERSION &&
     hash(readFileSync(join(dirname(file), 'lib/index.js'))) === LOOP_SHA &&
-    matches(loop?.initializeAgent, 'e252201de891ddcd2d4fc20a0f0cbf21c90c0448f41137ebabeb70232917e27b')
+    matches(loop?.initializeAgent, 'ca321b7af6ffbf03a08b6c6bba73832dcaa6911a0e39aeec458153c63e7897ab')
 }
 
 function compatible(agent) {
