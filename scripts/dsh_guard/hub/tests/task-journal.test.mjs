@@ -14,7 +14,8 @@ function setup(t){
   submissions:{pending:()=>f.drafts??[]},crossProvider:{recovery:()=>f.recovery,receipt:()=>f.receipt},
   ctx:{on:(k,fn)=>handlers[k]=fn,get:k=>({
     typertGateway:{getPendingRemoteEvents:()=>f.pending},
-    sessionController:{async state(){return {cursor:-1,running:false}},async projections(){
+    sessionController:{async state(){return {cursor:-1,running:!!f.running}},async projections(){
+      if(f.project)return f.project()
       return {kind:'sequenced',asOfSeq:-1,values:{inbox:{'next-turn':f.turns??[],'next-step':f.steps??[]}}}
     }},
     codingNsAutomaticReceipts:{list:()=>{if(f.offline)throw Error();return f.schedules}}
@@ -26,6 +27,7 @@ function setup(t){
   event:(type,seq,data={})=>handlers['session/event']({id},{type,seq,data}),
   ack:(eventId,op,sessionId=id)=>j.request({action:'task-event',eventId,sessionId,op}),
   state:async()=>j.request({action:'task-state',sessionId:id}),
+  pulse:base=>j.pulses(base),
   view:async()=> (await j.pulses({states:{}})).states[id],finalize:(seq,kind)=>j.finalize(id,{seq,kind})
  })
 }
@@ -308,4 +310,53 @@ test('an unconfirmed save keeps the alert and an old read cannot clear a newer f
  await poll()
  assert.deepEqual(rows(),['failed'])
  assert.equal(tree.triage([p])[0].event.sourceSeq,2)
+})
+
+test('a projection finishing after inbox invalidation cannot repopulate the cache or enable retry',async t=>{
+ const f=setup(t)
+ const pause=Promise.withResolvers(),started=Promise.withResolvers()
+ f.receipt={phase:'not-dispatched',requestId:'receipt'}
+ f.project=async()=>{
+   started.resolve()
+   await pause.promise
+   return {kind:'sequenced',asOfSeq:-1,values:{inbox:{'next-turn':[],'next-step':[]}}}
+ }
+ const detail=f.state()
+ await started.promise
+ f.project=null
+ f.turns=[{id:'late'}]
+ f.event('agent/inbox/spliced',0)
+ assert.equal((await f.view()).queued,1)
+ pause.resolve()
+ const stale=await detail
+ assert.equal(stale.safeRetry,false)
+ assert.ok(stale.sourceMissing.includes('queue'))
+ assert.equal((await f.view()).queued,1)
+})
+
+test('a detail read must not inject its running flag into later desktop snapshots',async t=>{
+ const f=setup(t)
+ f.running=true
+ assert.equal((await f.state()).running,true)
+ const snapshot=await f.pulse({states:{[f.id]:{running:false}}})
+ assert.equal(snapshot.states[f.id].running,false)
+})
+
+test('parallel desktop windows share queue reads but keep their own plan and event snapshots',async t=>{
+ const f=setup(t)
+ let reads=0
+ f.project=async()=>{
+   reads++
+   return {kind:'sequenced',asOfSeq:-1,values:{inbox:{'next-turn':[],'next-step':[]}}}
+ }
+ const base=n=>({events:{seq:n},states:{[f.id]:{plan:n}}})
+ const a=base(1),b=base(2)
+ const [one,two]=await Promise.all([f.pulse(a),f.pulse(b)])
+ assert.equal(reads,1)
+ assert.equal(one.events.seq,1)
+ assert.equal(two.events.seq,2)
+ assert.equal(one.states[f.id].plan,1)
+ assert.equal(two.states[f.id].plan,2)
+ assert.deepEqual(a,base(1))
+ assert.deepEqual(b,base(2))
 })

@@ -93,9 +93,9 @@ export function taskJournal({file,ctx,projects,getWorkspace,isLocal,submissions,
   function observe(session,event){
     if(disposed||!event)return
     const id=session.id,{type,data,seq}=event
+    if(['agent/inbox/spliced','turn/end','step/start','session/end-seed'].includes(type))queues.delete(id)
     const scope=key(id)
     if(!scope||!Number.isSafeInteger(seq))return
-    if(['agent/inbox/spliced','turn/end','step/start','session/end-seed'].includes(type))queues.delete(id)
     if(!['turn/start','turn/end','approval/asked','approval/decided','plan/mode','user/asked','question/asked','user/answered','question/answered'].includes(type))return
     const last=cursor.get(scope)?.seq??-1
     const decision=type==='approval/decided'||type.endsWith('/answered')
@@ -158,24 +158,34 @@ export function taskJournal({file,ctx,projects,getWorkspace,isLocal,submissions,
   async function readQueue(id,detail=false){
     const controller=ctx.get('sessionController')
     if(!controller?.projections)throw Error('Missing passive projection')
-    if(!detail&&queues.has(id))return queues.get(id)
-    const signal=AbortSignal.timeout(detail?8000:2000)
+    const scope=key(id)
+    check(scope&&!disposed)
+    // Invalidation removes this exact slot. A late projection must not undo it,
+    // including when a newer read already finished for the same session.
+    let slot=queues.get(id)
+    if(slot?.scope!==scope)queues.set(id,slot={scope})
+    if(!detail&&slot.value)return slot.value
+    const signal=AbortSignal.any([lifetime.signal,AbortSignal.timeout(detail?8000:2000)])
     const base=await controller.projections({sessionId:id},signal)
-    check(base?.kind==='sequenced')
+    check(base?.kind==='sequenced'&&Number.isSafeInteger(base.asOfSeq)&&base.asOfSeq>=-1)
     const inbox=base.values.inbox,nextTurn=inbox['next-turn'],nextStep=inbox['next-step']
     check(Array.isArray(nextTurn)&&Array.isArray(nextStep))
     const ids=[...nextTurn,...nextStep].map(x=>x.id)
     const value={queued:ids.length,nextTurn:nextTurn.length,nextStep:nextStep.length,ids,
       scheduleNotices:nextStep.filter(isScheduleNotice).length,
       context:nextStep.filter(x=>x.source?.kind!=='user').length,asOfSeq:base.asOfSeq}
+    let result=value
     if(detail){
       const state=await controller.state({sessionId:id},signal)
-      check(state.cursor===base.asOfSeq)
-      value.running=state.running
-      value.claimed=await claimedCount(controller,id,state.cursor,ids,signal)
+      check(state.cursor===base.asOfSeq&&typeof state.running==='boolean')
+      const claimed=await claimedCount(controller,id,state.cursor,ids,signal)
+      result={...value,running:state.running,claimed}
     }
-    queues.set(id,value)
-    return value
+    check(!signal.aborted&&queues.get(id)===slot&&scope===key(id)&&
+      (!slot.value||slot.value.asOfSeq<=value.asOfSeq))
+    // Running and in-flight claims belong to one detail read, never a cached pulse.
+    slot.value=value
+    return result
   }
   // A failed source read is not a resolution. Persist each independent
   // occurrence; reconcile the lane only against an authoritative enumeration.
@@ -270,27 +280,32 @@ export function taskJournal({file,ctx,projects,getWorkspace,isLocal,submissions,
     return next
   }
   let flight
-  async function snapshot(base){
-    const states=base.states??Object.create(null),ids=[]
+  async function snapshot(){
+    const states=Object.create(null),ids=[]
     for(const p of projects){
       const ws=await authorizedWorkspace(p,getWorkspace)
       if(!ws)continue
       for(const id of ws.sessionIds)if(!ws.archivedSessionIds?.includes(id))ids.push(id)
     }
+    const active=new Set(ids)
+    for(const id of queues.keys())if(!active.has(id))queues.delete(id)
     const values=new Map()
-    const work=[...ids]
+    const work=[...active]
     await Promise.all(Array.from({length:Math.min(4,work.length)},async()=>{
       while(work.length){
         const id=work.pop()
         try{values.set(id,await readQueue(id))}catch{}
       }
     }))
+    check(isLocal()&&!disposed)
     const source=sources()
-    for(const id of ids){
+    for(const id of active){
       if(!owner(id))continue
-      states[id]={...states[id],...state(id,source,values.get(id),false)}
+      const slot=queues.get(id)
+      const queue=slot?.scope===key(id)&&values.has(id)?slot.value:undefined
+      states[id]=state(id,source,queue,false)
     }
-    return {...base,states,queueGuard:ctx.get('dshQueueGuard')?.status()}
+    return {states,queueGuard:ctx.get('dshQueueGuard')?.status()}
   }
   async function request(b){
     check(!disposed&&isLocal())
@@ -298,7 +313,7 @@ export function taskJournal({file,ctx,projects,getWorkspace,isLocal,submissions,
     check(ws&&ws.sessionIds.includes(id)&&(!b.workspaceId||b.workspaceId===p.workspaceId)&&(!b.projectId||b.projectId===p.projectId))
     if(b.action==='task-state'){
       const queue=await readQueue(id,true).catch(()=>undefined)
-      check(owner(id)===p)
+      check(owner(id)===p&&isLocal()&&!disposed)
       return state(id,sources(),queue,true)
     }
     const scope=key(id,p)
@@ -322,12 +337,17 @@ export function taskJournal({file,ctx,projects,getWorkspace,isLocal,submissions,
     }
     return {ok:true}
   }
-  return {request,observe,finalize,pulses(base){
-    flight??=snapshot(base).finally(()=>{flight=undefined})
-    return flight
+  return {request,observe,finalize,async pulses(base){
+    check(!disposed&&isLocal())
+    flight??=snapshot().finally(()=>{flight=undefined})
+    const shared=await flight
+    const states=Object.assign(Object.create(null),base.states)
+    for(const [id,row] of Object.entries(shared.states))states[id]={...states[id],...row}
+    return {...base,states,queueGuard:shared.queueGuard}
   },close(){
     disposed=true
     lifetime.abort()
+    queues.clear()
     for(const timer of timers.values())clearTimeout(timer)
     db.close()
   }}
