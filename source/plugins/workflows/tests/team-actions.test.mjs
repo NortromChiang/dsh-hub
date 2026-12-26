@@ -239,7 +239,7 @@ test('an accepted repair carries coordinator verification details without exposi
   assert.equal(run.tasks[0].checks[0].repairsLeft,0)
 })
 
-test('five real commits correspond to five goals, stage gates and the requested model effort',t=>{
+test('five goals keep their stage gates, model effort and one patch each across interrupted submissions',t=>{
   const h=fixture(t,{text:'评审与验收均用 GPT-6.2 Sol ultra。图册的每个任务单独提交补丁到本地 develop，采用开发者写的提交说明。'})
   const git=(...args)=>execFileSync('/usr/bin/git',args,{cwd:h.root,encoding:'utf8'}).trim()
   git('init','-q','-b','develop')
@@ -250,6 +250,20 @@ test('five real commits correspond to five goals, stage gates and the requested 
   const ids=['L0a','L0b','L0c','L1a','L1b']
   const tasks=ids.map((id,i)=>({id,group:id.slice(0,2),dependsOn:i?[ids[i-1]]:[]}))
   h.call('create_run',{workflow:'standard-development',tasks})
+  function recoverSubmission(dispatch,worker){
+    const head=git('rev-parse','HEAD')
+    h.done(worker,'cancelled')
+    h.enter()
+    const failed=h.read()
+    assert.equal(dispatchById(failed,dispatch).phase,'failed')
+    assert.throws(()=>h.call('recover_worker',{dispatch,text:'请顺便修改代码'}),/提交派工/u)
+    assert.deepEqual(h.read(),failed)
+    assert.equal(h.call('recover_worker',{dispatch}).queued,true)
+    h.done()
+    assert.equal(h.enter(dispatch),worker)
+    assert.equal(h.call('inspect',{},worker).readOnly,true)
+    assert.equal(git('rev-parse','HEAD'),head)
+  }
   for(const id of ids){
     const dev=h.give(id,'developer')
     h.done()
@@ -288,9 +302,16 @@ test('five real commits correspond to five goals, stage gates and the requested 
     assert.throws(()=>h.call('send',{dispatch:commit,text:'请顺便修改'},'boss'),/提交派工/u)
     h.done()
     assert.equal(h.enter(commit),worker)
+    if(id==='L0c')recoverSubmission(commit,worker)
     assert.equal(h.call('read_result',{dispatch:dev},worker).result.candidate.commitMessage,'Deliver '+id)
     assert.throws(()=>h.call('read_project',{git:'show',commit:h.read().delivery.base},worker),/本轮已确认/u)
     const receipt=h.call('submit_patch',{},worker)
+    if(id==='L1b'){
+      // Git already wrote the patch, but the worker did not report completion.
+      recoverSubmission(commit,worker)
+      assert.equal(h.call('submit_patch',{},worker).commit,receipt.commit)
+      assert.equal(git('rev-parse','HEAD'),receipt.commit)
+    }
     assert.ok(h.call('read_project',{git:'show',commit:receipt.commit},worker).text.includes('+'+id))
     assert.equal(h.read().patches.length,ids.indexOf(id))
     assert.equal(h.call('inspect',{},worker).readOnly,true)
