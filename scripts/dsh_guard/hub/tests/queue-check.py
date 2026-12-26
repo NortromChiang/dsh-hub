@@ -1,4 +1,4 @@
-"""Isolated replay for the rc.4 observer and session file check. Never opens a host."""
+"""Isolated replay for the registered Host observer and session file check. Never opens a host."""
 from pathlib import Path
 import json
 import os
@@ -44,7 +44,7 @@ class Replay(Observer):
         if method == 'session/projections':
             return dict(kind='migration-required' if self.migration else 'sequenced', asOfSeq=len(self.records)-1,
                         values={'inbox': {'next-turn': self.queue, 'next-step': []}})
-        assert method == 'session/page'
+        assert method == 'session/events'
         end = request['beforeSeq']
         return dict(cursor=len(self.records)-1, hasMore=end > 1,
                     records=[dict(type='event', event=self.records[end-1])])

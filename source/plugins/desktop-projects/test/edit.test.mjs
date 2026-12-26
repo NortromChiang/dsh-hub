@@ -39,7 +39,7 @@ function host({adapterId='antigravity',images=[],noReceipt=false,broken=false,ag
     switch(method){
       case 'cli/session/get':return {...config}
       case 'session/state':return {...state}
-      case 'session/page':return {hasMore:false,records:events.map(event=>({event}))}
+      case 'session/events':return {hasMore:false,records:events.map(event=>({event}))}
       case 'session/attachment':return {data:'aQ==',attachment:{id:broken?'other':input.attachment.id,mediaType:'image/png'}}
       case 'session/prompt':
         if(again)throw Error('connection lost')

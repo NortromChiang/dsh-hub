@@ -81,7 +81,7 @@ PY`)
   }
 
   const history = (action, payload = {}) => browserPost(historyApi, { action, ...payload })
-  const sessionEvents = async (sessionId, maxMessages = 150) => eventNodes(await rpc('session/page', {
+  const sessionEvents = async (sessionId, maxMessages = 150) => eventNodes(await rpc('session/events', {
     request: { address: { kind: 'session', sessionId }, maxMessages },
   }))
 

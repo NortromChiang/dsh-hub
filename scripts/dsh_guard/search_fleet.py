@@ -117,7 +117,7 @@ def audit(o, inventory):
                 if not branch and match: branch=key,match[1]
         for row in candidates[:12]:
             key=row['sessionId']
-            page=o.rpc('session/page',dict(address=dict(kind='session',sessionId=key),maxMessages=12))
+            page=o.rpc('session/events',dict(address=dict(kind='session',sessionId=key),maxMessages=12))
             meta=None
             for wrapper in page['records']:
                 event=wrapper['event']
@@ -225,7 +225,7 @@ def audit(o, inventory):
                 check(seq>=0)
                 state=o.rpc('session/state',dict(sessionId=key))
                 check(state['cursor']>=seq)
-                page=o.rpc('session/page',dict(address=dict(kind='session',sessionId=key),maxMessages=10,
+                page=o.rpc('session/events',dict(address=dict(kind='session',sessionId=key),maxMessages=10,
                                                throughSeq=state['cursor'],beforeSeq=seq+1))
                 event=next((x['event'] for x in page['records'] if x['event']['seq']==seq),None)
                 check(event and event['type'] in ('user/message','assistant/message','tool/call','workspace/changes'))

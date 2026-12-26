@@ -207,7 +207,7 @@ class Observer:
         events = []
         uncertain = False
         while end:
-            page = self.rpc('session/page', dict(address=dict(kind='session', sessionId=session_id),
+            page = self.rpc('session/events', dict(address=dict(kind='session', sessionId=session_id),
                                                  throughSeq=cursor, beforeSeq=end, maxMessages=150))
             require(page['cursor'] == cursor and page['records'])
             for record in reversed(page['records']):

@@ -450,7 +450,7 @@ def validate_services(report):
 
 
 def isolated_script(versions, app=APP):
-    ensure(digest(regular(HARNESS))=='f3303e13da0388dc572fb423fe9f7ab30c73a6e6db7dadb8bd313eba72ce75cf','harness-hash')
+    ensure(digest(regular(HARNESS))=='100d2ea1c1c3808c353bcded092eddd3f2ab6610fa848153bdd7e64410c550bb','harness-hash')
     raw=HARNESS.read_text()
     for old,replacement in [
         ("const app='/Applications/DeepSeek Harness.app/Contents'", "const app="+json.dumps(str(app/'Contents'))),

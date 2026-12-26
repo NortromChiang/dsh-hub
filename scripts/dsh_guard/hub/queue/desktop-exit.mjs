@@ -123,7 +123,7 @@ function launch(){
     return response.json()
   }
   async function rpc(method,args){
-    ok(['session/create','session/state','session/rename','session/page','session/projections','commands/execute'].includes(method),'unsupported test RPC')
+    ok(['session/create','session/state','session/rename','session/events','session/projections','commands/execute'].includes(method),'unsupported test RPC')
     if(method==='commands/execute')ok(args.line==='/plan'&&!args.submittedAttachments.length,'only empty plan command')
     const response=await post(method,{type:'client-request',rpcId:randomUUID(),method,payload:{args}})
     ok(response.result?.ok,method+' refused')
@@ -186,6 +186,10 @@ async function main(){
       }
       const state=await rpc('session/state',{request:{sessionId}})
       const projected=await rpc('session/projections',{request:{sessionId}})
+      // Exercise the same cold-page wire method used by SSH and edit recovery.
+      const page=await rpc('session/events',{request:{address:{kind:'session',sessionId},throughSeq:state.cursor,
+        beforeSeq:state.cursor+1,maxMessages:80}})
+      ok(page.cursor===state.cursor&&page.records.at(-1)?.event?.seq===state.cursor,'history page mismatch')
       ok(state.active && !state.running && !state.pendingInput.length && state.queue?.length===1 &&
         state.queue[0].placement==='context' && projected.asOfSeq===state.cursor,'runtime mismatch')
       const known=(await post('dsh-history-catalog',{action:'hub-pulses'})).states?.[sessionId]

@@ -146,7 +146,7 @@
       if(!Number.isSafeInteger(cursor))return false
       let beforeSeq=cursor+1
       while(beforeSeq>0){
-        const page=await rpc('session/page',{address:{kind:'session',sessionId},throughSeq:cursor,beforeSeq,maxMessages:100})
+        const page=await rpc('session/events',{address:{kind:'session',sessionId},throughSeq:cursor,beforeSeq,maxMessages:100})
         for(const {event} of page.records){
           const messages=event.type==='agent/inbox/spliced'?event.data.inserted:event.type==='user/message'?[event.data]:[]
           if(messages?.some(m=>['user','retry'].includes(m.source?.kind)&&m.source.rpcId===requestId))return true
@@ -607,7 +607,7 @@
       const config=await editConfig(sessionId)
       let beforeSeq=cursor+1,events=[]
       while(beforeSeq>0){
-        const page=await rpc('session/page',{address:{kind:'session',sessionId},throughSeq:cursor,beforeSeq,maxMessages:80})
+        const page=await rpc('session/events',{address:{kind:'session',sessionId},throughSeq:cursor,beforeSeq,maxMessages:80})
         const rows=page.records.map(r=>r.event)
         if(!rows.length||rows[0].seq>=beforeSeq||rows.some((e,i)=>e.seq!==beforeSeq-rows.length+i))
           throw Error('会话记录已变化，请重新打开。')
