@@ -202,7 +202,6 @@ data/build/dist/dsh-capabilities/client/global-panel-adapter.js
 data/build/dist/host/cli-adapters/grok-driver.js
 data/build/dist/host/cli-adapters/grok-performance-projection.js
 data/build/dist/host/cli-adapters/grok-usage.js
-data/build/dist/client/h5-bootstrap-entry.js
 data/build/dist/client/handoff.js
 data/build/dist/host/cli-adapters/history-binding.js
 data/build/dist/host/workspace-mcp/history-handler.js
@@ -985,8 +984,6 @@ data/build/dist/host/cli-adapters/grok-performance-projection.d.ts.map
 data/build/dist/host/cli-adapters/grok-performance-projection.js.map
 data/build/dist/host/cli-adapters/grok-usage.d.ts.map
 data/build/dist/host/cli-adapters/grok-usage.js.map
-data/build/dist/client/h5-bootstrap-entry.d.ts.map
-data/build/dist/client/h5-bootstrap-entry.js.map
 data/build/dist/client/handoff.d.ts.map
 data/build/dist/client/handoff.js.map
 data/build/dist/host/cli-adapters/history-binding.d.ts.map
@@ -1985,7 +1982,6 @@ data/build/dist/dsh-capabilities/client/global-panel-adapter.d.ts
 data/build/dist/host/cli-adapters/grok-driver.d.ts
 data/build/dist/host/cli-adapters/grok-performance-projection.d.ts
 data/build/dist/host/cli-adapters/grok-usage.d.ts
-data/build/dist/client/h5-bootstrap-entry.d.ts
 data/build/dist/client/handoff.d.ts
 data/build/dist/host/cli-adapters/history-binding.d.ts
 data/build/dist/host/workspace-mcp/history-handler.d.ts

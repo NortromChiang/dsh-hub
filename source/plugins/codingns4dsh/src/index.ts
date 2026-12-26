@@ -59,8 +59,6 @@ export {
 } from './host/remote-web-runtime.js'
 export { RemoteDshWebContext } from './client/remote-web-context.js'
 export type { RemoteDshWebBoot, RemoteDshWebContextOptions } from './client/remote-web-context.js'
-export { createHttpDshH5ControlApi, startDshH5BrowserBootstrap } from './client/dsh-h5-bootstrap.js'
-export type { DshH5BrowserBootstrapOptions, DshH5BrowserBootstrapResult, DshH5BrowserControlApi } from './client/dsh-h5-bootstrap.js'
 export { CODINGNS_RPC_CHANNEL } from './shared/contracts/transport.js'
 export {
   CODINGNS4DSH_DEBUG_ENV,

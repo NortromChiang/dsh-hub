@@ -238,7 +238,6 @@ DSH 原生会话的翻译默认关闭，可在会话模型选择菜单中开启�
   <table>
     <tr>
       <td><img width="100%" src="assets/screenshots/relay-service.jpg" alt="中转访问服务卡片"></td>
-      <td><img width="100%" src="assets/screenshots/relay-h5-login.jpg" alt="H5 登录页选择 DSH Host"></td>
     </tr>
   </table>
 </div>

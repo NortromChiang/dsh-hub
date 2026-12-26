@@ -215,7 +215,6 @@ The relay needs no public IP, port forwarding or VPN. Register at the [Codingns4
   <table>
     <tr>
       <td><img width="100%" src="assets/screenshots/relay-service.jpg" alt="Relay access card"></td>
-      <td><img width="100%" src="assets/screenshots/relay-h5-login.jpg" alt="H5 login page: choose a DSH Host"></td>
     </tr>
   </table>
 </div>

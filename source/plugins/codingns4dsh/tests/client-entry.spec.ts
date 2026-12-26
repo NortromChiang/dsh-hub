@@ -288,14 +288,25 @@ test('中继桥接为每类请求分配互不冲突的 ID，且绝不覆盖在�
   assert.doesNotMatch(source, /_id = String\(\+\+nextSocketId\)/u, 'WebSocket ID 不能与 fetch ID 共用裸数字空间')
 })
 
-test('部署用的 H5 运行时包含互不冲突的桥接 ID 前缀', async () => {
-  const runtime = await readFile(join(dirname(fileURLToPath(import.meta.url)), '../data/build/h5/runtime.js'), 'utf8')
+test('独立手机连接入口不再生成或导出', async () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const scripts = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).scripts
+  assert.equal(scripts['bundle:h5'], undefined)
+  for (const file of ['index.js', 'client/index.js', 'client/dsh-h5-bootstrap.js']) {
+    const body = await readFile(join(root, 'data/build/dist', file), 'utf8')
+    assert.doesNotMatch(body, /startDshH5BrowserBootstrap|createHttpDshH5ControlApi|DshCodingNsH5/u)
+  }
+  assert.ok(!(await readdir(join(root, 'data/build/dist/client'))).some(name => name.startsWith('h5-bootstrap-entry.')))
+})
+
+test('桌面中继模块保留互不冲突的桥接 ID 前缀', async () => {
+  const runtime = await readFile(join(dirname(fileURLToPath(import.meta.url)), '../data/build/dist/client/remote-web-context.js'), 'utf8')
   assert.match(runtime, /allocateId\('req:', nextCallId\)/u)
   assert.match(runtime, /allocateId\('ws:', nextSocketId\)/u)
 })
 
 test('桥接 ID 分配器（取自构建产物）不会覆盖在途请求', async () => {
-  const runtime = await readFile(join(dirname(fileURLToPath(import.meta.url)), '../data/build/h5/runtime.js'), 'utf8')
+  const runtime = await readFile(join(dirname(fileURLToPath(import.meta.url)), '../data/build/dist/client/remote-web-context.js'), 'utf8')
   const match = /const allocateId = \(prefix, counter\) => \{[\s\S]*?\n    \};/u.exec(runtime)
   assert.ok(match, '构建产物里必须能找到 allocateId')
   const pending = new Map()

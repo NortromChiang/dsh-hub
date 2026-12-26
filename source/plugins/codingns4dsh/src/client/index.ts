@@ -55,13 +55,10 @@ export type {
   LanAccessGlobal,
 } from './lan-access.js'
 export { CLIENT_FEATURES, settingsModules, startBrowserRelayConnection, gitManagementFeature, fileManagementFeature, magpieManagementFeature, credentialsFeature } from './features/index.js'
-export { chooseDshDevice, createHttpDshH5ControlApi, startDshH5Bootstrap, startDshH5BrowserBootstrap } from './dsh-h5-bootstrap.js'
+export { chooseDshDevice, startDshH5Bootstrap } from './dsh-h5-bootstrap.js'
 export type {
   DshH5BootstrapOptions,
   DshH5BootstrapResult,
-  DshH5BrowserBootstrapOptions,
-  DshH5BrowserBootstrapResult,
-  DshH5BrowserControlApi,
 } from './dsh-h5-bootstrap.js'
 export { RemoteDshWebContext } from './remote-web-context.js'
 export type { RemoteDshWebBoot, RemoteDshWebContextOptions } from './remote-web-context.js'

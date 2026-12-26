@@ -54,7 +54,6 @@ export const reverseProxyFeature: CodingNsClientFeatureModule = {
     // 页面级 Transport 已经在启动期由 DSH 或 Desktop 登记，动态功能不能在
     // Cordis 启动后再次接管全局 Connection：两个 owner 会竞争同一个
     // generation，插件自己的中继连接还会覆盖页面真实的传输实现。
-    // 独立 H5 页面使用专用入口（startDshH5BrowserBootstrap），不经过功能模块。
     if (hasPageConnection(context.services)) {
       return () => { if (isCurrent()) delete runtime.__CODINGNS4DSH_REVERSE_PROXY_EPOCH__ }
     }
