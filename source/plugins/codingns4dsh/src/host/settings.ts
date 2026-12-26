@@ -30,7 +30,8 @@ export const CodingNsSettingsSchema = z.object({
   controlBaseUrls: z.array(z.string()).default(DEFAULT_CODINGNS_SETTINGS.controlBaseUrls),
   modules: z.dict(z.boolean()).default(DEFAULT_CODINGNS_SETTINGS.modules),
   agentAdapters: z.dict(z.boolean()).default(DEFAULT_CODINGNS_SETTINGS.agentAdapters ?? {}),
-  zcodeInstallDirectory: z.string().default(''),
+  // Match settings/get on DSH's native settings and volatile-config transports.
+  zcodeInstallDirectory: z.string().role('secret').default(''),
   agentAdapterPreferences: z.dict(z.object({
     modelId: z.union([z.string(), z.const(undefined)]),
     effortId: z.union([z.string(), z.const(undefined)]),
@@ -82,7 +83,7 @@ export const CodingNsSettingsSchema = z.object({
     translationRules: z.union([z.array(z.string()), z.const(undefined)]),
   }).default({ ...DEFAULT_SESSION_TRANSLATION_SETTINGS, translationModels: undefined, translationRules: undefined }),
   // 会话索引是 Host 摘要数据，不能让它进入浏览器状态或模型上下文。
-  cliSessions: z.array(z.any()).default(DEFAULT_CODINGNS_SETTINGS.cliSessions ?? []),
+  cliSessions: z.array(z.any()).role('secret').default(DEFAULT_CODINGNS_SETTINGS.cliSessions ?? []),
   lanAccessDsh: z.object({
     autoStart: z.boolean().default(DEFAULT_CODINGNS_SETTINGS.lanAccessDsh.autoStart),
     listenHost: z.string().default(DEFAULT_CODINGNS_SETTINGS.lanAccessDsh.listenHost),

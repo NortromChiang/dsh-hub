@@ -18,6 +18,7 @@ async function fixture(raw = {
   agentAdapterPreferences: { codex: { modelId: 'saved-model' } },
   terminalEnhancement: { defaultProfile: 'bash' },
   cliSessions: [{ id: 'saved-session' }],
+  zcodeInstallDirectory: '/fixture/private-path',
 }) {
   const ctx = new Context()
   const entry: any = { id: 'fixture-entry', options: { id: namespace, config: raw } }
@@ -120,13 +121,28 @@ test('重载后仍通过原生 namespace 编辑设置并通知监听器', async 
   try {
     await fiber
     await injected
-    ctx.settings.describe()
+    // The stock settings controller reads all three layers with redaction.
+    // No CLI history may cross that boundary, even after an unrelated write.
+    function checkIndex() {
+      const [wire] = ctx.settings.describe({ redactSecrets: true })
+      assert.ok(wire)
+      for (const layer of [wire.value, wire.base, wire.user]) {
+        assert.equal((layer as { cliSessions?: unknown } | undefined)?.cliSessions, undefined)
+      }
+      assert.ok(wire.secrets?.some(slot => slot.path.join('.') === 'cliSessions' && slot.set))
+      assert.doesNotMatch(JSON.stringify(wire), /saved-session|private-path/u)
+      assert.equal(scope!.get().zcodeInstallDirectory, '/fixture/private-path')
+      assert.equal(scope!.get().cliSessions?.[0]?.id, 'saved-session')
+      assert.equal(entry.options.config.cliSessions[0].id, 'saved-session')
+    }
+    checkIndex()
     const beforeUpdate = notifications
     await scope!.update({ agentAdapters: { codex: false } })
     assert.deepEqual(edits, [namespace])
     assert.equal(entry.options.config.agentAdapters.codex, false)
     assert.equal(scope!.get().agentAdapters?.codex, false)
     assert.ok(notifications > beforeUpdate)
+    checkIndex()
 
     // 表单暂时不可见时仍读取最新 volatile 引用，而不是最初的配置快照。
     entry.fiber = undefined
