@@ -101,7 +101,8 @@ class Observer:
                            startup.read_text(), re.M)
         require(links)
         self.launch = links[-1]
-        self.client = build_opener(ProxyHandler({}), LocalLogin(self.origin), HTTPCookieProcessor(CookieJar()))
+        self.cookies = CookieJar()
+        self.client = self.opener()
         with self.client.open(self.launch, timeout=12) as response:
             require(response.status == 200 and response.url == self.origin + '/')
             if capture_batches:
@@ -111,6 +112,22 @@ class Observer:
                 except (OSError, ValueError):
                     return []
                 return parser.paths
+
+    def opener(self):
+        return build_opener(ProxyHandler({}), LocalLogin(self.origin), HTTPCookieProcessor(self.cookies))
+
+    def reader(self):
+        # One in-memory browser login per SSH generation. Each worker owns
+        # its opener and probe state. The Host still checks every HTTP request.
+        other = Observer(self.profile)
+        require(other.origin == self.origin and other.config == self.config and
+                (other.runtime/'web.pid').read_text().strip() == self.pid)
+        other.pid = self.pid
+        other.check_process()
+        other.cookies = self.cookies
+        other.client = other.opener()
+        other.launch = self.launch
+        return other
 
     def check_process(self):
         proc = Path('/proc') / self.pid
@@ -565,21 +582,18 @@ def serve(observer, local_port):
     batches = observer.login(capture_batches=True)
     print(json.dumps({'port':local_port, 'batches':batches}), flush=True)
     write_lock = threading.Lock()
-    slots = threading.BoundedSemaphore(2)
+    history = threading.BoundedSemaphore(2)
+    heartbeat = threading.BoundedSemaphore(1)
 
     def emit(obj):
         with write_lock:
             print(json.dumps(obj, separators=(',', ':')), flush=True)
 
-    def respond(request, asynchronous=False):
+    def respond(request, slot=None):
         try:
-            reader = observer
-            if asynchronous:
-                # Listing an external account may take a minute. Keep the
-                # project heartbeat and approval stream on the original client.
-                reader = Observer(observer.profile)
-                reader.login()
-                require(reader.pid == observer.pid and reader.config == observer.config)
+            # A large snapshot can occupy a worker for seconds. Only that
+            # worker uses the persistent route probes. Keep navigation free.
+            reader = observer if slot is heartbeat else observer.reader()
             value = reader.query(request)
         except ConfigurationError:
             emit({'id':request['id'], 'error':'conflict'})
@@ -587,16 +601,18 @@ def serve(observer, local_port):
         except Exception:
             value = {'error':'unavailable'}
         finally:
-            if asynchronous:
-                slots.release()
+            if slot is not None:
+                slot.release()
         emit({'id':request['id'], 'value':value})
 
     for line in sys.stdin:
         request = json.loads(line)
-        if request.get('action') in ('history', 'mobile-session-read'):
-            if not slots.acquire(blocking=False):
+        action = request.get('action')
+        slot = heartbeat if action == 'tree' else history if action in ('history', 'mobile-session-read') else None
+        if slot is not None:
+            if not slot.acquire(blocking=False):
                 emit({'id':request['id'], 'value':{'error':'busy'}})
                 continue
-            threading.Thread(target=respond, args=(request,True), daemon=True).start()
+            threading.Thread(target=respond, args=(request,slot), daemon=True).start()
         else:
             respond(request)
