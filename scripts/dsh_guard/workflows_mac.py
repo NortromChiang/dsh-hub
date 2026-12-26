@@ -66,14 +66,25 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def signed():
-    ensure(APP.resolve() == APP and APP.is_dir() and APP.stat().st_uid == os.getuid(), 'unexpected-app')
-    info = plistlib.loads((APP/'Contents/Info.plist').read_bytes())
-    ensure(info['CFBundleIdentifier'] == 'com.deepseek.dsh'
-           and info['CFBundleShortVersionString'] == '0.3.0-rc.4', 'unexpected-app-version')
+ASAR = {
+    '0.3.0-rc.4': 'bc349f7148dc57bac364650196fb4d1a117bffa0eba4f0df2288e17bf28560e4',
+    '0.4.0-rc.1': '3df38dc9b5eb5fd27ea56d1ba717ead25df3bddac53868b2055bdf530fb4c0d9',
+}
+
+
+def signed_at(app, version):
+    ensure(app.resolve() == app and app.is_dir() and app.stat().st_uid == os.getuid(), 'unexpected-app')
+    info = plistlib.loads((app/'Contents/Info.plist').read_bytes())
+    ensure(info['CFBundleIdentifier'] == 'com.deepseek.dsh' and version in ASAR
+           and info['CFBundleShortVersionString'] == version, 'unexpected-app-version')
     rule = '=anchor apple generic and certificate leaf[subject.OU] = "NAN929V4UM" and identifier "com.deepseek.dsh"'
-    subprocess.run(['/usr/bin/codesign','--verify','--deep','--strict','-R',rule,APP],
+    subprocess.run(['/usr/bin/codesign','--verify','--deep','--strict','-R',rule,app],
                    check=True, capture_output=True, timeout=90)
+    ensure(digest(regular(app/'Contents/Resources/app.asar')) == ASAR[version], 'unexpected-runtime')
+
+
+def signed():
+    signed_at(APP, manifest()['host'])
 
 
 def packages():
@@ -438,10 +449,11 @@ def validate_services(report):
            and report['modelTurns']==report['canceled']==0,'unclean-isolated-replay')
 
 
-def isolated_script(versions):
+def isolated_script(versions, app=APP):
     ensure(digest(regular(HARNESS))=='f3303e13da0388dc572fb423fe9f7ab30c73a6e6db7dadb8bd313eba72ce75cf','harness-hash')
     raw=HARNESS.read_text()
     for old,replacement in [
+        ("const app='/Applications/DeepSeek Harness.app/Contents'", "const app="+json.dumps(str(app/'Contents'))),
         ("const ROOT=resolve(import.meta.dirname,'../../../../..')","const ROOT=process.cwd()"),
         ("requested.startsWith(tmp+'/dsh-')","requested.startsWith(tmp+'/wf-native/mac/verify-')"),
         ("join(tmp,'dsh-guard-mac-exit-')","join(tmp,'wf-native/mac/isolate-')"),
@@ -453,8 +465,9 @@ def isolated_script(versions):
     return 'const expectedVersions='+json.dumps(versions)+';\n'+raw
 
 
-def verify_isolated(installed, profile=PROFILE):
+def verify_isolated(installed, profile=PROFILE, app=APP):
     import shutil
+    signed_at(app, manifest()['host'])
     WORK.mkdir(mode=0o700,parents=True,exist_ok=True)
     ensure(directory(WORK).stat().st_mode&0o077==0,'unsafe-scratch')
     with tempfile.TemporaryDirectory(dir=WORK,prefix='verify-') as scratch:
@@ -467,7 +480,7 @@ def verify_isolated(installed, profile=PROFILE):
         shutil.copytree(directory(profile/'node_modules'),seed/'node_modules',symlinks=True)
         ensure(fingerprint(seed/'node_modules')==installed['modules'],'seed-modules-drift')
         script=root/'isolated.mjs'
-        script.write_text(isolated_script(installed['packages']))
+        script.write_text(isolated_script(installed['packages'],app))
         env={k:os.environ[k] for k in ('USER','HOME','PATH') if k in os.environ}
         env['TMPDIR']=str(root)
         proc=subprocess.run([NODE,script,seed,'1'],cwd=ROOT,env=env,timeout=210,capture_output=True)
