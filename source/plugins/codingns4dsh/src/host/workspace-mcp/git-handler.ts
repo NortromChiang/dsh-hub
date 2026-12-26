@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process'
+import { lstat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { WorkspaceMcpHandlerError } from './file-handler.js'
 
@@ -80,9 +82,20 @@ export async function getWorkspaceGitDiff(root: string, args: Readonly<Record<st
 
 async function git(root: string, args: readonly string[], signal: AbortSignal, refError = 'WORKSPACE_MCP_INVALID_REF'): Promise<string> {
   signal.throwIfAborted()
+  // Outside a repository, git diff may implicitly enter no-index mode and compare paths.
+  const marker = await lstat(join(root, '.git')).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+    return undefined
+  })
+  if (!marker?.isDirectory() && !marker?.isFile()) {
+    throw new WorkspaceMcpHandlerError('WORKSPACE_MCP_NOT_A_GIT_REPO', 'The managed workspace is not a Git repository.')
+  }
   try {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')))
-    const result = await execute('git', ['--no-pager', '--literal-pathspecs', '-c', 'core.fsmonitor=false', ...args], {
+    // Disable upward discovery even when the managed folder is nested in a different repository.
+    // Git resolves .git files for linked worktrees and submodules as well as ordinary directories.
+    const result = await execute('git', ['--no-pager', '--literal-pathspecs', '--git-dir=.git', '--work-tree=.',
+      '-c', 'core.fsmonitor=false', ...args], {
       cwd: root,
       env: { ...env, LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' },
       encoding: 'utf8',

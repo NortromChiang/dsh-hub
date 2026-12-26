@@ -115,6 +115,7 @@ test('MCP HTTP delivers a 1 MiB file in base64', async (t) => {
 test('Git tools terminate a command at five seconds', { skip: process.platform === 'win32', timeout: 8_000 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'workspace-mcp-git-timeout-'))
   t.after(() => rm(root, { recursive: true, force: true }))
+  await execFile('git', ['init', '-b', 'fixture'], { cwd: root })
   await writeFile(join(root, 'git'), '#!/bin/sh\nexec /bin/sleep 20\n', { mode: 0o700 })
   const previousPath = process.env.PATH
   process.env.PATH = root
@@ -135,5 +136,34 @@ test('Git tools report non-repositories with a structured error', async () => {
   } finally {
     await handlers.dispose()
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a managed folder must not report the parent repository as its own', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'workspace-git-parent-'))
+  const child = join(parent, 'child')
+  await mkdir(child)
+  const handlers = await handlersFor(child)
+  try {
+    await execFile('git', ['init', '-b', 'outside'], { cwd: parent })
+    for (const action of ['status', 'log', 'diff']) {
+      const value = content(await handlers.callTool('workspace_git_' + action, { workspaceId: 'ws' }, abort()))
+      assert.equal(value.error?.code, 'WORKSPACE_MCP_NOT_A_GIT_REPO', action)
+    }
+    await execFile('git', ['init', '-b', 'inside'], { cwd: child })
+    const value = content(await handlers.callTool('workspace_git_status', { workspaceId: 'ws' }, abort()))
+    assert.equal(value.branch, 'inside')
+    await execFile('git', ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+      'commit', '--allow-empty', '-m', 'Fixture'], { cwd: parent })
+    const linked = join(parent, 'linked')
+    await execFile('git', ['worktree', 'add', '-b', 'linked', linked], { cwd: parent })
+    const worktree = await handlersFor(linked)
+    try {
+      const status = content(await worktree.callTool('workspace_git_status', { workspaceId: 'ws' }, abort()))
+      assert.equal(status.branch, 'linked')
+    } finally { await worktree.dispose() }
+  } finally {
+    await handlers.dispose()
+    await rm(parent, { recursive: true, force: true })
   }
 })
