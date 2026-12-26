@@ -35,9 +35,9 @@
         "version": "0.2.3-beta.10.ux.33"
       },
       "@local/dsh-desktop-projects": {
-        "file": "local-dsh-desktop-projects-1.8.8.tgz",
-        "sha256": "e3ddcf21475cf547d4d6f5982ba89c72697596a35345e80473e2cd60f85da39d",
-        "version": "1.8.8"
+        "file": "local-dsh-desktop-projects-1.8.9.tgz",
+        "sha256": "1a1ef7a59c36ab4ccafc1fc22c07f05cf6173c1b55e8a21623ca2224680c43f1",
+        "version": "1.8.9"
       },
       "@local/dsh-history-catalog": {
         "file": "local-dsh-history-catalog-0.10.15.tgz",
@@ -56,5 +56,5 @@
       }
     }
   },
-  "sourceCommit": "b858001a17645bec3c7fd6f83b193b99221bf698"
+  "sourceCommit": "de8691e3cfaa5fcc1939069ca8dd2e21943daee0"
 }

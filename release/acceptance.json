@@ -87,8 +87,8 @@
   },
   "macSha256": "22a32eee02d4d61c4d5349da15d9701eae8495de85a4995c9090195acc5e3a19",
   "macSha256Source": "Signed arm64 build from the stable Mac feed. The feed provides SHA-512 and byte length.",
-  "manifestSha256": "76f51c7c5c16bd79ca4594511b4860263cecccd7486027c182804616a75ba787",
-  "packageSetSha256": "9ffa65e83a7b31e7460581784c562cc44d98885b3d272c55a2fc960b2206f8ac",
+  "manifestSha256": "b2844896a35ff88aa61fe30e49324ee23c9bc30fc733fc0f0cd7f4a40c52cef8",
+  "packageSetSha256": "39394594dda537520a0b34a077342beb701815f44776598f7b9f4f087c21622b",
   "platform": {
     "agy": "1.6.0",
     "codex": "0.180.0-alpha.5.1",
@@ -102,7 +102,7 @@
   "release": "dsh-0.4.0-rc.1",
   "runtimeLockSha256": "74d465e427d2ba72120585ac3a705057350019bbd29fa21af898a035ffaa48a6",
   "runtimeSha256": "2af469252ddb5b2ec4b394ecb77233a7037d64355fe815da8110ca129462ddd2",
-  "sourceCommit": "b858001a17645bec3c7fd6f83b193b99221bf698",
+  "sourceCommit": "de8691e3cfaa5fcc1939069ca8dd2e21943daee0",
   "status": "candidate",
   "tests": {
     "runtime": {
