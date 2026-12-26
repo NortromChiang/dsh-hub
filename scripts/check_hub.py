@@ -51,7 +51,7 @@ def test(with_mac):
     env=os.environ.copy()
     if with_mac:
         local=load()['desktop']
-        env.update(DSH_WF_RC4_ARCHIVE=local['runtime'], WORKFLOW_PLAYWRIGHT=local['browser'],
+        env.update(DSH_WF_RUNTIME_ARCHIVE=local['runtime'], WORKFLOW_PLAYWRIGHT=local['browser'],
                    DSH_CODINGNS_MODULES=local['node_modules'],DSH_WORKFLOW_CONTRACT=str(ROOT))
     for suite,pat in [('tests','test*.py'),('scripts/dsh_guard','test_*.py'),('scripts/dsh_f1','test*.py')]:
         run(sys.executable,'-B','-m','unittest','discover','-s',suite,'-p',pat)

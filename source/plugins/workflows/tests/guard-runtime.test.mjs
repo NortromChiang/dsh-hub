@@ -1,4 +1,4 @@
-// Reproduce the rc.4 admission gap without an installed DSH profile. Run the
+// Reproduce the 0.4.0-rc.1 admission gap without an installed DSH profile. Run the
 // shipped controller methods against in-memory Agents and workspace storage.
 // This is a method-level replay, not an end-to-end RPC or CLI smoke test.
 import test from 'node:test'
@@ -6,21 +6,19 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, existsSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 
-const archive = process.env.DSH_WF_RC4_ARCHIVE ||
-  fileURLToPath(new URL('../../../installers/rc4-20261217/linux-x64.tgz', import.meta.url))
-const digest = '5e0ca30a34548a01a9c8cbb0203a957ffd1d36269a93996251d4c2aecaca2a54'
+const archive = process.env.DSH_WF_RUNTIME_ARCHIVE
+const digest = '2af469252ddb5b2ec4b394ecb77233a7037d64355fe815da8110ca129462ddd2'
 function section(source, start, end) {
   const left = source.indexOf(start)
   const right = source.indexOf(end, left)
-  assert(left >= 0 && right > left, 'unexpected rc.4 archive format')
+  assert(left >= 0 && right > left, 'unexpected 0.4.0-rc.1 archive format')
   return source.slice(left, right)
 }
 
-test('rc.4 negative control — a pre-step check alone cannot protect DSH role sessions', {
-  skip: existsSync(archive) ? false : 'set DSH_WF_RC4_ARCHIVE to the pinned rc.4 Linux archive',
+test('0.4.0-rc.1 negative control — a pre-step check alone cannot protect DSH role sessions', {
+  skip: existsSync(archive) ? false : 'set DSH_WF_RUNTIME_ARCHIVE to the pinned 0.4.0-rc.1 Linux archive',
 }, async () => {
   assert.equal(createHash('sha256').update(readFileSync(archive)).digest('hex'), digest)
   const read = name => execFileSync('tar', [
@@ -39,7 +37,7 @@ test('rc.4 negative control — a pre-step check alone cannot protect DSH role s
       section(workspace, 'var WorkspaceRegistry = class', '//#endregion'),
       '({ApiSessionAgentController, SessionCommandController, WorkspaceRegistry})',
     ].join('\n'), {
-      Symbol, Service:class {}, DEFAULT_INDEX_CONCURRENCY:4,
+      Symbol, AbortController, Service:class {}, DEFAULT_INDEX_CONCURRENCY:4, DEFAULT_DELETE_RELEASE_TIMEOUT_MS:3000,
       z:{object:x => x, natural:() => ({min:() => ({default:x => x})})},
       RemoteError:class extends Error {
         constructor(code, message) { super(message); this.code = code }
@@ -59,6 +57,7 @@ test('rc.4 negative control — a pre-step check alone cannot protect DSH role s
     attachments:{ admitPromptContent: async x => x },
     fileUploads:{ bindPrompt:() => ({commit(){}, [Symbol.dispose](){}}) },
     get(key) { return this[key] },
+    effect(start) { return start() },
     parallel(name) { events.push(name) },
     waterfall() { throw Error('unexpected activity check') },
   }

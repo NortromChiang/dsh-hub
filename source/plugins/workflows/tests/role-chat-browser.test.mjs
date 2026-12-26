@@ -1,4 +1,4 @@
-// Replay rc.4 slot election and a paged, streaming conversation without a Host or model.
+// Replay 0.4.0-rc.1 slot election and a paged, streaming conversation without a Host or model.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
@@ -10,16 +10,16 @@ import {makeRun} from '../src/flow.mjs'
 import {normalize} from '../src/plan.mjs'
 import {nativePrompt} from '../src/native-contract.mjs'
 
-const {DSH_WF_RC4_ARCHIVE:archive,DSH_CODINGNS_MODULES:modules,WORKFLOW_PLAYWRIGHT:playwright}=process.env
+const {DSH_WF_RUNTIME_ARCHIVE:archive,DSH_CODINGNS_MODULES:modules,WORKFLOW_PLAYWRIGHT:playwright}=process.env
 const executablePath=process.env.WORKFLOW_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const chromiumOptions={
   skip:[archive,modules,playwright,executablePath].every(path=>path && existsSync(path)) ? false :
-    'requires the pinned rc.4 archive, Codingns dependencies, Playwright and Chrome',
+    'requires the pinned 0.4.0-rc.1 archive, Codingns dependencies, Playwright and Chrome',
   timeout:35000,
 }
 async function setupPage(t) {
   assert.equal(createHash('sha256').update(readFileSync(archive)).digest('hex'),
-    '5e0ca30a34548a01a9c8cbb0203a957ffd1d36269a93996251d4c2aecaca2a54')
+    '2af469252ddb5b2ec4b394ecb77233a7037d64355fe815da8110ca129462ddd2')
   const core=execFileSync('tar',['-xOf',archive,'app/node_modules/@deepseek-ai/dsh-client-ui-slots/lib/client.js'],{encoding:'utf8'})
   const {chromium}=await import(playwright)
   const browser=await chromium.launch({executablePath,headless:true,args:['--disable-background-networking']})
@@ -46,7 +46,7 @@ async function setupPage(t) {
   return {page,errors}
 }
 
-test('rc.4 chat • late renderer, history backfill, streamed receipt and native controls',chromiumOptions,async t=>{
+test('0.4.0-rc.1 chat • late renderer, history backfill, streamed receipt and native controls',chromiumOptions,async t=>{
   const {page,errors}=await setupPage(t)
   const draft=normalize({text:'核对 A1 的 <img> 输出'})
   const prompt=nativePrompt({...makeRun({draft,execution:'native',plan:'A1'}),
@@ -157,7 +157,7 @@ test('rc.4 chat • late renderer, history backfill, streamed receipt and native
   assert.deepEqual(errors,[])
 })
 
-test('rc.4 tool slots • backfill, batching, native actions, streaming errors and unrelated turns',chromiumOptions,async t=>{
+test('0.4.0-rc.1 tool slots • backfill, batching, native actions, streaming errors and unrelated turns',chromiumOptions,async t=>{
   const {page,errors}=await setupPage(t)
   const bundle=execFileSync('tar',['-xOf',archive,'app/node_modules/@deepseek-ai/dsh-client-ui-tool/lib/client.js'],
     {encoding:'utf8',maxBuffer:4<<20})
@@ -232,7 +232,7 @@ test('rc.4 tool slots • backfill, batching, native actions, streaming errors a
   assert.deepEqual(errors,[])
 })
 
-test('rc.4 submit machine and composer chain • native input ownership, draft retention, approvals, progress and exit',chromiumOptions,async t=>{
+test('0.4.0-rc.1 submit machine and composer chain • native input ownership, draft retention, approvals, progress and exit',chromiumOptions,async t=>{
   const {page,errors}=await setupPage(t)
   // Exercise the pinned state transitions, including the default-send fallback,
   // without loading any credentials, model, workspace service or real shell.
