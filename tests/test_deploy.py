@@ -186,3 +186,107 @@ class Exchange(unittest.TestCase):
             'due':dict(status='active',record=dict(scheduledAt='2000-01-01T00:00:00Z'))})))
         with self.assertRaisesRegex(RuntimeError,'schedule-due'):
             self.runbook.run('activate')
+
+
+class HostTransition(unittest.TestCase):
+    def test_retirement_is_exclusive_to_one_pinned_source_and_role_set(self):
+        old = d.TARGET_PACKAGES | {'@example/retired'}
+        self.assertEqual(d.paired_membership(d.PRIOR_MANIFEST, old, d.TARGET_PACKAGES), '@example/retired')
+        for base, prior, next_set in [('wrong', old, d.TARGET_PACKAGES),
+                                     (d.PRIOR_MANIFEST, old | {'extra'}, d.TARGET_PACKAGES),
+                                     (d.PRIOR_MANIFEST, old, set(list(d.TARGET_PACKAGES)[1:]))]:
+            with self.assertRaises(RuntimeError):
+                d.paired_membership(base, prior, next_set)
+
+    def test_arbitrary_pnpm_changes_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            a, b = root/'live', root/'staged'
+            a.write_text('autoInstallPeers: false\n')
+            b.write_text(a.read_text()+'minimumReleaseAgeExclude:\n  - other\n')
+            with self.assertRaisesRegex(RuntimeError,'unexpected-pnpm-preferences'):
+                d.preserve_workspace_settings(a, b)
+            self.assertNotEqual(b.read_bytes(), a.read_bytes())
+
+
+@unittest.skipUnless(sys.platform == 'darwin', 'requires macOS renamex_np')
+class PairedExchange(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        m = self.mac = FakeHost(root)
+        self.spare = m.store/'pending'/'Fixture.app'
+        m.APP = root/'Fixture.app'
+        m.CONTROL = (*m.CONTROL,d.WORKSPACE)
+        store(m.APP/'version',d.PRIOR_HOST)
+        store(self.spare/'version',d.TARGET_HOST)
+        m.signed_at = lambda app,version: self.assertEqual(data(app/'version'),version)
+        m.manifest = lambda: data(m.HUB/'release/manifest.json')
+        m.verify_isolated = lambda installed,profile,app: dict(verified=app == self.spare)
+        next_release=m.manifest()
+        next_release['host']=d.TARGET_HOST
+        store(m.HUB/'release/manifest.json',next_release)
+        prev=data(m.previous)
+        prev['host']=d.PRIOR_HOST
+        extra=root/'archives/retired.tgz'
+        store(extra,'retired')
+        prev['profiles']['mac']['@fixture/retired']=dict(file=extra.name,sha256=d.digest(extra),version='1')
+        store(m.previous,prev)
+        pkg=data(m.PROFILE/'package.json')
+        pkg['dependencies']['@fixture/retired']='file:'+str(extra)
+        pkg['dsh']=dict(profile=dict(bundles=list(pkg['dependencies'])))
+        store(m.PROFILE/'package.json',pkg)
+        store(m.HOME/d.WORKSPACE,dict(unit=dict(name='workspace',version=2),
+              tables=dict(workspaces={}),**{'global':dict(workspaceIds=[])}))
+        self.start_patch('PRIOR_MANIFEST',d.digest(m.previous))
+        self.start_patch('TARGET_PACKAGES',{'@fixture/sample'})
+        self.job=self.new_job()
+        for step in ('stage','backup','ready'):
+            self.job.run(step)
+
+    def start_patch(self, key, value):
+        p = patch.object(d,key,value)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def new_job(self, reverse=False):
+        m=self.mac
+        return ColdFixture(m,m.config,m.previous,rollback=reverse,paired_app=self.spare)
+
+    def test_recovery_preserves_current_registry_and_config(self):
+        m=self.mac
+        m.closed=True
+        self.job.run('activate')
+        m.closed=False
+        m.pid+=1
+        file=m.HOME/d.WORKSPACE
+        new=data(file)
+        new['unit']['version']=3
+        new['tables']['environments']={}
+        store(file,new)
+        self.assertTrue(self.job.run('audit')['replacedHost'])
+        # A user change after the upgrade must survive reversal.
+        new['global']['pinnedSessionIds']=['current']
+        store(file,new)
+        before=file.read_bytes()
+        reverse=self.new_job(True)
+        for step in ('backup','ready'):
+            reverse.run(step)
+        m.closed=True
+        reverse.run('activate')
+        m.closed=False
+        m.pid+=1
+        self.assertTrue(reverse.run('audit')['replacedHost'])
+        self.assertEqual(data(file)['global']['pinnedSessionIds'], ['current'])
+        self.assertEqual((reverse.archive/'current-v3.json').read_bytes(),before)
+
+    def test_late_failure_restores_both_directories(self):
+        m=self.mac
+        m.closed=True
+        old=m.fingerprint(m.PROFILE)
+        with patch.object(self.job,'continuity',side_effect=[{}, RuntimeError('failed-late')]):
+            with self.assertRaisesRegex(RuntimeError,'failed-late'):
+                self.job.run('activate')
+        self.assertEqual(m.fingerprint(m.PROFILE),old)
+        self.job.check_apps()

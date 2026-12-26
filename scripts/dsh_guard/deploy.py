@@ -154,9 +154,13 @@ console.log(JSON.stringify(out))
 """
 
 
-def exchange(a,b):
-    ensure(a.resolve(strict=True) == a and b.resolve(strict=True) == b and a.is_dir() and b.is_dir()
-           and a.stat().st_dev == b.stat().st_dev, 'different-volumes')
+def exchange(a, b, *, files=False):
+    if files:
+        ensure(regular(a).stat().st_nlink == regular(b).stat().st_nlink == 1, 'unsafe-exchange-file')
+    else:
+        ensure(a.resolve(strict=True) == a and b.resolve(strict=True) == b and a.is_dir() and b.is_dir(),
+               'unsafe-exchange-directory')
+    ensure(a.stat().st_dev == b.stat().st_dev, 'different-volumes')
     swap=ctypes.CDLL(None,use_errno=True).renamex_np
     swap.argtypes=[ctypes.c_char_p,ctypes.c_char_p,ctypes.c_uint]
     swap.restype=ctypes.c_int
@@ -164,10 +168,48 @@ def exchange(a,b):
         raise OSError(ctypes.get_errno(),'renamex_np')
 
 
+# The only cross-Host upgrade with a retiring package. The accepted baseline
+# hash fixes the full original set. The target set is checked independently.
+PRIOR_HOST = '0.3.0-rc.4'
+TARGET_HOST = '0.4.0-rc.1'
+PRIOR_MANIFEST = '4aabda2018236dbea5f3820cf82bb69eab452fe145bf750e42ffeb1c2fe8c218'
+TARGET_PACKAGES = {'@jingyi0605/codingns4dsh', '@local/dsh-history-catalog',
+                   '@local/dsh-usage-ledger', '@local/dsh-desktop-projects', '@local/dsh-workflows'}
+WORKSPACE = 'storages/workspace.json'
+
+
+def paired_membership(old_digest, old, new):
+    ensure(old_digest == PRIOR_MANIFEST and set(new) == TARGET_PACKAGES
+           and set(old) > set(new) and len(old) == len(new)+1, 'unexpected-host-transition')
+    return next(iter(set(old)-set(new)))
+
+
+def preserve_workspace_settings(live, staged):
+    # pnpm 11 appends a time-sensitive exception list when it handles a
+    # new published version. It must never become a user preference.
+    before, after = regular(live).read_bytes(), regular(staged).read_bytes()
+    if before == after:
+        return
+    expected = b"minimumReleaseAgeExclude:\n" + b''.join(
+        f"  - '@deepseek-ai/{name}'\n".encode() for name in
+        ['cosmokit@1.11.0', 'dsh-brand@0.4.0-rc.1', 'dsh-error@0.4.0-rc.1',
+         'dsh-typert-protocol@0.4.0-rc.1', 'dsh-util-values@0.4.0-rc.1', 'schemastery@3.21.0'])
+    ensure(after == before+expected and staged.stat().st_nlink == 1, 'unexpected-pnpm-preferences')
+    staged.write_bytes(before)
+
+
+def directory_view(data):
+    if __package__:
+        from .workspace_migration import directory_view as project
+    else:
+        from workspace_migration import directory_view as project
+    return project(data)
+
+
 class Deployment:
     """One operation, bound to two manifests and an independent private receipt set."""
 
-    def __init__(self, mac, desktop, previous, attempt='default', rollback=False):
+    def __init__(self, mac, desktop, previous, attempt='default', rollback=False, paired_app=None):
         self.mac, self.home, self.live = mac, mac.HOME, mac.PROFILE
         self.config = desktop
         self.store = Path(desktop['store'])
@@ -182,8 +224,19 @@ class Deployment:
         self.current = mac.HUB/'release/manifest.json'
         self.old_hash, self.old = manifest(self.previous)
         self.new_hash, self.new = manifest(self.current)
-        ensure(self.old_hash != self.new_hash and self.old.keys() == self.new.keys(),
-               'distinct-releases-with-same-plugin-set-required')
+        self.paired_app = paired_app
+        if paired_app is None:
+            ensure(self.old_hash != self.new_hash and self.old.keys() == self.new.keys()
+                   and read(self.previous).get('host') == read(self.current).get('host'),
+                   'distinct-releases-with-same-plugin-set-required')
+        else:
+            self.retired = paired_membership(self.old_hash, self.old, self.new)
+            ensure(read(self.previous)['host'] == PRIOR_HOST and mac.manifest()['host'] == TARGET_HOST
+                   and read(self.current) == mac.manifest(), 'unexpected-host-version')
+            ensure(self.store in paired_app.parents and paired_app.name == mac.APP.name
+                   and paired_app.resolve(strict=True) == paired_app and mac.APP != paired_app
+                   and paired_app.stat().st_dev == mac.APP.stat().st_dev == self.live.stat().st_dev,
+                   'unsafe-paired-host')
         for name in self.new:
             ensure(self.old[name]['version'] != self.new[name]['version'] or
                    self.old[name]['sha256'] == self.new[name]['sha256'], 'version-must-change-with-bytes')
@@ -194,6 +247,14 @@ class Deployment:
         self.forward = self.base/'forward'
         self.archive = self.base/('reverse' if rollback else 'forward')
         self.swap = self.archive/'rollback-desktop'
+
+    def check_apps(self, after=False):
+        if self.paired_app is None:
+            self.mac.signed()
+            return
+        active, spare = (TARGET_HOST, PRIOR_HOST) if self.reverse != after else (PRIOR_HOST, TARGET_HOST)
+        self.mac.signed_at(self.mac.APP, active)
+        self.mac.signed_at(self.paired_app, spare)
 
     def target_packages(self):
         rows, files = self.mac.packages()
@@ -216,17 +277,28 @@ class Deployment:
         source = read(self.live/'package.json')
         for name in ('cordis.yml', 'pnpm-workspace.yaml', 'package.json', 'pnpm-lock.yaml'):
             shutil.copy2(regular(self.live/name), profile/name)
+        if self.paired_app is not None:
+            source['dependencies'].pop(self.retired)
+            source['dsh']['profile']['bundles'].remove(self.retired)
+            (profile/'package.json').write_text(json.dumps(source, ensure_ascii=False, indent=2)+'\n')
         (profile/'cordis.patch.yml').write_text(self.mac.SYNTHETIC_SETTINGS)
         with tempfile.TemporaryDirectory(dir=self.base, prefix='build-') as td:
             self.install_offline(Path(td), profile, source, files)
+        if self.paired_app is not None:
+            preserve_workspace_settings(self.live/'pnpm-workspace.yaml', profile/'pnpm-workspace.yaml')
+            ensure(not os.path.lexists(profile/'node_modules'/self.retired) and
+                   all(self.retired not in (profile/name).read_text() for name in self.mac.METADATA),
+                   'retired-entry-remains')
         installed = self.profile(profile, True)
         ensure(all(installed['meta'][k] == before['meta'][k] for k in ('cordis.yml', 'pnpm-workspace.yaml')),
                'settings-drift')
-        report = self.mac.verify_isolated(installed, profile=profile)
+        options = {'app': self.paired_app} if self.paired_app is not None else {}
+        report = self.mac.verify_isolated(installed, profile=profile, **options)
         self.mac.validate_services(report)
         ensure(self.profile(self.live, False) == before and self.profile(profile, True) == installed,
                'profile-changed-during-verification')
-        save(self.base/'stage.json', dict(before=before, after=installed, replay=report))
+        save(self.base/'stage.json', dict(before=before, after=installed, replay=report,
+                                          pairedApp=str(self.paired_app) if self.paired_app else None))
         return dict(candidate=self.new_hash, verified=True, versions=installed['packages'])
 
     def install_offline(self, root, profile, source, files):
@@ -247,7 +319,7 @@ class Deployment:
                    XDG_CACHE_HOME=str(root/'cache'), XDG_STATE_HOME=str(root), CI='true',
                    npm_config_offline='true', npm_config_ignore_scripts='true',
                    npm_config_userconfig='/dev/null', DSH_TELEMETRY_DISABLED='1')
-        cli = self.mac.APP/'Contents/Resources/runtime/cli/bin/dsh'
+        cli = (self.paired_app or self.mac.APP)/'Contents/Resources/runtime/cli/bin/dsh'
         with (self.base/'install.log').open('x') as log:
             proc = subprocess.run([cli, 'plugin', '--profile', 'desktop', 'add', '--save-exact', '--offline',
                                    '--ignore-scripts', *(files[k] for k in source['dependencies'])],
@@ -279,6 +351,7 @@ class Deployment:
 
     def check_stage(self):
         replay = read(self.base/'stage.json')
+        ensure(replay.get('pairedApp') == (str(self.paired_app) if self.paired_app else None), 'app-path-changed')
         self.mac.validate_services(replay['replay'])
         live = self.profile(self.live, self.reverse)
         if self.reverse:
@@ -300,6 +373,13 @@ class Deployment:
         live, source = self.check_stage()
         ensure(not os.path.lexists(self.archive), 'prior-backup-present')
         before = self.live_state()
+        if self.paired_app is not None:
+            workspace = read(self.home/WORKSPACE)
+            if self.reverse:
+                directory_view(workspace)
+            else:
+                ensure(workspace['unit'] == {'name':'workspace', 'version':2} and
+                       'pendingMutation' not in workspace['global'], 'unexpected-workspace-schema')
         ensure(private(self.archive).stat().st_dev == self.live.stat().st_dev, 'volume-mismatch')
         for name in ('sessions', 'storages'):
             self.mac.reject_escaping_links(self.home/name)
@@ -377,9 +457,19 @@ class Deployment:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             yield
 
-    def continuity(self, before):
+    def continuity(self, before, *, migrated=False):
         mac = self.mac
-        ensure({n:digest(self.home/n) for n in mac.CONTROL} == before['config'], 'config-or-schedules-changed')
+        current = {n:digest(self.home/n) for n in mac.CONTROL}
+        if self.paired_app is not None and migrated:
+            ensure(digest(self.archive/WORKSPACE) == before['config'][WORKSPACE], 'workspace-backup-changed')
+            left, right = read(self.archive/WORKSPACE), read(self.home/WORKSPACE)
+            if self.reverse:
+                left = directory_view(left)
+            else:
+                right = directory_view(right)
+            ensure(left == right and digest(self.home/WORKSPACE) == current[WORKSPACE], 'workspace-changed')
+            current[WORKSPACE] = before['config'][WORKSPACE]
+        ensure(current == before['config'], 'config-or-schedules-changed')
         q = mac.queue(self.home)
         saved = mac.queue(self.archive)
         ensure(saved == before['queue'] and q.keys() == saved.keys()
@@ -410,16 +500,38 @@ class Deployment:
             ensure(self.mac.fingerprint(self.live) == seal['oldDigest'] and
                    self.mac.fingerprint(self.swap) == seal['newDigest'], 'profile-mutated')
             self.closed()
+            if self.paired_app is not None:
+                self.check_apps()
+            exchanged_app = converted = False
+            rollback_file = self.archive/'current-v3.json'
             exchange(self.live, self.swap)
             try:
+                if self.paired_app is not None:
+                    exchange(self.mac.APP, self.paired_app)
+                    exchanged_app = True
+                    if self.reverse:
+                        file = regular(self.home/WORKSPACE)
+                        ensure(digest(file) == seal['state']['config'][WORKSPACE], 'workspace-changed')
+                        data = directory_view(read(file))
+                        save(rollback_file, data)
+                        rollback_file.chmod(0o600)
+                        exchange(file, rollback_file, files=True)
+                        converted = True
+                        ensure(digest(rollback_file) == seal['state']['config'][WORKSPACE], 'workspace-changed')
+                    self.check_apps(after=True)
                 ensure(self.mac.fingerprint(self.live) == seal['newDigest'] and
                        self.mac.fingerprint(self.swap) == seal['oldDigest'], 'swap-verification-failed')
-                ensure(self.continuity(seal['state']) == audit, 'data-changed')
+                ensure(self.continuity(seal['state'], migrated=converted) == audit, 'data-changed')
                 result = dict(cold=True, target=self.target, sessions=audit, reverse=self.reverse)
                 save(self.archive/'activated.json', result)
             except BaseException:
                 # Reverse a failed exchange only while the app is still closed.
                 self.closed()
+                if converted:
+                    ensure(read(self.home/WORKSPACE) == data, 'workspace-changed')
+                    exchange(rollback_file, self.home/WORKSPACE, files=True)
+                if exchanged_app:
+                    exchange(self.mac.APP, self.paired_app)
                 exchange(self.live, self.swap)
                 ensure(self.mac.fingerprint(self.live) == seal['oldDigest'], 'restoration-failed')
                 raise
@@ -434,7 +546,7 @@ class Deployment:
         ensure(now['pid'] != before['pid'], 'host-not-replaced')
         journals = self.mac.journal_status(self.home, now['pid'][1])
         ensure(journals == before['journals'], 'project-databases-changed')
-        result = dict(**summary(now), target=self.target, sessions=self.continuity(before),
+        result = dict(**summary(now), target=self.target, sessions=self.continuity(before, migrated=True),
                       unchanged=dict(receipts=True, config=True, workspaces=True, queue=True, schedules=True),
                       replacedHost=True, reverse=self.reverse)
         ensure(now['pid'] == self.mac.daily_process(), 'host-changing')
@@ -451,7 +563,7 @@ class Deployment:
         with os.fdopen(fd, 'r+b') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             ensure(private(self.base).stat().st_dev == self.live.stat().st_dev, 'different-volumes')
-            self.mac.signed()
+            self.check_apps(after=action == 'audit')
             return getattr(self, action)()
 
 
@@ -459,6 +571,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--previous', required=True, type=Path, help='Previous trusted release manifest')
     parser.add_argument('--attempt', default='default', help='New private receipt prefix for a fresh attempt')
+    parser.add_argument('--paired-app', type=Path, help='Private same-volume signed Host for the pinned 0.4 transition')
     parser.add_argument('--rollback', action='store_true', help='Reverse the activated attempt with fresh checks')
     parser.add_argument('action', choices=('stage','backup','ready','activate','audit'))
     args = parser.parse_args()
@@ -472,7 +585,7 @@ def main():
             hub_skill.check()
         from hub_config import load
         from dsh_guard import workflows_mac
-        deployment = Deployment(workflows_mac, load()['desktop'], args.previous, args.attempt, args.rollback)
+        deployment = Deployment(workflows_mac, load()['desktop'], args.previous, args.attempt, args.rollback, args.paired_app)
         print(json.dumps(dict(ok=True, action=args.action, result=deployment.run(args.action))))
     except Exception as error:
         reason = str(error) if isinstance(error, RuntimeError) else type(error).__name__
