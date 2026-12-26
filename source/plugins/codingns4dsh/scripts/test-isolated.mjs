@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url'
 const source = fileURLToPath(new URL('../', import.meta.url))
 const focused = process.argv.includes('--focused')
 if (process.argv.slice(2).some(arg => arg !== '--focused')) throw new Error('Usage: node scripts/test-isolated.mjs [--focused]')
-const root = await mkdtemp(join(tmpdir(), 'codingns-isolated-'))
+// Keep room for macOS AF_UNIX paths in the broker and sidecar fixtures.
+const root = await mkdtemp(join(tmpdir(), 'ci-'))
 const workspace = join(root, 'workspace')
 const artifacts = join(root, 'artifacts')
 const bin = join(root, 'bin')
@@ -54,6 +55,7 @@ for (const [name, command] of [['node', process.execPath], ['pnpm', execFileSync
 }
 const env = {
   PATH: [bin, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(delimiter),
+  GIT_CEILING_DIRECTORIES: root,
   HOME: join(root, 'home'), USERPROFILE: join(root, 'home'),
   DSH_HOME: join(root, 'dsh'), TMPDIR: join(root, 'tmp'), TMP: join(root, 'tmp'), TEMP: join(root, 'tmp'),
   XDG_CACHE_HOME: join(root, 'cache'), XDG_CONFIG_HOME: join(root, 'config'), XDG_STATE_HOME: join(root, 'state'),
@@ -69,12 +71,15 @@ async function run(name, command, args, cwd = workspace) {
   const started = Date.now()
   const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
   child.stdout.pipe(stream, { end: false })
-  child.stderr.pipe(stream, { end: false })
+  // npm 11 can print unrelated project warnings to stderr even with --json.
+  const errors = name === 'pack' ? createWriteStream(join(artifacts, 'pack.stderr.log')) : stream
+  child.stderr.pipe(errors, { end: false })
   const exitCode = await new Promise((resolveExit, reject) => {
     child.once('error', reject)
     child.once('close', code => resolveExit(code ?? 1))
   })
   await new Promise(resolveEnd => stream.end(resolveEnd))
+  if (errors !== stream) await new Promise(resolveEnd => errors.end(resolveEnd))
   results.push({ name, exitCode, milliseconds: Date.now() - started, log })
   console.log(`${exitCode === 0 ? 'PASS' : 'FAIL'} ${name} (${Math.round((Date.now() - started) / 1000)}s): ${log}`)
   if (exitCode !== 0) console.error((await readFile(log, 'utf8')).split('\n').slice(-45).join('\n'))

@@ -6,7 +6,7 @@ import { createServer as createHttpServer, type IncomingMessage, type ServerResp
 import { createServer as createNetServer } from 'node:net'
 import { PassThrough } from 'node:stream'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { CodeBuddyCliDriver, CodeBuddyCnCliDriver, WorkBuddyCliDriver, readCodeBuddyHistoryUsage } from '../data/build/dist/host/cli-adapters/codebuddy-driver.js'
 
 function detected() {
@@ -115,8 +115,10 @@ async function createFakeWorkBuddyHarness(holdPrompt: boolean, pidlessSocket = f
     })
   })
   const endpoint = `http://127.0.0.1:${httpPort}/api/v1/acp`
-  // macOS sockaddr_un 只有 104 字节；pidless 场景使用 /tmp 保证测试 socket 路径足够短。
-  const socketRoot = mkdtempSync(pidlessSocket ? '/tmp/codingns-workbuddy-' : join(tmpdir(), 'codingns-workbuddy-'))
+  // Use the shorter spelling of the same private directory on macOS (sun_path[104]).
+  const absolute = mkdtempSync(join(tmpdir(), 'wb-'))
+  const local = relative(process.cwd(), absolute)
+  const socketRoot = process.platform !== 'win32' && Buffer.byteLength(local) < Buffer.byteLength(absolute) ? local : absolute
   const configRoot = join(socketRoot, 'config')
   const uidToken = createHash('sha1').update(String(process.getuid?.() ?? 'unknown')).digest('hex').slice(0, 6)
   const configToken = createHash('sha1').update(configRoot).digest('hex').slice(0, 12)
@@ -145,10 +147,16 @@ async function createFakeWorkBuddyHarness(holdPrompt: boolean, pidlessSocket = f
       }
     })
   })
-  await new Promise<void>((resolve, reject) => {
-    sidecarServer.once('error', reject)
-    sidecarServer.listen(socketPath, resolve)
-  })
+  try {
+    await new Promise<void>((resolve, reject) => {
+      sidecarServer.once('error', reject)
+      sidecarServer.listen(socketPath, resolve)
+    })
+  } catch (error) {
+    httpServer.close()
+    rmSync(absolute, { recursive: true, force: true })
+    throw error
+  }
   return {
     socketPath,
     configRoot,
@@ -164,7 +172,7 @@ async function createFakeWorkBuddyHarness(holdPrompt: boolean, pidlessSocket = f
         new Promise<void>((resolve) => httpServer.close(() => resolve())),
         new Promise<void>((resolve) => sidecarServer.close(() => resolve())),
       ])
-      rmSync(socketRoot, { recursive: true, force: true })
+      rmSync(absolute, { recursive: true, force: true })
     },
   }
 }
