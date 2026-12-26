@@ -120,3 +120,29 @@ test('a wrong origin, connection, prior intent, hidden panel or unconfirmed chan
   assert.equal(f.request.sequence,undefined)
   assert.equal(f.ui.selection.get().s.sessionId,first)
 })
+
+test('mount confirmation reacts to controller or DOM changes and cancels stale waits without a polling delay',async()=>{
+  const timers=new Set(),callbacks=new Set()
+  const ui=runInNewContext(code+'\n;({waitForGuest})',{
+    require:()=>({}),setTimeout:fn=>{timers.add(fn);return fn},clearTimeout:f=>timers.delete(f)})
+  const controller=new AbortController()
+  const listen=fn=>{callbacks.add(fn);return ()=>callbacks.delete(fn)}
+  let mounted=false
+  const pending=ui.waitForGuest(()=>mounted,listen,controller.signal,5000)
+  assert.equal(timers.size,1)
+  for(const cb of callbacks)cb()
+  assert.equal(callbacks.size,1)
+  mounted=true
+  for(const cb of callbacks)cb()
+  await pending
+  assert.equal(timers.size+callbacks.size,0)
+  await ui.waitForGuest(()=>true,()=>assert.fail('already mounted'),controller.signal,5000)
+  const stale=ui.waitForGuest(()=>false,listen,controller.signal,5000)
+  controller.abort()
+  await assert.rejects(stale)
+  assert.equal(timers.size+callbacks.size,0)
+  const timeout=ui.waitForGuest(()=>false,listen,new AbortController().signal,5000)
+  for(const cb of timers)cb()
+  await assert.rejects(timeout)
+  assert.equal(timers.size+callbacks.size,0)
+})

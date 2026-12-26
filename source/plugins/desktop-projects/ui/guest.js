@@ -64,9 +64,30 @@
         window.removeEventListener('focus',update)
       }
     }
+    // A hidden renderer can throttle timers to whole seconds. An active
+    // navigation waits on the actual controller changes and DOM commit.
+    async function waitForGuest(ready,subscribe,signal,ms){
+      signal.throwIfAborted()
+      if(ready())return
+      let off,timer,abort
+      try{
+        await new Promise((resolve,reject)=>{
+          abort=()=>reject(signal.reason)
+          signal.addEventListener('abort',abort,{once:true})
+          timer=setTimeout(()=>reject(Error('Remote view timed out')),ms)
+          const check=()=>{try{if(ready())resolve()}catch(e){reject(e)}}
+          off=subscribe(check)
+          check()
+        })
+      }finally{
+        clearTimeout(timer)
+        signal.removeEventListener('abort',abort)
+        off?.()
+      }
+    }
     function guest(ctx){
       installEdit(ctx)
-      let revision=0,live=true,lastChannel,unfollow
+      let navigation,live=true,lastChannel,unfollow
       const css=document.createElement('style')
       const setHash=value=>{location.replace(location.pathname+'#'+value)}
       const enter=async()=>{
@@ -75,11 +96,14 @@
         unfollow?.()
         unfollow=undefined
         lastChannel=m[1]
-        const version=++revision,valid=()=>live&&version===revision
+        navigation?.abort()
+        navigation=new AbortController()
+        const {signal}=navigation,valid=()=>live&&!signal.aborted
         try{
-          const p=await post(guestApi,{action:'take',channel:m[1]})
+          const p=await post(guestApi,{action:'take',channel:m[1]},AbortSignal.any([signal,AbortSignal.timeout(20000)]))
           const requested=JSON.parse(decodeURIComponent(m[2]))
-          if(!p.workspaceId||!p.projectId||!valid())return
+          if(!valid())return
+          if(!p.workspaceId||!p.projectId)throw Error('Missing workspace identity')
           const s={}
           const standalone=['workspace','account'].includes(requested.window)
           if(standalone){
@@ -90,7 +114,8 @@
             const seen=new Set()
             do{
               if(!valid())return
-              const page=await post(endpoint,{action:'list',projectId:p.projectId,cursor,limit:50})
+              const page=await post(endpoint,{action:'list',projectId:p.projectId,cursor,limit:50},
+                AbortSignal.any([signal,AbortSignal.timeout(60000)]))
               found=page.entries.find(x=>x.entryKey===requested.entryKey)
               cursor=page.nextCursor
               if(cursor&&seen.has(cursor))throw Error('Invalid history cursor')
@@ -102,13 +127,15 @@
           }else if(requested.create!==true)throw Error('Unknown target')
           // DOM-ready precedes the host's workspace and session restoration.
           // Wait on the same two controller phases as DSH's own navigator.
-          for(let i=0;valid();i++){
-            const ws=ctx.get('workspaces').list.getSnapshot()
-            const sessions=ctx.get('sessions').list.getSnapshot()
-            if(ws.phase==='ready'&&sessions.phase==='ready'&&ctx.get('uiWorkspace'))break
-            if(i>=200)throw Error('Workspace startup timed out')
-            await sleep(100)
-          }
+          const spaces=ctx.get('workspaces').list,sessions=ctx.get('sessions').list
+          await waitForGuest(()=>spaces.getSnapshot().phase==='ready'&&sessions.getSnapshot().phase==='ready'&&
+            ctx.get('uiWorkspace'),check=>{
+              const stop=spaces.subscribe(check)
+              try{
+                const off=sessions.subscribe(check)
+                return ()=>{off();stop()}
+              }catch(e){stop();throw e}
+            },signal,20000)
           if(!valid())return
           if(standalone){
             const workspace=await requireScope(ctx,p)
@@ -139,12 +166,16 @@
             selected=id
             if(confirmed)report() // initial send from a native history preview
           }},valid)
-          for(let i=0;valid();i++){
-            if(selected?document.querySelector('[data-conversation-session]')?.dataset.conversationSession===selected:
-              Boolean(document.querySelector('.dt-preview')))break
-            if(i>=140)throw Error('Conversation not active')
-            await sleep(100)
-          }
+          await waitForGuest(()=>selected?
+            document.querySelector('[data-conversation-session]')?.dataset.conversationSession===selected:
+            Boolean(document.querySelector('.dt-preview')),check=>{
+              const observer=new MutationObserver(check)
+              observer.observe(document.body,{subtree:true,childList:true,attributes:true,
+                attributeFilter:['data-conversation-session','class']})
+              return ()=>observer.disconnect()
+            },signal,14000)
+          if(!valid())return
+          if(selected&&!workspace(ctx,p)?.sessionIds.includes(selected))throw Error('Workspace changed')
           confirmed=true
           report()
           if(valid()&&!standalone&&requested.replyIdentity===true&&requested.followMain===true&&realSessionId(selected)){
@@ -178,6 +209,6 @@
         })
         window.addEventListener('hashchange',activate)
         activate()
-        return ()=>{live=false;unfollow?.();detach();window.removeEventListener('hashchange',activate);css.remove();delete document.documentElement.dataset.treeGuest}
+        return ()=>{live=false;navigation?.abort();unfollow?.();detach();window.removeEventListener('hashchange',activate);css.remove();delete document.documentElement.dataset.treeGuest}
       },'navigation for paired desktop')
     }
