@@ -80,3 +80,39 @@ test('旧 Host 缺少重新检测时提示同步版本，不能退回只读列�
     assert.equal(catalogRefreshErrorMessage(new Error(message), t), message)
   }
 })
+
+test('partial RPC registration failure releases the prefix and settings for a clean remount', async () => {
+  const routes = new Set<string>()
+  const table = new CodingNsRpcTable()
+  let failure = 'mount'
+  let disposed: (() => Promise<void>) | undefined
+  const register = ({path}: {path: string}) => {
+    assert.ok(!routes.has(path), path)
+    if (failure === 'mount' && routes.size === 3) throw new Error('mount failed')
+    routes.add(path)
+    return async () => {
+      assert.ok(routes.delete(path), path)
+      if (failure === 'release' && path.endsWith('/cli/models')) throw new Error('release failed')
+    }
+  }
+  const mount = () => registerCodingNsRpc({
+    effect(callback: () => () => Promise<void>) { disposed = callback() },
+    webServer: { register }, connection: { fetch: { register } },
+  } as never, table, {} as never)
+  assert.throws(mount, /mount failed/u)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(routes.size, 0)
+  assert.deepEqual(table.namespaces(), [])
+  failure = 'release'
+  mount()
+  assert.ok(routes.has('/codingns') && routes.has('/api/codingns/cli/models'))
+  await assert.rejects(disposed!(), /release failed/u)
+  assert.equal(routes.size, 0)
+  assert.deepEqual(table.namespaces(), [])
+  await disposed!()
+  failure = ''
+  mount()
+  await disposed!()
+  assert.equal(routes.size, 0)
+  assert.deepEqual(table.namespaces(), [])
+})

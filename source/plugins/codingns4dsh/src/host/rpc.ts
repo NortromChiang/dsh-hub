@@ -139,46 +139,56 @@ export function registerCodingNsRpc(ctx: Context, table: CodingNsRpcTable, setti
   })
   ctx.effect(
     () => {
-      const unregisterSettings = settingsProvider === undefined
-        ? undefined
-        : table.register('settings', createCodingNsSettingsRpcHandler(settingsProvider, {
-          detectMagpie: async () => {
-            const target = table.resolve('magpie/management/detection')
-            if (target === null) throw new CodingNsRpcError('CODINGNS_MAGPIE_NOT_INSTALLED', 'Magpie detection is unavailable')
-            return await target.handler(target.action, { force: true }) as MagpieInstallDetection
-          },
-        }))
-      const handler = createCodingNsRpcHandler(table, { connection, ...(featuresReady === undefined ? {} : { featuresReady }) })
-      // DSH 0.1.7 的 connection.rpc.handle() 会在当前插件 Fiber 中再次读取
-      // webServer；该 Fiber 没有 webServer 注入时会直接抛错。这里使用当前
-      // Host 已明确注入的 webServer 注册插件自有前缀，避免 Host RPC 装配中断。
-      const unregisterChannel = webServer.register({
-        kind: 'prefix',
-        path: '/codingns',
-        handler: (request: IncomingMessage, response: ServerResponse) => handleChannelRequest(request, response, connection, handler),
-      })
-      debugInfo('codingns4dsh: host rpc channel registered', {
-        transport: 'webServer.prefix',
-        channel: '/codingns',
-      })
-      // 保留旧的精确 Fetch 路由，兼容早期 H5/桌面载体直接访问 `/api/codingns/*`
-      // 的调用方。两条入口共享同一个 handler，不复制任何业务逻辑。
-      const disposeFetch = CODINGNS_RPC_ENDPOINTS.map((endpoint) => ctx.connection.fetch.register({
-        path: `/api/codingns/${endpoint}`,
-        methods: ['POST'],
-        requestBody: 'buffered',
-        fetch: async (request) => handleFetchRpc(request, endpoint, connection, handler),
-      }))
-      debugInfo('codingns4dsh: host rpc fetch routes registered', {
-        prefix: '/api/codingns/',
-        count: disposeFetch.length,
-        endpoints: CODINGNS_RPC_ENDPOINTS,
-      })
-      return async (): Promise<void> => {
-        for (const dispose of disposeFetch.reverse()) await dispose()
-        await unregisterChannel()
-        unregisterSettings?.()
+      const disposers: Array<() => void | Promise<void>> = []
+      const dispose = async (): Promise<void> => {
+        // 即使有单条路由注销失败，也必须释放其余路由及命名空间。
+        const results = await Promise.allSettled(disposers.splice(0).reverse().map(async release => release()))
+        const failure = results.find(result => result.status === 'rejected')
+        if (failure?.status === 'rejected') throw failure.reason
         debugInfo('codingns4dsh: host rpc channel disposed')
+      }
+      try {
+        const unregisterSettings = settingsProvider === undefined
+          ? undefined
+          : table.register('settings', createCodingNsSettingsRpcHandler(settingsProvider, {
+            detectMagpie: async () => {
+              const target = table.resolve('magpie/management/detection')
+              if (target === null) throw new CodingNsRpcError('CODINGNS_MAGPIE_NOT_INSTALLED', 'Magpie detection is unavailable')
+              return await target.handler(target.action, { force: true }) as MagpieInstallDetection
+            },
+          }))
+        if (unregisterSettings) disposers.push(unregisterSettings)
+        const handler = createCodingNsRpcHandler(table, { connection, ...(featuresReady === undefined ? {} : { featuresReady }) })
+        // DSH 0.1.7 的 connection.rpc.handle() 会在当前插件 Fiber 中再次读取
+        // webServer；该 Fiber 没有 webServer 注入时会直接抛错。这里使用当前
+        // Host 已明确注入的 webServer 注册插件自有前缀，避免 Host RPC 装配中断。
+        const unregisterChannel = webServer.register({
+          kind: 'prefix',
+          path: '/codingns',
+          handler: (request: IncomingMessage, response: ServerResponse) => handleChannelRequest(request, response, connection, handler),
+        })
+        disposers.push(unregisterChannel)
+        debugInfo('codingns4dsh: host rpc channel registered', {
+          transport: 'webServer.prefix',
+          channel: '/codingns',
+        })
+        // 保留旧的精确 Fetch 路由，兼容早期桌面载体直接访问 `/api/codingns/*`
+        // 的调用方。两条入口共享同一个 handler，不复制任何业务逻辑。
+        for (const endpoint of CODINGNS_RPC_ENDPOINTS) disposers.push(connection.fetch.register({
+          path: `/api/codingns/${endpoint}`,
+          methods: ['POST'],
+          requestBody: 'buffered',
+          fetch: async (request) => handleFetchRpc(request, endpoint, connection, handler),
+        }))
+        debugInfo('codingns4dsh: host rpc fetch routes registered', {
+          prefix: '/api/codingns/',
+          count: CODINGNS_RPC_ENDPOINTS.length,
+          endpoints: CODINGNS_RPC_ENDPOINTS,
+        })
+        return dispose
+      } catch (error) {
+        void dispose().catch(() => debugWarn('codingns4dsh: host rpc rollback failed'))
+        throw error
       }
     },
     'codingns4dsh: Host RPC',
