@@ -104,10 +104,17 @@ for(const [unit,source,terms] of [
     run(['node','node_modules/typescript/bin/tsc','-p','tsconfig.json'],source,env)
     base=['--import','./tests/register-css-loader.mjs','--test','--test-reporter=tap','--test-concurrency=3']
     suites='native-session-bridge external-compaction-pressure native-compaction-regressions session-compaction cli-native-compaction dsh-capability-registry dsh-capability-adapters cli-adapters-codex-lifecycle cli-adapters-codex-permissions cli-auto-compaction-display a0-subscription-hardening antigravity-plan-isolation plan-readonly-entry cli-adapters-antigravity-permissions session-title-optimization history-binding cli-adapters-antigravity-image subscription-model-catalog client-model-catalog-scope session-model-selection'.split()
+    mac_suites=['external-compaction-pressure']
+    if int(ux[1])>=32:
+        # Verify actual session data, projection cache and replay on both Host libraries.
+        # All usage samples are synthetic. No external adapter or provider is launched.
+        shared=['session-performance','cli-adapters-claude-accounting','peer-host-attachments']
+        suites.extend([*shared,'session-prompt-translation','host-entry'])
+        mac_suites.extend(shared)
     specs=[f'tests/{x}.spec.ts' for x in suites]
     # The Linux-only directory test is run on the installed Linux entry by the fleet probe.
     summary={'linuxRuntime':run(['node',*base,*specs],source,{**env,'CODINGNS_STAGE0_RUNTIME_DIR':str(linux)},int(sys.platform!='linux'))}
-    summary['macRuntime']=run([str(signed),*base,'tests/external-compaction-pressure.spec.ts'],source,
+    summary['macRuntime']=run([str(signed),*base,*(f'tests/{x}.spec.ts' for x in mac_suites)],source,
             {**env,'CODINGNS_STAGE0_RUNTIME_DIR':str(mac_modules),'ELECTRON_RUN_AS_NODE':'1'})
     if goals:
         summary['ordinaryGoal']=run(['node','--import','./tests/register-source-loader.mjs',

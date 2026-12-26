@@ -375,17 +375,55 @@ test('performance UI follows late native registration and replacement', async ()
 const runtime = process.env.CODINGNS_STAGE0_RUNTIME_DIR
   ?? join(homedir(), `.local/share/codingns/deepseek-harness/${DSH_TESTED_VERSION}/node_modules/@deepseek-ai`)
 const registryPath = join(runtime, 'dsh-session-projection/lib/index.js')
-test('real DSH admits performance metadata and restores the same whole-session average from its checkpoint', { skip: !existsSync(registryPath) }, async () => {
-  const [{ Context }, { SessionProjectionRegistry }, { Session }] = await Promise.all([
-    import(pathToFileURL(join(runtime, 'cordis/lib/index.js')).href),
-    import(pathToFileURL(registryPath).href),
-    import(pathToFileURL(join(runtime, 'dsh-session/lib/index.js')).href),
-  ])
+
+/** Exercise native checkpoint encoding and independently replay the same log without a cache. */
+async function projectionFixture(id: string) {
+  const load = (name: string) => import(pathToFileURL(join(runtime, name, 'lib/index.js')).href)
+  const [{ Context, Service }, { SessionProjectionRegistry }, api] = await Promise.all([
+    'cordis', 'dsh-session-projection', 'dsh-session',
+  ].map(load))
   const ctx = new Context()
+  const legacy = typeof api.Session === 'function'
+  const Session = api.Session ?? (await load('dsh-session-store')).Session
+  const data = legacy ? undefined : new (await load('dsh-session-data-persisted')).PersistedSessionDataService(ctx)
   const registry = new SessionProjectionRegistry(ctx)
+  const session = legacy ? new Session(id) : Session.fromData(await data.create(id), { mode: 'create' })
+  const messageFields = legacy ? {} : { id: 'reply-' + id, source: { kind: 'model', provider: 'codingns-external', model: 'external-agent' } }
+  async function checkReplay() {
+    const expected = registry.snapshot(session).values
+    if (legacy) {
+      const checkpoint = JSON.parse(JSON.stringify(registry.checkpoint(session)))
+      assert.deepEqual(registry.viewCheckpoint(checkpoint), expected)
+      assert.deepEqual(registry.restore({}, session.snapshotEvents(), 0, session.header, 0).snapshot.values, expected)
+      return
+    }
+    const records = new Map<string, unknown>()
+    const table = {
+      get: (key: string) => records.get(key),
+      put: (key: string, value: unknown) => records.set(key, JSON.parse(JSON.stringify(value))),
+    }
+    ctx.provide('sessions')
+    ctx.set('sessions', { get: () => undefined })
+    ctx.provide('storageDomain')
+    ctx.set('storageDomain', { open: async () => ({ table: () => table, close() {} }) })
+    const { SessionProjectionCache } = await load('dsh-session-projection-cache')
+    const cache = new SessionProjectionCache(ctx, {})
+    await cache[Service.init]()
+    await cache.write(session)
+    assert.ok(records.has(id))
+    assert.deepEqual(registry.getProjectionsFromCache(session.header).values, expected)
+    records.clear()
+    const seed = await session.readonlyView().readEvents()
+    const restored = Session.fromData(await data.create(session.header, { seed }), { mode: 'restore' })
+    assert.deepEqual(registry.getProjections(restored).values, expected)
+  }
+  return { ctx, registry, session, checkReplay, messageFields }
+}
+
+test('real DSH admits performance metadata and restores the same whole-session average from its checkpoint', { skip: !existsSync(registryPath) }, async () => {
+  const { ctx, registry, session, checkReplay } = await projectionFixture('performance-fixture')
   const remove = await createSessionPerformanceAdapter(ctx).install(codexPerformanceProjection)
   try {
-    const session = new Session('performance-fixture')
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
     const bridge = createCodingNsNativeSessionBridge({ get: (key: string) => key === 'sessions' ? { get: () => session, list: () => [session] } : undefined } as never)
@@ -398,26 +436,17 @@ test('real DSH admits performance metadata and restores the same whole-session a
     const view = snapshot.values[CODEX_PERFORMANCE_PROJECTION]
     assert.equal(view.decodeTokens / (view.decodeMs / 1000), 100)
     assert.equal(view.steps, 1)
-    const checkpoint = JSON.parse(JSON.stringify(registry.checkpoint(session)))
-    assert.deepEqual(registry.viewCheckpoint(checkpoint)[CODEX_PERFORMANCE_PROJECTION], view)
-    const events = session.snapshotEvents()
-    const restored = registry.restore({}, events, 0, session.header, 0)
-    assert.deepEqual(restored.snapshot.values[CODEX_PERFORMANCE_PROJECTION], view)
+    await checkReplay()
   } finally { await remove() }
 })
 
 test('real DSH preserves Grok billing, provider context, and source timing through cold replay', { skip: !existsSync(registryPath) }, async () => {
-  const [{ Context }, { SessionProjectionRegistry }, { Session }, { TokenMeter }] = await Promise.all([
-    import(pathToFileURL(join(runtime, 'cordis/lib/index.js')).href), import(pathToFileURL(registryPath).href),
-    import(pathToFileURL(join(runtime, 'dsh-session/lib/index.js')).href),
-    import(pathToFileURL(join(runtime, 'dsh-token-meter/lib/index.js')).href),
-  ])
-  const ctx = new Context(), registry = new SessionProjectionRegistry(ctx)
+  const { ctx, registry, session, checkReplay, messageFields } = await projectionFixture('grok-performance-fixture')
+  const { TokenMeter } = await import(pathToFileURL(join(runtime, 'dsh-token-meter/lib/index.js')).href)
   const meter = ctx.plugin(TokenMeter)
   await meter.await()
   const remove = await Promise.all([grokPerformanceProjection, grokContextProjection].map(projection => createSessionPerformanceAdapter(ctx).install(projection)))
   try {
-    const session = new Session('grok-performance-fixture')
     session.append('turn/start', { turn: 1 }); session.append('step/start', { turn: 1, step: 1 })
     const bridge = createCodingNsNativeSessionBridge({ get: (key: string) => key === 'sessions' ? { get: () => session, list: () => [session] } : undefined } as never)
     assert.equal(bridge.appendRequestContext?.(session.id, { provider: 'grok', model: 'grok-fast', contextWindow: 256000, confirmed: true }), true)
@@ -439,7 +468,7 @@ test('real DSH preserves Grok billing, provider context, and source timing throu
     }), true)
     const billing = { inputTokens: 18255, cacheReadTokens: 19968, outputTokens: 171, totalTokens: 38394 }
     assert.equal(bridge.appendUsageSample?.(session.id, billing), true)
-    session.append('assistant/message', { turn: 1, step: 2, message: { role: 'assistant', content: [] }, stream: [], usage: billing }, { surfaceOp: 'append' })
+    session.append('assistant/message', { turn: 1, step: 2, message: { ...messageFields, role: 'assistant', content: [] }, stream: [], usage: billing }, { surfaceOp: 'append' })
     session.append('step/end', { turn: 1, step: 2 })
     const view = registry.snapshot(session).values
     assert.equal(view[GROK_PERFORMANCE_PROJECTION].decodeTokens / (view[GROK_PERFORMANCE_PROJECTION].decodeMs / 1000), 171 / 11)
@@ -448,9 +477,7 @@ test('real DSH preserves Grok billing, provider context, and source timing throu
     assert.equal(view.tokenUsage.uncachedInputTokens, 18255)
     assert.equal(view.tokenUsage.cacheReadTokens, 19968)
     assert.equal(view.contextPressure.pressureTokens, 38223, 'The native accounting numerator remains independent')
-    const checkpoint = JSON.parse(JSON.stringify(registry.checkpoint(session)))
-    assert.deepEqual(registry.viewCheckpoint(checkpoint), view)
-    assert.deepEqual(registry.restore({}, session.snapshotEvents(), 0, session.header, 0).snapshot.values, view)
+    await checkReplay()
     const switched = grokContextProjection.apply({ model: 'grok-fast', pressureTokens: 19411, contextWindow: 256000 }, {
       type: 'assistant/attempt', data: { stream: [{ type: 'chunk', chunk: { type: 'usage', codingnsContextObservation: { contextModelId: 'grok-small', contextWindow: 200000 } } }] },
     })
@@ -468,15 +495,12 @@ test('real DSH preserves Grok billing, provider context, and source timing throu
 })
 
 test('real DSH preserves Claude source timing and billing through translated delivery, checkpoints, and cold replay', { skip: !existsSync(registryPath) }, async () => {
-  const [{ Context }, { SessionProjectionRegistry }, { Session }, { TokenMeter }] = await Promise.all([
-    'cordis/lib/index.js', 'dsh-session-projection/lib/index.js', 'dsh-session/lib/index.js', 'dsh-token-meter/lib/index.js',
-  ].map(path => import(pathToFileURL(join(runtime, path)).href)))
-  const ctx = new Context(), registry = new SessionProjectionRegistry(ctx)
+  const { ctx, registry, session, checkReplay, messageFields } = await projectionFixture('claude-performance-fixture')
+  const { TokenMeter } = await import(pathToFileURL(join(runtime, 'dsh-token-meter/lib/index.js')).href)
   const meter = ctx.plugin(TokenMeter)
   await meter.await()
   const remove = await createSessionPerformanceAdapter(ctx).install(claudePerformanceProjection)
   try {
-    const session = new Session('claude-performance-fixture')
     session.append('turn/start', { turn: 1 }); session.append('step/start', { turn: 1, step: 1 })
     const bridge = createCodingNsNativeSessionBridge({ get: (key: string) => key === 'sessions' ? { get: () => session, list: () => [session] } : undefined } as never)
     const batch = { adapterId: 'claude-code' as const, id: 'claude-request', samples: [
@@ -487,7 +511,7 @@ test('real DSH preserves Claude source timing and billing through translated del
     }), true)
     const usage = { inputTokens: 24_270, outputTokens: 630 }
     assert.equal(bridge.appendUsageSample?.(session.id, usage), true)
-    session.append('assistant/message', { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'Translated delivery' }] },
+    session.append('assistant/message', { turn: 1, step: 1, message: { ...messageFields, role: 'assistant', content: [{ type: 'text', text: 'Translated delivery' }] },
       stream: [{ type: 'text-chunks', time0: Date.now() - 7, index: 0, dt: [], texts: ['Translated delivery'] }], usage,
     }, { surfaceOp: 'append' })
     session.append('step/end', { turn: 1, step: 1 })
@@ -497,9 +521,7 @@ test('real DSH preserves Claude source timing and billing through translated del
     assert.equal(view[CLAUDE_PERFORMANCE_PROJECTION].decodeTokens / (view[CLAUDE_PERFORMANCE_PROJECTION].decodeMs / 1000), 63)
     assert.equal(view[CLAUDE_PERFORMANCE_PROJECTION].steps, 1)
     assert.equal(view.tokenUsage.outputTokens, 630, 'Performance observations are not additional billing')
-    const checkpoint = JSON.parse(JSON.stringify(registry.checkpoint(session)))
-    assert.deepEqual(registry.viewCheckpoint(checkpoint), view)
-    assert.deepEqual(registry.restore({}, session.snapshotEvents(), 0, session.header, 0).snapshot.values, view)
+    await checkReplay()
 
     const legacy = claudePerformanceProjection.apply(claudePerformanceProjection.init(), {
       type: 'assistant/message', time: 25_791, data: { turn: 1, step: 1, usage,
