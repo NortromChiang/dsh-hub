@@ -45,7 +45,6 @@ export async function apply(ctx) {
       ? crossUsageBatch({ ...receipt, usage: receipt.supersededUsage }).events : []
     return ledger.ingest(crossUsageBatch(receipt), { validate: true, superseded: prior })
   }
-  ctx.provide('crossUsage', { record })
   async function replayReceipts() {
     const history = ctx.get('historyImport')
     const read = history?.crossReconciledReceipts ?? history?.crossReceipts
@@ -58,43 +57,65 @@ export async function apply(ctx) {
     return usageReport(ledger, directory, (bundle, folder) =>
       augmentUsage(bundle, folder, { persistence: ctx.sessionPersistence }))
   })
-  ctx.effect(() => {
-    // Native API settlements carry vendor usage. Context attempts from external adapters are excluded.
-    const unsubscribe = ctx.on('session/event', (session, event) => {
-      const scope = bySession.get(session.id)
-      if (!scope || session.header?.cwd !== scope.cwd || session.header?.isSeeded) return
-      const observation = nativeKeyEvent(event, scope)
-      if (!observation) return
-      try { ledger.ingest({ events: [observation] }) }
-      catch { ctx.logger.warn('A usage settlement could not be recorded.') }
-    })
-    const unregister = ctx.connection.fetch.register({
-      path: route, methods: ['POST'], requestBody: 'buffered',
-      async fetch(request) {
-        if (!isLocal()) return reply({ error: 'local-only' }, 403)
-        if (request.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
-          return reply({ error: 'json-required' }, 415)
+  let closed = false
+  function closeLedger() {
+    if (closed) return
+    closed = true
+    ledger.close()
+  }
+  try {
+    ctx.provide('crossUsage', { record })
+    ctx.effect(() => {
+      let unsubscribe, unregister
+      try {
+        // Native API settlements carry vendor usage. Context attempts from external adapters are excluded.
+        unsubscribe = ctx.on('session/event', (session, event) => {
+          const scope = bySession.get(session.id)
+          if (!scope || session.header?.cwd !== scope.cwd || session.header?.isSeeded) return
+          const observation = nativeKeyEvent(event, scope)
+          if (!observation) return
+          try { ledger.ingest({ events: [observation] }) }
+          catch { ctx.logger.warn('A usage settlement could not be recorded.') }
+        })
+        unregister = ctx.connection.fetch.register({
+          path: route, methods: ['POST'], requestBody: 'buffered',
+          async fetch(request) {
+            if (!isLocal()) return reply({ error: 'local-only' }, 403)
+            if (request.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+              return reply({ error: 'json-required' }, 415)
+            }
+            let body
+            try {
+              const bytes = await request.text()
+              if (bytes.length > 256) return reply({ error: 'amount' }, 400)
+              body = JSON.parse(bytes)
+            } catch { return reply({ error: 'invalid' }, 400) }
+            if (Object.keys(body ?? {}).length !== 1) return reply({ error: 'invalid' }, 400)
+            if (body.action === 'available') return reply({ available: true })
+            if (body.action !== 'report') return reply({ error: 'invalid' }, 400)
+            try {
+              return reply(await report())
+            }
+            catch (error) {
+              ctx.logger.warn('Usage ledger report could not be built.', error)
+              return reply({ error: 'ledger-unavailable' }, 503)
+            }
+          },
+        })
+      } catch (error) {
+        try { unsubscribe?.() } finally { closeLedger() }
+        throw error
+      }
+      return async () => {
+        try { unsubscribe() } finally {
+          try { await unregister() } finally { closeLedger() }
         }
-        let body
-        try {
-          const bytes = await request.text()
-          if (bytes.length > 256) return reply({ error: 'amount' }, 400)
-          body = JSON.parse(bytes)
-        } catch { return reply({ error: 'invalid' }, 400) }
-        if (Object.keys(body ?? {}).length !== 1) return reply({ error: 'invalid' }, 400)
-        if (body.action === 'available') return reply({ available: true })
-        if (body.action !== 'report') return reply({ error: 'invalid' }, 400)
-        try {
-          return reply(await report())
-        }
-        catch (error) {
-          ctx.logger.warn('Usage ledger report could not be built.', error)
-          return reply({ error: 'ledger-unavailable' }, 503)
-        }
-      },
-    })
-    return async () => { unsubscribe(); await unregister(); ledger.close() }
-  }, 'local usage ledger')
+      }
+    }, 'local usage ledger')
+  } catch (error) {
+    closeLedger()
+    throw error
+  }
 
   // Replay the same authorized native API sessions if the Host stopped before a settlement was recorded.
   for (const scope of sources) {

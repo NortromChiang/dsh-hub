@@ -89,3 +89,42 @@ test('only estimates of the verified account are used and a settled UTC day repl
   assert.equal(view({account:'b'.repeat(64)}).lifetime.tokens,null)
   assert.equal(view({account:'b'.repeat(64)}).lifetime.provisionalTokens,null)
 })
+
+for (const role of ['mac','web']) test(role+' ledger releases session listener and database on host lifecycle errors',async t=>{
+  const {mkdtempSync,rmSync,existsSync}=await import('node:fs')
+  const {tmpdir}=await import('node:os')
+  const {join}=await import('node:path')
+  const {apply}=await import('../../source/plugins/usage-ledger/'+role+'/src/host.mjs')
+  const directory=mkdtempSync(join(tmpdir(),'usage-life-'))
+  const original=process.env.DSH_USAGE_LEDGER_DIRECTORY
+  t.after(()=>{
+    if(original===undefined) delete process.env.DSH_USAGE_LEDGER_DIRECTORY
+    else process.env.DSH_USAGE_LEDGER_DIRECTORY=original
+    rmSync(directory,{recursive:true,force:true})
+  })
+  process.env.DSH_USAGE_LEDGER_DIRECTORY=directory
+  let mode='register',dispose,live=0
+  const ctx={
+    webServer:{host:'127.0.0.1'},connection:{allowsRemoteAuthorities:false,fetch:{
+      register(){
+        if(mode==='register')throw Error('failed register')
+        return async()=>{if(mode==='unregister')throw Error('failed unregister')}
+      },
+    }},
+    provide(){},on(){live++;return ()=>{live--}},
+    effect(mount){dispose=mount()},
+  }
+  await assert.rejects(apply(ctx),/failed register/u)
+  assert.equal(live,0)
+  assert.equal(existsSync(join(directory,'events.sqlite-wal')),false)
+  mode='unregister'
+  await apply(ctx)
+  assert.equal(live,1)
+  await assert.rejects(dispose(),/failed unregister/u)
+  assert.equal(live,0)
+  assert.equal(existsSync(join(directory,'events.sqlite-wal')),false)
+  mode='ok'
+  await apply(ctx)
+  await dispose()
+  assert.equal(live,0)
+})
