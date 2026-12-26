@@ -310,3 +310,26 @@ test('permission presentation follows late native registration, replacement and 
   assert.equal(slots.entries('conversation.input.permission').length, 1)
   second(); root()
 })
+
+test('subscription-only slots never poll disabled ZCode endpoints or replace its question composer', async () => {
+  const { registerZcodeWorkflowUi } = await import('../src/client/zcode-workflow.js')
+  const subscriptions: string[] = []
+  const slots = {
+    inject(name: string) { subscriptions.push(name); return () => {} },
+    register() { return () => {} },
+    entries() { return [] },
+    subscribe(name: string) { subscriptions.push(name); return () => {} },
+  }
+  const rpc = { call() { assert.fail('unexpected RPC during registration') } }
+  const removeHeader = registerZcodeWorkflowUi({ rpc, locale, slots, subscriptionOnly: true } as never)
+  const removeSlots = registerCliConversationSlots(slots as never, rpc as never, locale, undefined, undefined, true)
+  try {
+    assert.ok(subscriptions.includes('conversation.input.right'))
+    assert.ok(!subscriptions.includes('conversation.session.header.actions'))
+    assert.ok(!subscriptions.includes('conversation.composer'))
+  } finally { removeSlots(); removeHeader() }
+  subscriptions.length = 0
+  const removeFull = registerZcodeWorkflowUi({ rpc, locale, slots } as never)
+  try { assert.ok(subscriptions.includes('conversation.session.header.actions')) }
+  finally { removeFull() }
+})

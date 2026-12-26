@@ -310,7 +310,7 @@ function WorkflowDialog({ rpc, sessionId, locale }: WorkflowProps): ReactElement
       h('div', { className: 'codingns-subagents__dialogcontent' }, h('main', { className: 'codingns-subagents__dialogbody' }, h(AgentProgress, { rpc, sessionId, agentId: agent, t })))))
 }
 export function registerZcodeWorkflowUi(services: CodingNsClientServices): () => void {
-  if (!services.slots) return () => undefined
+  if (services.subscriptionOnly === true || !services.slots) return () => undefined
   installWorkflowHeaderStyles()
   const slots = services.slots as unknown as { inject(name: string, callback: () => () => void): () => void; register(options: Record<string, unknown>, component: typeof SubagentSlot): () => void }
   const dispose = slots.inject('conversation.session.header.actions', () => slots.register({ name: 'conversation.session.header.actions', id: 'codingns-zcode-subagents', order: 11, label: 'ZCode subagents', inject: (sessionId: string) => ({ sessionId, rpc: services.rpc, locale: services.locale }) }, SubagentSlot))

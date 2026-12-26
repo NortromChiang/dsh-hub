@@ -341,7 +341,7 @@ export function registerCliConversationSlots(
   subscriptionOnly = false,
 ): () => void {
   installComposerStyles()
-  const disposeWorkflowApproval = registerZcodeWorkflowApprovalPresentation(slots, locale)
+  const disposeWorkflowApproval = subscriptionOnly ? undefined : registerZcodeWorkflowApprovalPresentation(slots, locale)
   const t = locale.bind('codingns')
   const disposeAgent = slots.inject('conversation.input.right', () => slots.register({
     name: 'conversation.input.right',
@@ -369,7 +369,7 @@ export function registerCliConversationSlots(
   return () => {
     disposePermission()
     disposeModel()
-    disposeWorkflowApproval()
+    disposeWorkflowApproval?.()
     disposeAgent()
   }
 }
