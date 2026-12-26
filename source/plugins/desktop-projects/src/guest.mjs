@@ -45,23 +45,36 @@ export function guestRoute({ allowed, resolveWorkspace, now = Date.now }) {
   return async request => {
     if (!allowed() || request.method !== 'POST' || request.headers.get('content-type')?.split(';')[0] !== 'application/json') return reply(403)
     const body = await request.json().catch(()=>null)
-    const id = body?.channel
-    if (typeof id !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id)) return reply(400)
+    const channel = body?.channel
+    if (typeof channel !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(channel)) return reply(400)
+    const id=channel.toLowerCase()
     for (const [key, item] of pending) if (item.expires <= now()) pending.delete(key)
+    const taking=body.action==='take'
+    let item
+    if (taking) {
+      item=pending.get(id)
+      if (!item?.ready) return reply(410)
+      item.ready=false
+    } else {
+      if (body.action!==undefined || body.origin!=='dsh-app://app' || pending.has(id) || pending.size>=64) return reply(403)
+      const {projectId,workspaceId}=body
+      if (![projectId,workspaceId].every(value=>typeof value==='string'&&value.length>0)) return reply(409)
+      // Reserve before the first async check. An expired lookup may finish after its replacement.
+      item={projectId,workspaceId,expires:now()+60_000,ready:false}
+      pending.set(id,item)
+    }
     try {
-      if (body.action === 'take') {
-        const item = pending.get(id)
-        if (!item) return reply(410)
-        pending.delete(id)
-        const scope = await resolveWorkspace(item.projectId,item.workspaceId)
-        return scope ? reply(200,scope) : reply(409)
-      }
-      if (body.origin !== 'dsh-app://app' || pending.has(id) || pending.size >= 64) return reply(403)
-      const {projectId,workspaceId} = body
-      if (!projectId || !workspaceId || !await resolveWorkspace(projectId,workspaceId)) return reply(409)
-      pending.set(id,{projectId,workspaceId,expires:now()+60_000})
+      const scope=await resolveWorkspace(item.projectId,item.workspaceId)
+      if (!allowed()) return reply(403)
+      if (pending.get(id)!==item || now()>=item.expires) return reply(410)
+      if (!scope) return reply(409)
+      if (taking) return reply(200,scope)
+      item.ready=true
       return reply(200,{ok:true})
     } catch { return reply(409) }
+    finally {
+      if (!item.ready && pending.get(id)===item) pending.delete(id)
+    }
   }
 }
 
