@@ -7,7 +7,9 @@ import {attachNative} from './collaboration-tool.mjs'
 // service. Browser requests cannot choose an actor or invoke agent operations.
 export function teamHost(ctx,engines){
   const installed=new Map()
+  let closed=false
   function engineFor(id) {
+    if(closed)return
     for(const engine of engines.values())if(engine.actor?.(id))return engine
   }
   const lookup=query=>engineFor(query.sessionId)?.scope(query)
@@ -88,8 +90,14 @@ export function teamHost(ctx,engines){
     return next()
   },{prepend:true,global:true})
   return {bind,release,async close(){
-    for(const id of installed.keys())release(id,true)
-    await unprovide?.()
+    if(closed)return
+    closed=true
+    let failure
+    for(const id of installed.keys()){
+      try{release(id,true)}catch(error){failure??=error}
+    }
+    try{await unprovide?.()}catch(error){failure??=error}
     await bridge.close()
+    if(failure)throw failure
   }}
 }

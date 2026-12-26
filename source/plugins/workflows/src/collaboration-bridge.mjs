@@ -14,8 +14,10 @@ const modeMatches=(query,scope)=>scope.plan===true
 // or session selection API. Recheck live membership for every tool call.
 export function collaborationBridge(lookup) {
   const sessions = new Map(), grants = new Map(), sockets = new Set()
+  const opening = new Set()
   let listening, closed = false
   const server = createServer(socket=>{
+    if (closed) return socket.destroy()
     sockets.add(socket)
     socket.on('error',()=>socket.destroy())
     socket.on('close',()=>sockets.delete(socket))
@@ -48,10 +50,14 @@ export function collaborationBridge(lookup) {
       return {error:String(err.message || '协作失败').slice(0,500)}
     }
   }
-  function revoke(sessionId) {
+  function retire(sessionId) {
     const old = sessions.get(sessionId)
     if (old) grants.delete(old.token)
     sessions.delete(sessionId)
+  }
+  function revoke(sessionId) {
+    for (const item of opening) if (item.sessionId === sessionId) item.revoked = true
+    retire(sessionId)
   }
   async function open(query) {
     if (closed) throw Error('协作服务已停止')
@@ -64,9 +70,14 @@ export function collaborationBridge(lookup) {
       server.once('error',reject)
       server.listen(0,'127.0.0.1',()=>{server.unref();resolve(server.address().port)})
     })
-    const port = await listening
+    const item = {sessionId:query.sessionId}
+    opening.add(item)
+    let port
+    try { port = await listening } finally { opening.delete(item) }
+    if (closed || item.revoked) throw Error('工作流身份已变更')
     const check = lookup(query)
-    if (closed || !check?.active || !modeMatches(query,check) || check.epoch !== scope.epoch || check.readOnly !== scope.readOnly)
+    if (!check?.active || check.adapterId !== query.adapterId || check.root !== query.cwd ||
+        !modeMatches(query,check) || check.epoch !== scope.epoch || check.readOnly !== scope.readOnly)
       throw Error('工作流身份已变更')
     // Codex can keep the same app-server thread across user turns. Reuse only
     // while its binding and permission generation are exactly the same.
@@ -74,7 +85,7 @@ export function collaborationBridge(lookup) {
     let grant = sessions.get(sessionId)
     if (!grant || grant.epoch !== scope.epoch || grant.readOnly !== scope.readOnly ||
         grant.query.adapterId !== query.adapterId || grant.query.plan !== query.plan) {
-      revoke(sessionId)
+      retire(sessionId)
       grant = {query:{...query},token:nonce(),epoch:scope.epoch,readOnly:scope.readOnly,id:nonce().slice(0,16)}
       grants.set(grant.token,grant)
       sessions.set(sessionId,grant)

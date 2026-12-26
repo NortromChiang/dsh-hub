@@ -56,17 +56,23 @@ export function attachNative(agent,scope,invoke,current) {
   const tools = agent.ctx?.tools
   if (!tools?.register || !tools.guard || !tools.restrict) throw Error('本会话缺少工具隔离能力')
   const remove = []
+  let closed = false
   function close() {
-    for (const dispose of remove.splice(0).reverse()) dispose()
+    closed = true
+    let failure
+    for (const dispose of remove.splice(0).reverse()) {
+      try { dispose() } catch (error) { failure ??= error }
+    }
+    if (failure) throw failure
   }
   try {
     remove.push(tools.guard(exec=>{
-      if (exec.agent !== agent || !current()) return '工作流身份已变更'
+      if (closed || exec.agent !== agent || !current()) return '工作流身份已变更'
       if (scope.readOnly && exec.name !== toolName) return '该角色只能通过受限读取工具查询项目'
     }))
     if (scope.readOnly) remove.push(tools.restrict({allow:[]}))
     remove.push(tools.register(nativeTool(agent,args=>{
-      if (!current()) throw Error('本次协作权限已过期')
+      if (closed || !current()) throw Error('本次协作权限已过期')
       return invoke(args)
     })))
     return close

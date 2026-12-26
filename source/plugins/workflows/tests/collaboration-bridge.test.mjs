@@ -127,3 +127,34 @@ test('invalid actions, extra arguments and malformed data have distinct safe dia
   const body='中文、"引号"'.repeat(6900)
   assert.equal(parseCall({action:'submit_plan',data:JSON.stringify({plan:body})}).data.plan,body)
 })
+
+test('removed native tools stay retired even if the same agent is active again',async()=>{
+  const released=[]
+  let captured,check
+  const agent={ctx:{tools:{
+    guard(fn){check=fn;return ()=>released.push('guard')},
+    restrict(){return ()=>released.push('restrict')},
+    register(tool){
+      captured=tool
+      return ()=>{released.push('tool');throw Error('tool removal failed')}
+    },
+  }}}
+  const dispose=attachNative(agent,{readOnly:true},call=>call,()=>true)
+  assert.throws(dispose,/tool removal failed/u)
+  await assert.rejects(captured.execute({action:'inspect'},{agent}),/过期/u)
+  assert.ok(check({agent,name:toolName}))
+  dispose()
+  assert.deepEqual(released,['tool','restrict','guard'])
+})
+
+test('a pending bridge open cannot reinstall a revoked assignment',async t=>{
+  const query={sessionId:'owner',adapterId:'codex',cwd:'/project'}
+  const scope={active:true,epoch:'one',root:query.cwd,adapterId:query.adapterId,readOnly:true}
+  const service=collaborationBridge(()=>scope)
+  t.after(()=>service.close())
+  const opening=service.open(query)
+  service.revoke(query.sessionId)
+  await assert.rejects(opening,/已变更/u)
+  const next=await service.open(query)
+  assert.ok(next.server.port>0)
+})

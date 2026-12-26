@@ -54,3 +54,41 @@ test('scoped DSH tool is present before step one and removed on exit, ordinary s
   await host.close()
   assert.equal(bridge,undefined)
 })
+
+test('a failed service removal cannot leave the workflow bridge open',async()=>{
+  let bridge
+  const host=teamHost({on(){},get(){},provide(_,service){
+    bridge=service
+    return async()=>{throw Error('unprovide failed')}
+  }},new Map())
+  await assert.rejects(host.close(),/unprovide failed/u)
+  await assert.rejects(bridge.open({sessionId:'other'}),/已停止/u)
+})
+
+for(const failure of ['register','unregister'])test('controller releases workflow services when route fails to '+failure,async t=>{
+  const {apply}=await import('../src/host.mjs')
+  const home=realpathSync(mkdtempSync(join(tmpdir(),'team-route-')))
+  const config=join(home,'config.json')
+  const before={DSH_HOME:process.env.DSH_HOME,DSH_WORKFLOWS_CONFIG:process.env.DSH_WORKFLOWS_CONFIG}
+  t.after(()=>{
+    for(const [key,value] of Object.entries(before))if(value===undefined)delete process.env[key];else process.env[key]=value
+    rmSync(home,{recursive:true,force:true})
+  })
+  writeFileSync(config,JSON.stringify({home,isolated:true,hostId:'test',
+    workspaces:[{root:home,execution:'native'}]}),{mode:0o600})
+  Object.assign(process.env,{DSH_HOME:home,DSH_WORKFLOWS_CONFIG:config})
+  let provided=0,dispose
+  const ctx={webServer:{host:'127.0.0.1'},on(){},get(){},provide(){provided++;return ()=>{provided--}},
+    effect(fn){dispose=fn()},connection:{allowsRemoteAuthorities:false,fetch:{register(){
+      if(failure==='register')throw Error(failure)
+      return async()=>{throw Error(failure)}
+    }}}}
+  if(failure==='register')assert.throws(()=>apply(ctx),/register/u)
+  else{
+    apply(ctx)
+    assert.equal(provided,1)
+    await assert.rejects(dispose(),/unregister/u)
+  }
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(provided,0)
+})

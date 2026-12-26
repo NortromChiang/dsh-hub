@@ -74,24 +74,35 @@ export function apply(ctx){
       return json(409,{error:e.code||String(e.message).slice(0,220)})
     }
   }
+  async function shutdown(unregister){
+    if(closing)return
+    closing=true
+    let failure
+    try{await unregister?.()}catch(error){failure=error}
+    await Promise.allSettled(active)
+    try{await services?.close()}catch(error){failure??=error}
+    const results=await Promise.allSettled([...engines.values()].map(async engine=>engine.close()))
+    for(const result of results)if(result.status==='rejected')failure??=result.reason
+    if(failure)throw failure
+  }
   ctx.effect(()=>{
-    const unregister=ctx.connection.fetch.register({path:route,methods:['POST'],requestBody:'buffered',
-      async fetch(req){
-        const p=handle(req);active.add(p)
-        try{return await p}finally{active.delete(p)}
-      }})
+    let unregister
+    try{
+      unregister=ctx.connection.fetch.register({path:route,methods:['POST'],requestBody:'buffered',
+        async fetch(req){
+          const p=handle(req);active.add(p)
+          try{return await p}finally{active.delete(p)}
+        }})
+    }catch(error){
+      void shutdown().catch(()=>ctx.logger?.warn('Workflow rollback incomplete'))
+      throw error
+    }
     // A previously bound project resumes without opening the UI.
     for(const p of config.workspaces){
       if(p.workspaceId){
         try{attach(registeredWorkspace(ctx.workspaceRegistry,p.workspaceId))}catch{ctx.logger?.warn('Workflow project unavailable at startup')}
       }
     }
-    return async()=>{
-      closing=true
-      await unregister()
-      await Promise.allSettled(active)
-      await services?.close()
-      await Promise.all([...engines.values()].map(engine=>engine.close()))
-    }
+    return ()=>shutdown(unregister)
   },'private workflow controller')
 }
