@@ -69,6 +69,8 @@ export function activityService({ run, readLedger, refreshLedger, load, save, no
       if (!accountKey(current?.account)) throw new Error('Profile identity unavailable')
     } catch {
       active = undefined
+      profileStale = true
+      provisionalStale = true
       warn('Codex activity account could not be verified.')
       return
     }
@@ -107,7 +109,7 @@ export function activityService({ run, readLedger, refreshLedger, load, save, no
     refresh(manual = false) {
       if (flight) return flight
       if (!manual && +now() < nextRefresh) return read()
-      flight = Promise.all([+now() < nextRefresh ? undefined : sync(), updateLedger(manual)]).then(read).finally(() => {
+      flight = Promise.all([sync(), updateLedger(manual)]).then(read).finally(() => {
         nextRefresh = +now() + 25_000
         flight = undefined
       })

@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {aggregate} from '../dsh_f1/report.mjs'
+import {activityService} from '../../source/plugins/usage-ledger/mac/src/activity-service.mjs'
+import {activityView,updateProfile} from '../../source/plugins/usage-ledger/mac/src/activity.mjs'
 const empty=tasks=>({events:[],tasks,sourceCoverage:[]})
 const names=['Mac',...Array.from({length:6},(_,i)=>'remote-'+(i+1))]
 const rows=names.map((name,stage)=>({
@@ -37,4 +39,53 @@ test('Codex weekly estimates a second apart share one live window, other account
   assert.deepEqual(latest.hosts,names.slice(0,2))
   assert.equal(latest.resetsAt,'2026-12-22T00:31:09.000Z')
   assert.deepEqual(aggregate(input.toReversed(),{},names).quotas,quotas)
+})
+
+test('manual refresh revalidates Codex identity even during the automatic cooldown',async()=>{
+  let account='a'.repeat(64), profiles=0, ledgers=0
+  const cache=new Map()
+  const observedAt='2026-12-20T08:00:00Z'
+  const service=activityService({
+    now:()=>new Date(observedAt),
+    load:key=>cache.get(key),save:entry=>cache.set(entry.account,entry),
+    refreshLedger:async()=>{ledgers++},readLedger:()=>null,
+    async run(mode,flag,key){
+      if(mode==='profile'){
+        profiles++
+        if(!account)throw Error('signed out')
+        return {account,observedAt,status:'available',lifetimeTokens:String(100*profiles),daily:[]}
+      }
+      assert.deepEqual([mode,flag,key],['provisional','--account',account])
+      return {account,sources:[]}
+    },
+  })
+  const initial=service.refresh()
+  assert.equal(service.refresh(),initial)
+  assert.equal((await initial).series.codex.lifetime.tokens,'100')
+  account='b'.repeat(64)
+  await service.refresh()
+  assert.equal(profiles,1)
+  const manual=service.refresh(true)
+  assert.equal(service.refresh(true),manual)
+  assert.equal((await manual).series.codex.lifetime.tokens,'200')
+  assert.equal(cache.size,2)
+  account=''
+  const signedOut=await service.refresh(true)
+  assert.equal(signedOut.series.codex.lifetime.tokens,null)
+  assert.equal(signedOut.coverage.profileStale,true)
+  assert.equal(ledgers,3)
+})
+
+test('only estimates of the verified account are used and a settled UTC day replaces its estimate',()=>{
+  const account='a'.repeat(64)
+  const current={account,observedAt:'2026-12-20T11:00:00Z',status:'available',lifetimeTokens:'1234',
+    daily:[{date:'2026-12-19',tokens:'15'}]}
+  const profile=updateProfile(null,current)
+  const provisional={account,sources:names.map((host,i)=>({host,status:'available',
+    daily:[{date:'2026-12-19',tokens:'2'},{date:'2026-12-20',tokens:String(i)}]}))}
+  const view=(changes={})=>activityView({profile,account,provisional,...changes},new Date(current.observedAt)).series.codex
+  assert.deepEqual(view().days.slice(-2).map(d=>[d.status,d.tokens]),[['profile','15'],['provisional','21']])
+  assert.deepEqual(view().lifetime,{tokens:'1234',partial:false,provisionalTokens:'21'})
+  assert.equal(view({account:'b'.repeat(64)}).lifetime.tokens,null)
+  assert.equal(view({account:'b'.repeat(64)}).lifetime.provisionalTokens,null)
 })

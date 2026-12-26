@@ -111,6 +111,7 @@ function weeksFor(days) {
 export function activityView({ ledger, profile, account = profile?.account, provisional, profileStale = false, provisionalStale = false } = {}, now = new Date()) {
   const asOf = day(now)
   const startDate = startOfWindow(asOf)
+  if (!account || profile?.account !== account) profile = undefined
   const profileDays = buckets(profile?.daily)
   const sources = provisional?.account && provisional.account === account ? provisional.sources : []
   const provisionalDays = new Map()
