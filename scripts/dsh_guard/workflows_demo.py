@@ -47,7 +47,7 @@ def install(env):
     require(hashlib.sha256(archive.read_bytes()).hexdigest() == expected, '演练安装包摘要变化')
     subprocess.run(['/usr/bin/codesign', '--verify', '--strict', str(app)], check=True)
     version = subprocess.check_output([cli, '--version'], text=True, cwd=project, env=env)
-    require(version.strip() == '0.3.0-rc.4', '未验证此版 DSH')
+    require(version.strip() == '0.4.0-rc.1', '未验证此版 DSH')
     profile = home / 'profiles/web'
     installed = profile / 'node_modules' / package
     if not installed.exists():

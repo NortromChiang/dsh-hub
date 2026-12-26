@@ -314,7 +314,7 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
       // rc.4 does not populate userId on a cold Host until the first profile
       // query. Correlate the profile with a fresh Host identity before use.
       if (!id && typeof service.getProfile === 'function') {
-        const profile = await service.getProfile({version:'0.3.0-rc.4',locale:'zh-CN',
+        const profile = await service.getProfile({version:'0.4.0-rc.1',locale:'zh-CN',
           timezoneOffsetSeconds:-60 * new Date().getTimezoneOffset()})
         if (profile?.status === 'ready' && profile.value?.id && profile.value.id === (await service.getDeviceIdentity())?.userId)
           id = profile.value.id

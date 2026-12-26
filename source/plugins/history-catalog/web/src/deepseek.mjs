@@ -6,7 +6,7 @@ export async function accountIdentity(service) {
   if ((await service.getState()).status !== 'credential-stored') throw new Error('DeepSeek account unavailable')
   let {userId} = await service.getDeviceIdentity()
   if (!userId && service.getProfile) {
-    const profile = await service.getProfile({version:'0.3.0-rc.4',locale:'zh-CN',
+    const profile = await service.getProfile({version:'0.4.0-rc.1',locale:'zh-CN',
       timezoneOffsetSeconds:-60 * new Date().getTimezoneOffset()})
     if (profile?.status === 'ready') {
       const fresh = await service.getDeviceIdentity()

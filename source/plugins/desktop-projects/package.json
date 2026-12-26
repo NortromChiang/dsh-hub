@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-desktop-projects",
-  "version": "1.8.5",
+  "version": "1.8.6",
   "private": true,
   "description": "Multi-host project tree and native workspace navigation for DSH Desktop.",
   "type": "module",
@@ -17,7 +17,7 @@
   ],
   "engines": {
     "node": ">=24.9.0",
-    "dsh": "0.3.0-rc.4"
+    "dsh": "0.4.0-rc.1"
   },
   "dsh": {
     "manifestVersion": 1,

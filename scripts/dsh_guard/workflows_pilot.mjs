@@ -71,7 +71,7 @@ if(process.argv[1]&&resolve(process.argv[1])===import.meta.filename){
  if(process.argv[2]==='prepare'){
    mkdirSync(file,{recursive:true,mode:0o700})
    writeFileSync(join(file,'package.json'),JSON.stringify({name,version:'0.0.1',main:'./index.mjs',type:'module',
-     engines:{dsh:'0.3.0-rc.4'},dsh:{manifestVersion:1,bundle:{patch:'./cordis.patch.yml'}}}))
+     engines:{dsh:'0.4.0-rc.1'},dsh:{manifestVersion:1,bundle:{patch:'./cordis.patch.yml'}}}))
    writeFileSync(join(file,'index.mjs'),'export * from '+JSON.stringify(import.meta.url)+'\n')
    writeFileSync(join(file,'cordis.patch.yml'),'- insert:\n    - id: '+JSON.stringify(name)+'\n      name: '+JSON.stringify(name)+'\n')
  }else if(process.argv[2]==='boot'){
