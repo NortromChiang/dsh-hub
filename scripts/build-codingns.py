@@ -23,8 +23,8 @@ import tempfile
 SOURCE = Path(__file__).resolve().parents[1] / 'source/plugins/codingns4dsh'
 UX29 = '0.2.3-beta.10.ux.29'
 PIN = '7673fb2786e7c3d3ea1c5c40299d0b5752a52cb755bc347d87deb9cbbe53e076'
-LOCK = 'bb6da108dd1947733876ca9983b49f81f3360b9fb6dac4e9c715c9b354190566'
-INSTALLED_LOCK = '5bbb6e865ddaa20b4b1bdcad33235136ed1cf3887a27c128fd7855967a3ad1b2'
+LOCK = 'bb0f3f9db8b41362315d7d8f4f5ae386c685fac8701acb638b7bd141cfc0cf4c'
+INSTALLED_LOCK = 'c0590f16c834c6125152f84fc48bf9dac87b90e8192f9a0a1322f103993a9c06'
 SANDBOX = 'data/build/dist/host/cli-bridge/plan-sandbox/'
 HELPERS = {
     'dsh-plan-cat': '66bbbdd27956c5cf321dc74ed6bbd4feb6c7cad5a589a8ae123ce2ad4d96d6e2',
