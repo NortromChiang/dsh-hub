@@ -1,3 +1,4 @@
+import {registeredWorkspace} from '../src/workspace.mjs'
 // Keep rc.4 service selection local. This code never calls sessionController.prompt
 // (a human-origin write) or changes the user's default model.
 import {synthetic} from '../src/smoke.mjs'
@@ -35,7 +36,7 @@ function profileCheck(ctx, profile, binding) {
   requireCheck(binding.workspaceId === profile.workspaceId && binding.hostId === profile.hostId
     && binding.root === profile.root, 'SCOPE_MISMATCH')
   const registry = ctx.get('workspaceRegistry')
-  requireCheck(registry?.get(binding.workspaceId)?.path === binding.root, 'WORKSPACE_MISMATCH')
+  requireCheck(registeredWorkspace(registry,binding.workspaceId)?.path === binding.root, 'WORKSPACE_MISMATCH')
   const route = profile.routes?.[binding.provider]
   requireCheck(route && route.account === binding.account, 'ACCOUNT_MISMATCH')
   if (isCli(binding.provider)) requireCheck(valid(route.storeId), 'STORE_REQUIRED')

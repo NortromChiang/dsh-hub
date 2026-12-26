@@ -1,3 +1,4 @@
+import {registeredWorkspace} from './workspace.mjs'
 // DSH rc.4 ordinary task windows. Model selection is a Host-local capability
 // of the subscription plug-in. Never use selectModel, which updates defaults.
 import {createHash} from 'node:crypto'
@@ -384,7 +385,7 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
   }
 
   function workspace(registry, id, path, sessionId) {
-    const w = registry.get(id)
+    const w = registeredWorkspace(registry,id)
     must(own(w?.path) && w.path === path && (!sessionId || (w.sessionIds.includes(sessionId) &&
       !registry.archivedSessionIds.includes(sessionId))), 'WORKSPACE_CHANGED')
   }
@@ -398,7 +399,7 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
     else route = {...route,accountHash:await account(binding)}
     const found = cached || registry.list().find(w => w.sessionIds.includes(sessionId))
     must(found, 'WORKSPACE_CHANGED')
-    const workspaceId = cached?.workspaceId || found.id, path = found.path
+    const workspaceId = cached?.workspaceId || found.id, path = cached?.path ?? registeredWorkspace(registry,workspaceId)?.path
     workspace(registry, workspaceId, path, sessionId)
     await models.track(sessionId)
     const {agent} = await ctl.agents.resolveAgent(sessionId)
@@ -434,7 +435,7 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
 
   async function loadOwner(workspaceId,sessionId) {
     const {registry,ctl} = services()
-    const path = registry.get(workspaceId)?.path
+    const path = registeredWorkspace(registry,workspaceId)?.path
     must(own(sessionId), 'SESSION_UNAVAILABLE')
     workspace(registry,workspaceId,path,sessionId)
     must((await ctl.agents.resolveAgent(sessionId))?.agent?.id === sessionId, 'SESSION_UNAVAILABLE')
@@ -446,7 +447,7 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
     return currentSelection(workspaceId,sessionId,path)
   }
 
-  function currentSelection(workspaceId,sessionId,path=services().registry.get(workspaceId)?.path) {
+  function currentSelection(workspaceId,sessionId,path=registeredWorkspace(services().registry,workspaceId)?.path) {
     const {config,current} = ownerHere(workspaceId,path,sessionId)
     const provider = [...adapters].find(([,id])=>id === config.adapterId)?.[0]
     must(provider, 'PROVIDER_UNAVAILABLE')
@@ -525,7 +526,7 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
   async function create({workspaceId,title,binding,opening,draft,retainDraft}) {
     const {models, registry, ctl, cli} = services()
     const route = await resolve(binding)
-    const path = registry.get(workspaceId)?.path
+    const path = registeredWorkspace(registry,workspaceId)?.path
     workspace(registry, workspaceId, path)
     opening?.()
     const {sessionId} = draft??await ctl.create({workspaceId})

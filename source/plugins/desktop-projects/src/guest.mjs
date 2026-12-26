@@ -1,3 +1,4 @@
+import {registeredWorkspace} from './workspace.mjs'
 import { readFile, realpath } from 'node:fs/promises'
 import { connect } from 'node:net'
 
@@ -72,7 +73,7 @@ export function applyGuest(ctx) {
     async function resolveWorkspace(projectId,workspaceId) {
       const config = JSON.parse(await readFile(process.env.DSH_HISTORY_CATALOG_CONFIG,'utf8'))
       const project = config.projects.find(p=>p.projectId===projectId && p.workspaceId===workspaceId)
-      const ws = c.workspaceRegistry.get(workspaceId)
+      const ws = registeredWorkspace(c.workspaceRegistry,workspaceId)
       if (!project || !ws || project.roots.length!==1 || ws.path!==project.roots[0] ||
           await realpath(ws.path)!==ws.path) return null
       return {projectId,workspaceId}

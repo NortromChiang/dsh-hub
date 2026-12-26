@@ -1,3 +1,4 @@
+import {registeredWorkspace,storedDirectory} from '../../source/common/workspace.mjs'
 // Local acceptance helper. This test-only plugin has no RPC surface and does
 // not supply a production no-tools attestation. A launch never sends a prompt.
 import {readIdentity,smokeEnvironment} from './workflows_smoke.mjs'
@@ -47,7 +48,7 @@ export function apply(ctx){
    async attest(binding){
      assert.equal(ctx.connection.allowsRemoteAuthorities,false)
      assert.equal(ctx.webServer.host,'127.0.0.1')
-     assert.equal(ctx.workspaceRegistry.get(binding.workspaceId)?.path,workspace)
+     assert.equal(registeredWorkspace(ctx.workspaceRegistry,binding.workspaceId)?.path,workspace)
      assert.equal(binding.root,workspace)
      assert.equal(binding.hostId,proof.hostId)
      const kind=binding.provider
@@ -77,8 +78,8 @@ if(process.argv[1]&&resolve(process.argv[1])===import.meta.filename){
    verifyRuntime()
    const node=process.execPath
    const routes=Object.fromEntries(Object.entries(x.routes).map(([k,v])=>[k,{...v,testModel:x.choices[k].model,testEffort:x.choices[k].effort}]))
-   const existing=JSON.parse(readFileSync(join(home,'storages/workspace.json'),'utf8')).tables.workspaces
-   const id=path=>Object.entries(existing).find(([,w])=>w.path===path)?.[0]
+   const existing=JSON.parse(readFileSync(join(home,'storages/workspace.json'),'utf8')).tables
+   const id=path=>Object.keys(existing.workspaces).find(key=>storedDirectory(existing,key)===path)
    const replay=join(base,'work')
    const sample={root:workspace,workspaceId:id(workspace),execution:'live',mode:'acceptance',sample:'sum-v1',outputs:['sum.mjs'],
      checker:realpathSync(join(installed,'@local/dsh-workflows/src/check-sum.mjs')),routes,maxCalls:5}

@@ -1,3 +1,4 @@
+import {registeredWorkspace} from './workspace.mjs'
 import {createReview} from './review.mjs'
 import {installWorktreeAccess} from './worktree-access.mjs'
 import {taskJournal} from './task-journal.mjs'
@@ -68,7 +69,7 @@ export async function apply(ctx) {
   let configured, importer, crossProvider, submissions, review
   try {
     configured = await createConfiguredCatalog(configPath, project => projectTaskLookup(project, {
-      workspace: registry.get(project.workspaceId), importer, crossProvider, provider: ctx.get('codingNsSidechat'),
+      workspace: registeredWorkspace(registry,project.workspaceId), importer, crossProvider, provider: ctx.get('codingNsSidechat'),
       worktreePath:id=>review?.hasWorktree(id) ? review.worktreePath(id) : undefined,
     }))
   } catch {
@@ -86,7 +87,7 @@ export async function apply(ctx) {
       ctx.provide('crossDeepSeek', createDeepSeekSidechat(ctx))
       crossProvider = createCrossProvider({
         configured, importer, binding, persistence: ctx.sessionPersistence,
-        isLocal, getWorkspace: id => registry.get(id), getService: key => ctx.get(key),
+        isLocal, getWorkspace: id => registeredWorkspace(registry,id), getService: key => ctx.get(key),
         async hasActivity(sessionId) {
           const receipts = ctx.get('codingNsAutomaticReceipts')?.list() ?? []
           if (submissions?.pending().some(s=>s.session===sessionId)) return true
@@ -96,7 +97,7 @@ export async function apply(ctx) {
         },
       })
       review=createReview({directory:configured.importStatePath+'.reviews',ctx,projects:configured.projects,
-        getWorkspace:id=>registry.get(id),isLocal,crossProvider,importer,submissions:()=>submissions})
+        getWorkspace:id=>registeredWorkspace(registry,id),isLocal,crossProvider,importer,submissions:()=>submissions})
       ctx.provide('historyImport', {
         executionRoot:review.executionRoot,hasWorktree:review.hasWorktree,
         crossProvider,
@@ -119,12 +120,12 @@ export async function apply(ctx) {
     }
   }
   let journal
-  const plans = configured.importStatePath && planService(ctx,configured,id=>registry.get(id),isLocal,
+  const plans = configured.importStatePath && planService(ctx,configured,id=>registeredWorkspace(registry,id),isLocal,
     (id,event)=>journal?.finalize(id,event))
   if(importer && crossProvider){
     submissions=submissionService({
       file:configured.importStatePath+'.submissions.sqlite', projects:configured.projects,
-      getWorkspace:id=>registry.get(id),isLocal,persistence:ctx.sessionPersistence,importer,catalog:configured.catalog,
+      getWorkspace:id=>registeredWorkspace(registry,id),isLocal,persistence:ctx.sessionPersistence,importer,catalog:configured.catalog,
       prompt:(request,signal)=>ctx.get('sessionController').prompt(request,signal),
       receipt:(id,key)=>crossProvider.receipt?.(id,key),
       verifyReview:input=>review?.verify(input),
@@ -142,7 +143,7 @@ export async function apply(ctx) {
       }
     })
     journal=taskJournal({file:configured.importStatePath+'.events.sqlite',ctx,projects:configured.projects,
-      getWorkspace:id=>registry.get(id),isLocal,submissions,crossProvider})
+      getWorkspace:id=>registeredWorkspace(registry,id),isLocal,submissions,crossProvider})
     ctx.on('session/event',(session,event)=>{
       if(event)submissions.observe(session.id,event)
     },{global:true})
@@ -153,8 +154,8 @@ export async function apply(ctx) {
     search,submissions,journal,review,
     history:importer&&historyView({importer,persistence:ctx.sessionPersistence,
       authorize:async id=>{
-        const p=configured.projects.find(x=>registry.get(x.workspaceId)?.sessionIds.includes(id))
-        return p&&isLocal()&&authorizedWorkspace(p,w=>registry.get(w))
+        const p=configured.projects.find(x=>registeredWorkspace(registry,x.workspaceId)?.sessionIds.includes(id))
+        return p&&isLocal()&&authorizedWorkspace(p,w=>registeredWorkspace(registry,w))
       }
     }),
     plans,
@@ -164,7 +165,7 @@ export async function apply(ctx) {
     sidechat: importer && createSnapshotSidechat({
       importer, persistence: ctx.sessionPersistence, getProvider: () => ctx.get('codingNsSidechat'),
     }),
-    getWorkspace: (id) => registry.get(id),
+    getWorkspace: (id) => registeredWorkspace(registry,id),
     isLocal,
   })
 

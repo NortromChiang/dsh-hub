@@ -191,6 +191,27 @@ async function prefix(home,scope,first,persistence){
   return events
 }
 
+// Hub projects bind one directory. DSH 0.4 owns it in an environment.
+// A missing, shared or expanded environment cannot authorize the old root.
+function oneDirectory(environment) {
+  const list = environment?.resources
+  if (!Array.isArray(list) || list.length !== 1 || list[0]?.kind !== 'dir') return
+  const path = list[0].path
+  if (typeof path === 'string' && path.startsWith('/') && !path.includes('\0')) return path
+}
+
+export function storedDirectory(tables, id) {
+  if (!tables?.workspaces || !Object.hasOwn(tables.workspaces, id)) return
+  const row = tables.workspaces[id]
+  if (!row || typeof row !== 'object') return
+  if (!('defaultEnvironmentId' in row)) return row.path
+  const key = row.defaultEnvironmentId
+  if ('path' in row || typeof key !== 'string' || !key || !tables.environments ||
+      !Object.hasOwn(tables.environments, key) ||
+      Object.values(tables.workspaces).some(w => w !== row && w?.defaultEnvironmentId === key)) return
+  return oneDirectory(tables.environments[key])
+}
+
 // Filter is reserved for narrowly scoped acceptance of a known synthetic task.
 export async function augmentUsage(bundle,folder,{onlySession,persistence}={}){
   const events=[...(bundle.events??[])],tasks=[...(bundle.tasks??[])]
@@ -200,7 +221,8 @@ export async function augmentUsage(bundle,folder,{onlySession,persistence}={}){
   try{
     const home=basename(folder)==='desktop-projects'?dirname(folder):join(folder,'dsh-home')
     const config=read(join(folder,'catalog/config.json'))
-    const workspaces=read(join(home,'storages/workspace.json')).tables.workspaces
+    const tables=read(join(home,'storages/workspace.json')).tables
+    const {workspaces}=tables
     const hostId=config.hostId
     if(!safe(hostId)||!Array.isArray(config.projects))throw Error('Unknown host')
     const {excluded,first}=deDupBoundary(folder)
@@ -215,7 +237,8 @@ export async function augmentUsage(bundle,folder,{onlySession,persistence}={}){
     }
     for(const project of config.projects){
       const {workspaceId}=project,workspace=workspaces[workspaceId]
-      if(!project.crossProvider||!workspace||!isAbsolute(workspace.path)||!project.roots?.includes(workspace.path))continue
+      const root=storedDirectory(tables,workspaceId)
+      if(!project.crossProvider||!workspace||typeof root!=='string'||!isAbsolute(root)||!project.roots?.includes(root))continue
       for(const sessionId of workspace.sessionIds){
         if(onlySession!==undefined&&onlySession!==sessionId||excluded.has(sessionId))continue
         if(!safe(sessionId)||ownership.get(sessionId)!==workspaceId){ordinary.unavailable++;continue}
@@ -223,7 +246,7 @@ export async function augmentUsage(bundle,folder,{onlySession,persistence}={}){
         if(segment&&(segment.imported||segment.sid!==sessionId||segment.workspace!==workspaceId||segment.host!==hostId))continue
         ordinary.checked++
         try{
-          const scope={sessionId,workspaceId,hostId,cwd:workspace.path,project}
+          const scope={sessionId,workspaceId,hostId,cwd:root,project}
           const observed=await prefix(home,scope,segment,persistence)
           for(const event of observed){
             if(ids.has(event.eventId))continue

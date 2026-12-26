@@ -1,3 +1,4 @@
+import {registeredWorkspace} from './workspace.mjs'
 import {readFileSync,realpathSync,lstatSync} from 'node:fs'
 import {isAbsolute,join,dirname} from 'node:path'
 import {nativeDriver} from './native-driver.mjs'
@@ -39,7 +40,7 @@ export function apply(ctx){
     const engine=p.execution==='native'?teamEngine({directory,workspaceId:w.id,root:p.root,hostId:config.hostId,
       models:modelPolicy(config.home),bind:services.bind,release:services.release,archived:id=>ctx.workspaceRegistry.archivedSessionIds?.includes(id),
       skills:{user:join(config.home,'workflow-skills'),project:p.trustedSkills},
-      workspace:()=>ctx.workspaceRegistry.get(w.id),driver:nativeDriver(ctx)}):openEngine({directory,profile,ctx,delay:p.delayMs})
+      workspace:()=>registeredWorkspace(ctx.workspaceRegistry,w.id),driver:nativeDriver(ctx)}):openEngine({directory,profile,ctx,delay:p.delayMs})
     engines.set(w.id,engine)
     engine.recover()
     if(engine.actor)for(const id of w.sessionIds??[]){
@@ -57,14 +58,14 @@ export function apply(ctx){
       check(raw.length<=24*1024*1024,'请求过长')
       const p=JSON.parse(raw)
       if(p?.action==='workflows/health'){
-        for(const item of config.workspaces)if(item.workspaceId)attach(ctx.workspaceRegistry.get(item.workspaceId))
+        for(const item of config.workspaces)if(item.workspaceId)attach(registeredWorkspace(ctx.workspaceRegistry,item.workspaceId))
         const models=ctx.get?.('codingNsSessionModels')
         return json(200,{version,workflowTools:!!services&&models?.workflowTools===1,
           workflowPlan:!!services&&models?.workflowTools===1&&models?.workflowPlan===1,sessionModels:models?.version===1&&typeof models.select==='function'&&typeof models.track==='function',execution:config.workspaces[0]?.execution,
           workspaces:[...engines.values()].map(engine=>engine.health?.()).filter(Boolean)})
       }
       check(allowed.has(p?.action)&&typeof p.workspaceId==='string'&&typeof p.sessionId==='string','无效操作')
-      const w=ctx.workspaceRegistry.get(p.workspaceId)
+      const w=registeredWorkspace(ctx.workspaceRegistry,p.workspaceId)
       if(!w||w.id!==p.workspaceId||!w.sessionIds?.includes(p.sessionId))return json(403,{error:'请打开获准的项目会话'})
       const engine=attach(w)
       if(!engine)return json(403,{error:'本项目未登记工作流'})
@@ -82,7 +83,7 @@ export function apply(ctx){
     // A previously bound project resumes without opening the UI.
     for(const p of config.workspaces){
       if(p.workspaceId){
-        try{attach(ctx.workspaceRegistry.get(p.workspaceId))}catch{ctx.logger?.warn('Workflow project unavailable at startup')}
+        try{attach(registeredWorkspace(ctx.workspaceRegistry,p.workspaceId))}catch{ctx.logger?.warn('Workflow project unavailable at startup')}
       }
     }
     return async()=>{

@@ -1,3 +1,4 @@
+import {storedDirectory} from './workspace.mjs'
 /** Project tree coordinator. The renderer selects identities, never hosts, ports, commands or RPC names. */
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -115,7 +116,7 @@ async function browserTicket(valid,tickets,ttl,reply){
 
 export function localProjects(settings) {
   const config = read(settings.env.DSH_HISTORY_CATALOG_CONFIG)
-  const workspaces = read(join(settings.home,'storages/workspace.json')).tables.workspaces
+  const tables = read(join(settings.home,'storages/workspace.json')).tables
   let rows=[]
   try {
     const db = new DatabaseSync(join(settings.home,'desktop-projects/catalog/imports.sqlite'),{readOnly:true})
@@ -124,9 +125,9 @@ export function localProjects(settings) {
     } finally {db.close()}
   } catch { /* Some configurations have no import ledger. */ }
   return config.projects.flatMap(p=>{
-    const ws = workspaces[p.workspaceId]
+    const ws = tables.workspaces[p.workspaceId]
     const path = p.roots[0]
-    if (!ws || ws.path!==path) return []
+    if (!ws || !path || storedDirectory(tables,p.workspaceId)!==path) return []
     let status='ready'
     try {if(realpathSync(path)!==path)status='conflict'} catch {status='offline'}
     const ids = new Set(ws.sessionIds)

@@ -57,7 +57,8 @@ window.__ModuleLoader__.load({
             (root/'src').mkdir()
             (root/'package.json').write_text(json.dumps(meta,indent=2))
             (root/'cordis.patch.yml').write_text((source/'cordis.patch.yml').read_text().replace('@local/dsh-desktop-projects',name))
-            shutil.copy2(source/'src/guest.mjs',root/'src/guest.mjs')
+            for component in ('guest.mjs', 'workspace.mjs'):
+                shutil.copy2(source/'src'/component,root/'src'/component)
             (root/'src/host.mjs').write_text("export const name='"+name+"'\nexport const inject=[]\nexport {applyGuest as apply} from './guest.mjs'\n")
         elif output:
             for file in ['package.json','cordis.patch.yml']:
