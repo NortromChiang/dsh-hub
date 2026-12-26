@@ -92,7 +92,7 @@
   "platform": {
     "agy": "1.6.0",
     "codex": "0.180.0-alpha.5.1",
-    "deepseekHarness": "0.3.0-rc.4",
+    "deepseekHarness": "0.4.0-rc.1",
     "macOS": "27.0.1 (26A434)",
     "node": "24.22.3",
     "npm": "11.19.1",

@@ -18,8 +18,21 @@ from layout import projection, TMP
 def run(*args, env=None):
     subprocess.run(args,check=True,cwd=ROOT,env=env)
 
+def check_receipt(release, receipt, toolchain):
+    require(receipt['host']==release['host']==toolchain['deepseekHarness'], 'Host version mismatch')
+    require(receipt['platform']==toolchain, 'Receipt platform mismatch')
+    for provider in ('codex', 'agy'):
+        require(receipt['mac']['cli'][provider]['version']==toolchain[provider], 'Mac CLI version mismatch')
+    require(receipt['sourceCommit']==release['sourceCommit'], 'Receipt sourceCommit mismatch')
+    for field, name in [('manifestSha256','manifest.json'), ('packageSetSha256','SHA256SUMS'),
+                        ('runtimeLockSha256','linux-package-lock.json')]:
+        require(receipt[field]==digest(CURRENT/name), 'Receipt '+field+' mismatch')
+
+
 def inspect(offline=False):
     release=manifest()
+    check_receipt(release, json.loads((CURRENT/'acceptance.json').read_bytes()),
+                  json.loads((ROOT/'requirements/toolchain.json').read_bytes()))
     actual=inventory(CURRENT/'latest')
     require(all(release[k]==v for k,v in actual.items()),'Package manifest mismatch')
     require((CURRENT/'SHA256SUMS').read_text()==checksums(release),'SHA256SUMS mismatch')
