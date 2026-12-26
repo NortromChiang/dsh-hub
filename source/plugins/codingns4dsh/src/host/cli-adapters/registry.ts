@@ -44,6 +44,7 @@ import { readLegacyImportedAdapterPreferences } from './legacy-session-settings.
 import { knownAntigravityContextWindow, knownClaudeContextWindow, knownCodexContextWindow, knownCommandCodeContextWindow, knownOpenCodeContextWindow } from './model-catalog.js'
 import { toCliProviderId } from '../../shared/cli-provider-route.js'
 import { parseDelegationInstruction } from '../../shared/delegation-instruction.js'
+import { fallbackOptimizedSessionTitle, SESSION_TITLE_MAX_BYTES } from '../../shared/session-title.js'
 import type { CodingNsNativeSessionBridge } from '../native-session-bridge.js'
 import type { CodingNsSettings, CodingNsCliAdapterPreference } from '../../shared/contracts/config.js'
 import type { DshHostSettingsScope } from '../../dsh-capabilities/host/config-forms-adapter.js'
@@ -1332,7 +1333,7 @@ export class CodingNsCliAdapterRegistry {
         ...(input.cwd ? { cwd: input.cwd } : {}),
         status: 'active',
         ...(resumingSegmentedTurn || restartForSteer || input.externalTurnId !== undefined ? {} : {
-          title: sessionTitle ?? parseDelegationInstruction(input.prompt)?.task ?? input.prompt,
+          title: promptIndexTitle(sessionTitle ?? parseDelegationInstruction(input.prompt)?.task ?? input.prompt),
         }),
       })
       // Agent Loop 通常已经创建了同名 DSH 原生会话；直接调用 Registry 时才按需补建。
@@ -2560,4 +2561,11 @@ function detectionError(reason: NonNullable<CodingNsCliDetection['detectionFailu
     ...(previous?.installed ? { installed: true, version: previous.version, command: previous.command } : {}),
     ...(diagnostic === undefined ? {} : { diagnostic }),
   }
+}
+
+/** Only the derived CLI index label is bounded. Neither the driver input nor a manual rename goes through this path. */
+function promptIndexTitle(value: string): string {
+  const title = value.trim()
+  if (Buffer.byteLength(title) <= SESSION_TITLE_MAX_BYTES && !/[\r\n]/u.test(title)) return title
+  return fallbackOptimizedSessionTitle(title)
 }

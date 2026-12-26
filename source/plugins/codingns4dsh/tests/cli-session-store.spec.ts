@@ -355,6 +355,40 @@ test('直接更新会话索引时从委派指令提取任务标题', () => {
   assert.equal(store.upsert('delegation-title', { adapterId: 'codex', title: ' 手动标题 ' }).title, '手动标题')
 })
 
+test('CLI 自动标题只保存简短摘要，驱动仍接收完整提示和委派正文', async () => {
+  const store = new CodingNsCliSessionStore()
+  const received: string[] = []
+  const registry = new CodingNsCliAdapterRegistry([{
+    descriptor: { id: 'fake', name: 'Fake' },
+    async detect() { return { installed: true, version: '1.0.0', command: 'fake' } },
+    async listModels() { return { groups: [], currentModel: null, currentEffort: null } },
+    async *executeTurn(input: { prompt: string }) {
+      received.push(input.prompt)
+      yield { type: 'finish', reason: 'stop' } as const
+    },
+  }], {}, { sessionStore: store })
+  const detail = '👩‍💻编译日志'.repeat(4096) + ' END-ONLY-IN-PROMPT'
+  const cases = [
+    { prompt: '复核接口。\n' + detail, label: '复核接口' },
+    { prompt: 'translated task', original: '调整请求队列。\n' + detail, label: '调整请求队列' },
+    { prompt: detail },
+    { prompt: 'A/B: verify v2', label: 'A/B: verify v2' },
+  ]
+  for (const [i, task] of cases.entries()) {
+    const sessionId = 'cli-title-' + i
+    registry.setSession(sessionId, { adapterId: 'fake' })
+    const input = { sessionId, adapterId: 'fake', messages: [], prompt: task.prompt }
+    for await (const _ of registry.execute(input, task.original)) { /* drain */ }
+    await store.flush()
+    const title = store.get(sessionId)?.title
+    assert.ok(title && Buffer.byteLength(title) <= 80)
+    assert.doesNotMatch(title, /[\r\n\uFFFD]|END-ONLY-IN-PROMPT/u)
+    if (task.label) assert.equal(title, task.label)
+    else assert.match(title, /^(?:👩‍💻编译日志)+(?:👩‍💻(?:编(?:译(?:日)?)?)?)?…$/u)
+  }
+  assert.deepEqual(received, cases.map(row => row.prompt))
+})
+
 test('Registry 在 session-binding 和完成时更新持久化会话摘要', async () => {
   const store = new CodingNsCliSessionStore()
   const registry = new CodingNsCliAdapterRegistry([{
