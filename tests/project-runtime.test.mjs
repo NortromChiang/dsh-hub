@@ -5,7 +5,6 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {configure,projectMap,routes} from '../source/plugins/desktop-projects/src/host.mjs'
 import {registeredProfiles,localProjects,validationWorkspace} from '../source/plugins/desktop-projects/src/tree.mjs'
-import {streamProjectScope} from '../source/plugins/mobile-stream/host.mjs'
 
 function fixture(t){
   const ownerHome=mkdtempSync(join(tmpdir(),'host-map-'))
@@ -30,7 +29,7 @@ function fixture(t){
   save(join(home,'storages/workspace.json'),{tables:{workspaces:Object.fromEntries(
     projects.map(p=>[p.workspaceId,{path:p.roots[0],sessionIds:[]}]))}})
   const target=join(storage,'hub-runtime.json')
-  return {home,storage,repo,ownerHome,map,projects,settings,daily:true,target,save:()=>save(target,map)}
+  return {home,storage,repo,ownerHome,map,projects,settings,target,save:()=>save(target,map)}
 }
 
 test('an empty profile permits no remote launch, then binds the exact stage independently of presentation order',async t=>{
@@ -80,20 +79,4 @@ test('hide only known non-primary validation project roots',t=>{
   for(const change of [{host:'east'},{profile:'r2'},{projectId:'r1-codex'},{workspaceId:''},
     {primary:true},{path:'/fixture/.local/state/state-east/codex-workspace'}])
     assert.equal(validationWorkspace({...lab,...change},map.remote),false)
-})
-
-test('mobile scope stays pinned across catalog and installation changes',t=>{
-  const {home,ownerHome,map,projects,settings,daily}=fixture(t)
-  const input={home,ownerHome,map,projects,settings,daily}
-  assert.deepEqual(streamProjectScope(input),map.local.map(({workspaceId,path})=>({workspaceId,path})))
-  for(const mutate of [
-    v=>delete v.map, v=>v.map.local.pop(), v=>v.map.repo='/other',
-    v=>v.projects[0].workspaceId='other', v=>v.projects[1].roots.push('/fixture'),
-    v=>v.projects.push({...v.projects[0]}), v=>v.projects[2].workspaceId=v.projects[1].workspaceId,
-    v=>v.settings.tree.hosts.reverse(),v=>v.settings.verifyOnly=true,v=>v.home='/fixture',
-  ]){
-    const changed=structuredClone(input)
-    mutate(changed)
-    assert.deepEqual(streamProjectScope(changed),[])
-  }
 })

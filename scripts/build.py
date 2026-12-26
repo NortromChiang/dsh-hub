@@ -39,7 +39,7 @@ def inventory(out):
         if name in (CODING,'@local/dsh-workflows'):
             roles=('linux','mac')
         elif name=='@local/dsh-project-guest':roles=('linux',)
-        elif name in ('@local/dsh-desktop-projects','@local/dsh-mobile-stream'):roles=('mac',)
+        elif name=='@local/dsh-desktop-projects':roles=('mac',)
         else:
             component={'@local/dsh-usage-ledger':'usage-ledger','@local/dsh-history-catalog':'history-catalog'}[name]
             roles=[role for role,src in [('mac','mac'),('linux','web')]
@@ -49,9 +49,9 @@ def inventory(out):
             rows=manifest['profiles'][role]
             require(name not in rows,'Duplicate plugin')
             rows[name]=dict(file=file.name,version=version,sha256=digest(file))
-    require(len(list(out.glob('*.tgz')))==9,'Nine distinct packages required')
+    require(len(list(out.glob('*.tgz')))==8,'Eight distinct packages required')
     common={CODING,'@local/dsh-workflows','@local/dsh-history-catalog','@local/dsh-usage-ledger'}
-    require(set(manifest['profiles']['mac'])==common|{'@local/dsh-desktop-projects','@local/dsh-mobile-stream'},'Mac membership')
+    require(set(manifest['profiles']['mac'])==common|{'@local/dsh-desktop-projects'},'Mac membership')
     require(set(manifest['profiles']['linux'])==common|{'@local/dsh-project-guest'},'Linux membership')
     return manifest
 
@@ -66,7 +66,7 @@ def run(out,helpers,modules,store):
                     *(['--node-modules',modules] if modules else ['--store-dir',store])],check=True)
     for guest in [False,True]:
         build(guest,out,SOURCE/'desktop-projects')
-    for src in [SOURCE/'mobile-stream',*(SOURCE/s/p for s in ('usage-ledger','history-catalog') for p in ('mac','web'))]:
+    for src in (SOURCE/s/p for s in ('usage-ledger','history-catalog') for p in ('mac','web')):
         pack(src,out/filename(json.loads((src/'package.json').read_bytes())))
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         src=SOURCE/'workflows'
@@ -94,4 +94,4 @@ if __name__=='__main__':
         require((ROOT/'release/SHA256SUMS').read_text()==checksums(manifest),'Digest inventory mismatch')
     (output/'manifest.json').write_text(json.dumps(manifest,sort_keys=True,indent=2)+'\n')
     (output/'SHA256SUMS').write_text(checksums(manifest))
-    print('Verified nine unique packages across two profiles')
+    print('Verified eight unique packages across two profiles')

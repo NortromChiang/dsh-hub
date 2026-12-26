@@ -68,6 +68,13 @@ class SkillTests(unittest.TestCase):
                             skill.check(sync=True)
         skill.check()
 
+    def test_extra_unlisted_packages_block_sync(self):
+        for role in ('mac', 'linux'):
+            release = deepcopy(skill.manifest())
+            release['profiles'][role]['@test/unlisted'] = {'version': '1.0.0'}
+            with self.assertRaisesRegex(RuntimeError, 'membership'):
+                skill.expected_files(release)
+
     def test_missing_link_and_stale_command_block_sync(self):
         source = self.root/'README.md'
         source.write_text(source.read_text().replace('`/workflow`', '`/old-command`'))

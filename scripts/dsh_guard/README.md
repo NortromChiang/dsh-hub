@@ -14,7 +14,7 @@ guard="$hub/scripts/dsh_guard"
 release="$hub/release"
 python3 -B "$hub/scripts/hub_config.py"
 python3 -B "$hub/scripts/hub_skill.py" check
-python3 -B "$hub/scripts/check_hub.py" --mac --tests --mobile
+python3 -B "$hub/scripts/check_hub.py" --mac --tests
 python3 -B "$guard/check.py" --fleet
 python3 -B "$guard/replay.py" --fleet
 ```
@@ -29,7 +29,7 @@ python3 -B "$guard/replay.py" --fleet
 
 | 入口 | 覆盖范围 |
 | --- | --- |
-| [check_hub.py](../check_hub.py) | 分角色清单、九个包、签名桌面、实装字节、外层四个入口、工作区绑定与远端登记。加 `--tests` 跑脚本、客户端、工作流及回执测试。加 `--candidate` 会跳过日常安装核对，不能用于交付签收。 |
+| [check_hub.py](../check_hub.py) | 分角色清单、八个包、签名桌面、实装字节、外层四个入口、工作区绑定与远端登记。加 `--tests` 跑脚本、客户端、工作流及回执测试。加 `--candidate` 会跳过日常安装核对，不能用于交付签收。 |
 | [check.py](check.py) | 读取实际 Host 和 CLI，复查本机两工作区、远端配置、历史归属和模型选择器。 |
 | [replay.py](replay.py) | 在临时目录重建 Codingns4DSH，核对安装包与 Linux 锁文件。在真实运行库上回放压缩、历史接手、Plan、附件、权限及选模，附带 [Hub 扩展回放](hub/README.md)。 |
 | [verify.py](verify.py) | 单独核对候选 Mac、Linux 运行库与分角色安装包。 |
@@ -81,7 +81,7 @@ python3 -B "$guard/workflows_mac.py" audit
    ```sh
    python3 -B "$guard/verify.py" --target 0.3.0-rc.4 --source "$C" \
      --mac "$MAC" --linux-modules "$X" --manifest "$release/manifest.json"
-   python3 -B "$hub/scripts/check_hub.py" --candidate --mac --tests --mobile
+   python3 -B "$hub/scripts/check_hub.py" --candidate --mac --tests
    ```
 
 4. 用 Computer Use 在隔离桌面完成[桌面实测](#桌面实测)。先测本地，再验收独立远端工作区，逐台核对真实 Linux 上的平台专属项。检查主会话、侧聊、订阅适配、工作区历史、权限和日程。记录每个环境的结果和证据。CLI 或接口变化导致失败时，保留当前工作版本，修复后复测。
@@ -108,7 +108,7 @@ python3 -B "$guard/fleet.py" "$release/manifest.json" 1 2 3 4 5 6 --source "$C"
 
 ## 分角色验收和历史检索
 
-Mac 与 Web 各用对应的历史和用量包。项目树、手机正文流仅属于 Mac，guest 仅属于远端。每个环境核对包名、版本、SHA-256、实际加载状态与授权工作区。同 Host 下的多个工作区分别核对。回执回放分别选择两个角色，真实 CLI 检查由 `check.py --fleet` 调用 [cli-probe.mjs](cli-probe.mjs)，验证订阅归属、当前与归档历史、正文、续聊预检、错误账号拒绝以及 AGY ACP。无样本、未确认和其他来源单列。
+Mac 与 Web 各用对应的历史和用量包。项目树仅属于 Mac，guest 仅属于远端。每个环境核对包名、版本、SHA-256、实际加载状态与授权工作区。同 Host 下的多个工作区分别核对。回执回放分别选择两个角色，真实 CLI 检查由 `check.py --fleet` 调用 [cli-probe.mjs](cli-probe.mjs)，验证订阅归属、当前与归档历史、正文、续聊预检、错误账号拒绝以及 AGY ACP。无样本、未确认和其他来源单列。
 
 ```sh
 for role in mac linux; do
@@ -140,10 +140,6 @@ python3 -B "$guard/notification_receipt.py" --session "$test_session" \
 ## 字号与访问验收
 
 在隔离工作区准备一个无业务数据的随机文件，核对默认权限、主框、订阅权限和侧聊设置。保留用户明确指定的模式。先获得一次主会话回复，再让侧聊只读该文件并返回 Markdown，问题中不提供答案。检查标题、列表、加粗、代码节点和主会话游标。已挂载的远端页面修改主窗口字号后，比对正文和侧聊的实测字号、项目树尺寸并还原。
-
-## 手机工作台
-
-`check_hub.py --mobile` 检查手机流插件语法及项目绑定。它不启动日常网关，不验证手机配对、WebRTC、TURN、附件传输或远端实际续聊。Mac 的 `/api/dsh-mobile-stream` 只为明确启用的签名实例提供已授权本地工作区的可见助手正文和用户终端只读快照。私有项目映射缺失、文件权限不符、路径或工作区身份不一致时，不应开放接口。普通桌面启动时接口未启用属于预期行为。
 
 ## 真实模型测试的边界
 

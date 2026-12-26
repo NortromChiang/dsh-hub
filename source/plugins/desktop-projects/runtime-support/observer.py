@@ -484,32 +484,9 @@ class Observer:
                     s['pulse'] = dict(kind=pulse['kind'], seq=pulse['seq'])
         return dict(projects=projects, providers=self.routes())
 
-    def read_session(self, data):
-        require(set(data) <= {'id', 'action', 'projectId', 'workspaceId', 'sessionId', 'maxMessages'})
-        session_id = data.get('sessionId')
-        limit = data.get('maxMessages')
-        require(isinstance(session_id, str) and SESSION_ID.fullmatch(session_id))
-        require(type(limit) is int and 1 <= limit <= 150)
-
-        def confirmed_path():
-            project = next((p for p in self.memberships() if p['projectId'] == data.get('projectId')
-                            and p['workspaceId'] == data.get('workspaceId')), None)
-            require(project and project['primary'] and session_id in project['ids'])
-            rows = self.rpc('session/list', {})['items']
-            require(any(row.get('sessionId') == session_id and row.get('cwd') == project['path'] for row in rows))
-            return project['path']
-
-        path = confirmed_path()
-        page = self.rpc('session/page', {'address': {'kind': 'session', 'sessionId': session_id}, 'maxMessages': limit})
-        state = self.rpc('session/state', {'sessionId': session_id})
-        require(confirmed_path() == path)
-        return {'page': page, 'state': state}
-
     def query(self, data):
         if data['action'] == 'tree':
             return self.snapshot()
-        if data['action'] == 'mobile-session-read':
-            return self.read_session(data)
         project = data['projectId']
         found = next((p for p in self.memberships() if p['projectId'] == project), None)
         require(found and data['workspaceId'] == found['workspaceId'])
@@ -608,7 +585,7 @@ def serve(observer, local_port):
     for line in sys.stdin:
         request = json.loads(line)
         action = request.get('action')
-        slot = heartbeat if action == 'tree' else history if action in ('history', 'mobile-session-read') else None
+        slot = heartbeat if action == 'tree' else history if action == 'history' else None
         if slot is not None:
             if not slot.acquire(blocking=False):
                 emit({'id':request['id'], 'value':{'error':'busy'}})

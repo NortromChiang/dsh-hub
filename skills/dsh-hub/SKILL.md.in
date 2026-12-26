@@ -32,7 +32,7 @@ python3 -B scripts/hub_skill.py check
 
 ```sh
 python3 -B scripts/hub_config.py
-python3 -B scripts/check_hub.py --mac --tests --mobile
+python3 -B scripts/check_hub.py --mac --tests
 python3 -B scripts/dsh_guard/check.py --fleet
 python3 -B scripts/dsh_guard/replay.py --fleet
 ```

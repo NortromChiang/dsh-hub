@@ -28,12 +28,14 @@ def verify_index(readme, release):
     expected = {
         'desktop-projects': ('Desktop ' + version(mac, '@local/dsh-desktop-projects'),
                              'Guest ' + version(web, '@local/dsh-project-guest')),
-        'mobile-stream': (version(mac, '@local/dsh-mobile-stream'), '—'),
     }
     for component in ('history-catalog', 'usage-ledger', 'codingns4dsh', 'workflows'):
         name = CODING if component == 'codingns4dsh' else '@local/dsh-' + component
         expected[component] = (version(mac, name), version(web, name))
 
+    shared = {CODING, '@local/dsh-workflows', '@local/dsh-history-catalog', '@local/dsh-usage-ledger'}
+    if set(mac) != shared | {'@local/dsh-desktop-projects'} or set(web) != shared | {'@local/dsh-project-guest'}:
+        raise RuntimeError('README.md plugin index differs from manifest membership')
     section = readme.partition('## 插件索引\n')[2].split('\n## ', 1)[0]
     rows = {}
     for line in section.splitlines():

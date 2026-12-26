@@ -169,7 +169,7 @@ def verify_bundles(manifest):
                             subprocess.run(['node','--check',str(script)],check=True)
             names.add(name)
         expected={'@jingyi0605/codingns4dsh','@local/dsh-history-catalog','@local/dsh-usage-ledger'}
-        expected.update({'@local/dsh-desktop-projects','@local/dsh-mobile-stream'} if role=='mac' else {'@local/dsh-project-guest'})
+        expected.update({'@local/dsh-desktop-projects'} if role=='mac' else {'@local/dsh-project-guest'})
         if workflow:
             expected.add(WORKFLOWS)
         check(names==expected,'Incomplete profile')

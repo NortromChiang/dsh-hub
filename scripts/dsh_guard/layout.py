@@ -16,7 +16,7 @@ def projection():
         stage=Path(wd)
         src=stage/'src'
         src.mkdir()
-        for name,folder in [('tree','desktop-projects'),('mobile','mobile-stream'),
+        for name,folder in [('tree','desktop-projects'),
                             ('ledger-mac','usage-ledger/mac'),('ledger-web','usage-ledger/web'),
                             ('history-mac','history-catalog/mac'),('history-web','history-catalog/web')]:
             shutil.copytree(SOURCE/folder,src/name)

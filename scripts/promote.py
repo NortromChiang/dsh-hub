@@ -61,7 +61,7 @@ def records():
             require(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.+-]*\.tgz', name)
                     and re.fullmatch(r'[0-9a-f]{64}', digest)
                     and expected.setdefault(name, digest) == digest, 'Invalid release member')
-    require(len(expected) == len(set(k.casefold() for k in expected)) == 9, 'Ambiguous archive set')
+    require(len(expected) == len(set(k.casefold() for k in expected)) == 8, 'Ambiguous archive set')
     return metadata, sums, expected
 
 
@@ -173,12 +173,12 @@ def promote(source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('output', type=Path, help='Clean build.py output with both records and nine archives')
+    parser.add_argument('output', type=Path, help='Clean build.py output with both records and eight archives')
     args = parser.parse_args()
     os.umask(0o077)
     privacy.load_private_words()
     promote(args.output)
-    print('Verified and installed nine pinned archives in release/latest.')
+    print('Verified and installed eight pinned archives in release/latest.')
 
 
 if __name__ == '__main__':

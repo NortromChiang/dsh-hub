@@ -24,7 +24,7 @@ def inspect(offline=False):
     require(all(release[k]==v for k,v in actual.items()),'Package manifest mismatch')
     require((CURRENT/'SHA256SUMS').read_text()==checksums(release),'SHA256SUMS mismatch')
     require(not (CURRENT/'latest').is_symlink(),'Unexpected release alias')
-    print('OK  Seven plugin identities, nine verified archives')
+    print('OK  Six plugin identities, eight verified archives')
     if offline:return
     import workflows_mac as mac
     from project_runtime import projection as mapping
@@ -65,7 +65,7 @@ def test(with_mac):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for name in ['mac','tests','mobile','candidate']:p.add_argument('--'+name,action='store_true')
+    for name in ['mac','tests','candidate']:p.add_argument('--'+name,action='store_true')
     p.add_argument('--skill',action='store_true',
                    help='Require the shared skill and README snapshot (automatic for full Mac acceptance)')
     a=p.parse_args()
@@ -83,9 +83,6 @@ def main():
         p.exit(1, (str(exc) if isinstance(exc, RuntimeError) else 'Skill file access failed') + '\n')
     inspect(offline=not a.mac or a.candidate)
     if a.tests:test(a.mac)
-    if a.mobile:
-        run('node','--check',ROOT/'source/plugins/mobile-stream/host.mjs')
-        run('node','--test',ROOT/'tests/project-runtime.test.mjs')
     print('OK  Hub checks completed')
 
 if __name__=='__main__':main()

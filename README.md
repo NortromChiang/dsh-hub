@@ -16,7 +16,7 @@
 
 [设计方案](docs/design/universal-workflows/) · [架构与关键流程图](docs/diagrams/universal-workflows/) · [验收清单](docs/design/universal-workflows/acceptance.md)
 
-[工作流说明](source/plugins/workflows/README.md) · [接口边界](source/common/README.md) · [手机工作台](scripts/dsh_mobile/README.md)
+[工作流说明](source/plugins/workflows/README.md) · [接口边界](source/common/README.md)
 
 ## 插件索引
 
@@ -25,11 +25,10 @@
 | [项目树与 Guest](source/plugins/desktop-projects/) | Desktop 1.8.5 | Guest 1.8.4 |
 | [历史目录](source/plugins/history-catalog/) | 0.10.13 | 0.10.12 |
 | [用量账本](source/plugins/usage-ledger/) | 0.2.16 | 0.2.15 |
-| [手机流](source/plugins/mobile-stream/) | 0.3.4 | — |
 | [Codingns4DSH](source/plugins/codingns4dsh/BUILD.md) | UX31 | UX31 |
 | [Workflows](source/plugins/workflows/) | 1.1.1 | 1.1.1 |
 
-共六个工程、七个插件身份、九个不同安装包。最后两项跨端共用同一份包。桌面六个、远端五个。历史和用量按角色分别构建。
+共五个工程、六个插件身份、八个不同安装包。最后两项跨端共用同一份包。桌面和远端各安装五个。历史和用量按角色分别构建。
 
 ## 从干净检出开始
 
@@ -43,7 +42,7 @@ python3 -B scripts/privacy.py history
 out="$(mktemp -d "$TMPDIR/hub-build.XXXXXXXX")/out"
 python3 -B scripts/build.py "$out" --node-modules "$MODULES" --sandbox-dir "$SANDBOX" --verify
 python3 -B scripts/promote.py "$out"
-python3 -B scripts/check_hub.py --tests --mobile
+python3 -B scripts/check_hub.py --tests
 python3 -B scripts/dsh_guard/search_fleet.py --offline
 ```
 
