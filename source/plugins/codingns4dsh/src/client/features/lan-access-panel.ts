@@ -241,12 +241,10 @@ export function LanAccessPanel({ services, enabled, snapshot: settingsSnapshot, 
           )),
         ),
     ),
-    // PWA 资产与通知配置已移到「移动端访问增强」卡片；这里只保留监听边界上的回环告警。
-    createElement('div', { style: dshSettingsNoteStyle }, t('lan.pwa.loopbackWarning')),
+    createElement('div', { style: dshSettingsNoteStyle }, t('lan.loopbackWarning')),
   )
 }
 
-/** 局域网卡片只写监听映射：PWA 档位由「移动端访问增强」卡片单独写入 Host。 */
 interface LanAccessMappingPayload {
   autoStart: boolean
   listenHost: string

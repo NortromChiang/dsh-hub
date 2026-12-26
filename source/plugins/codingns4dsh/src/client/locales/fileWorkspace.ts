@@ -67,7 +67,6 @@ export const en: Record<string, string> = {
   'workspaceVisibility.showHidden': 'Show hidden workspaces',
   'workspaceVisibility.hiddenCount': 'Hidden workspaces {count}',
   'workspaceVisibility.restore': 'Restore workspace {title}',
-  'mobileRail.openSidebar': 'Open sidebar',
   'provider.unbound': 'No Agent bound',
   'provider.doubao': 'Doubao App',
   'provider.unknown': 'Unknown Agent ({adapterId})',
@@ -75,10 +74,6 @@ export const en: Record<string, string> = {
   'toolStream.statusCompleted': 'Completed',
   'toolStream.statusRunning': 'Running',
   'toolStream.missingMarker': 'External tool node is missing its start marker',
-  'pwaPrompt.install': 'Install to home screen',
-  'pwaPrompt.hint': 'After installing, open it straight from the home screen for a standalone window and more screen space.',
-  'pwaPrompt.dismiss': 'Not now',
-  'pwaPrompt.iosHint': 'Tap "Share" then "Add to Home Screen" to install.',
 }
 
 export const zh: Record<string, string> = {
@@ -144,7 +139,6 @@ export const zh: Record<string, string> = {
   'workspaceVisibility.showHidden': '显示隐藏的工作区',
   'workspaceVisibility.hiddenCount': '隐藏的工作区 {count}',
   'workspaceVisibility.restore': '恢复工作区 {title}',
-  'mobileRail.openSidebar': '打开侧边栏',
   'provider.unbound': '未绑定 Agent',
   'provider.doubao': '豆包 App',
   'provider.unknown': '未知 Agent（{adapterId}）',
@@ -152,8 +146,4 @@ export const zh: Record<string, string> = {
   'toolStream.statusCompleted': '已完成',
   'toolStream.statusRunning': '运行中',
   'toolStream.missingMarker': '外部工具节点缺少起始标记',
-  'pwaPrompt.install': '安装到主屏幕',
-  'pwaPrompt.hint': '安装后可从主屏幕直接打开，获得独立窗口与更完整的屏幕空间。',
-  'pwaPrompt.dismiss': '以后再说',
-  'pwaPrompt.iosHint': '点击「分享」→「添加到主屏幕」即可安装。',
 }

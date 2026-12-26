@@ -8,7 +8,6 @@ import type { CodingNsSettingsSnapshot, CodingNsSettingsStore } from '../../dsh-
 import type { PeerHostScopedClient } from '../peer-host-scoped-client.js'
 import type { HostRouter } from '../host-router.js'
 import type { PeerHostSessionController } from '../peer-host-session-controller.js'
-import type { PwaNotificationClient } from '../pwa-notifications.js'
 import type { FeatureRequirement } from '../feature-requirement.js'
 import type { DshContextMenuAdapter } from '../../dsh-capabilities/client/context-menu-adapter.js'
 
@@ -55,9 +54,9 @@ export interface CodingNsClientServices {
   readonly uiWorkspace?: unknown
   /** 对话工具栏 Slot 服务；测试和非 Web 宿主可以不提供。 */
   readonly slots?: SlotRegistry
-  /** DSH 布局服务；手势只用它开合左侧会话列表。 */
+  /** DSH 的左侧会话列表布局。 */
   readonly layout?: { toggleSidebar(): void }
-  /** DSH 右侧栏服务；手势用它读取状态并开合右栏，移动端会话切换监听 mounted。 */
+  /** DSH 右侧栏的原生布局与资源入口。 */
   readonly sidebarRight?: {
     isExpanded(): boolean
     toggleExpanded(): void
@@ -65,8 +64,6 @@ export interface CodingNsClientServices {
     openResource?(address: string, options?: Readonly<Record<string, unknown>>): unknown
     mounted?: { subscribe(listener: () => void): () => void }
   }
-  /** 通知与推送客户端；局域网 PWA 面板用它请求权限、订阅与注销 Service Worker。 */
-  readonly notifications?: PwaNotificationClient
   /** 当前 Client Cordis 上下文；只供需要注册 DSH UI Slot 的功能模块使用。 */
   readonly uiContext?: Context
   /** DSH alpha.3 shared context-menu service; absent on older hosts. */

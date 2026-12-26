@@ -51,7 +51,6 @@ The CodingNS workbench brings the conversation, Agent picker and Git sidebar tog
 | --- | --- | :---: |
 | **External Agent integration** | Use coding Agents in DSH, switch models and follow their work | On |
 | **Workspace session enhancement** | Identify Agents, manage archived sessions and view subscription usage | Off |
-| **Mobile access enhancements** | Use a mobile layout, sidebar gestures, home-screen access and notifications | On |
 | **Terminal enhancement** | Use persistent terminals and customize their appearance | Off |
 | **LAN access to DSH** | Open your workbench from other devices on the same network | Always available |
 | **Login protection** | Require a login for LAN and relay access | Off |
@@ -180,10 +179,6 @@ Create, edit, rename, move, copy or delete files and directories directly in the
 
 Add other DSH Hosts on your LAN to access their workspaces, sessions, files, Git and terminals from the current workbench. Hosts remain independent, so a disconnected peer does not interrupt local work. PeerHost aggregation through the relay service is not currently supported.
 
-### Mobile Access
-
-Read conversations, send messages and use workspace tools on your phone. Swipe to open or close sidebars, add the app to your home screen, and use notifications in supported browsers.
-
 ### Modules and Settings
 
 “Workspace session enhancements” includes “Optimize DSH session title generation”, disabled by default. It generates concise topic titles while retaining key technical names and versions. Native API title routes stay unchanged; requests targeting an external Agent's virtual CLI provider use the configured native DSH default model. If no native model is configured or generation fails, a text fallback is used. For messages starting with a Windows path, the fallback prefers the following task description and does not treat the drive-letter colon as a sentence boundary. Existing sessions are not renamed in bulk.
@@ -211,7 +206,7 @@ Set a shared local account for LAN and relay access to protect your remote workb
 
 | Method | Best for | How to connect |
 | --- | --- | --- |
-| **LAN access** | Computers, phones or tablets on the same network | Enable the mapping and copy the access URL |
+| **LAN access** | Computers on the same network | Enable the mapping and copy the access URL |
 | **Relay access** | Reaching your workbench while away | Sign in to the relay service and bind your Host |
 
 The relay needs no public IP, port forwarding or VPN. Register at the [Codingns4DSH relay platform](https://channel.codingns.com:1443), then connect to a bound Host from the [remote workbench](https://dsh.codingns.com). Connections are end-to-end encrypted, so the relay cannot read conversation content.

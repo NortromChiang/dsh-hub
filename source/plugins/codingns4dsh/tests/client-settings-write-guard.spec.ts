@@ -24,7 +24,6 @@ const WRITE_FILES = [
   'src/client/features/terminal-enhancement-panel.ts',
   'src/client/features/file-management-panel.ts',
   'src/client/features/subscription-usage-panel.ts',
-  'src/client/features/mobile-access-panel.ts',
   'src/client/features/cli-adapters.ts',
   'src/client/git-management-settings.ts',
 ] as const
@@ -71,7 +70,10 @@ async function collectWriteSites(file: string): Promise<readonly WriteSite[]> {
 
 test('设置写入点在返回 false/undefined 时不得显示成功', async () => {
   const sites = (await Promise.all(WRITE_FILES.map(collectWriteSites))).flat()
-  assert.ok(sites.length >= 9, `设置写入点少于预期，实际只找到 ${sites.length} 个`)
+  for (const file of WRITE_FILES) {
+    const minimum = file === 'src/client/features/cli-adapters.ts' ? 2 : 1
+    assert.ok(sites.filter(site => site.file === file).length >= minimum, file + ' 缺少登记的设置写入点')
+  }
 
   for (const site of sites) {
     const label = `${site.file} 第 ${site.index + 1} 个写入点`

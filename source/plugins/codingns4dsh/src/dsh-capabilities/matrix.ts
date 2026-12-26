@@ -113,13 +113,9 @@ export const DSH_CAPABILITY_MATRIX: readonly DshCapabilityMatrixRoute[] = [
   route('peer-host.target-capabilities', 'peer-host-target-capabilities-020', 'host', DSH_COMPATIBILITY, 'supported', ['host/modules/peer-host/aggregated-host-transport.ts']),
   route('peer-host.local-plugin-baseline', 'peer-host-local-plugin-baseline-020', 'host', DSH_COMPATIBILITY, 'supported', ['host/modules/peer-host/aggregated-host-transport.ts']),
   route('peer-host.relay-route', 'peer-host-relay-route-020', 'host', DSH_COMPATIBILITY, 'supported', ['host/features/peer-host.ts']),
-  // 移动端 PWA 与手势相关能力只在 0.2.0-rc.1 上验证过：结构化 `html` 行、`tapIndex`
-  // 与布局服务在更早版本没有运行时实现，由 Registry 判为 unavailable 并给出诊断，
-  // 业务侧据此整块跳过（不写入行、不注册手势）。
   route('web.index-inject', 'index-inject-rows-020', 'host', DSH_COMPATIBILITY, 'supported', ['host/index-injection.ts', 'host/index.ts']),
-  route('web.index-tap', 'index-tap-020', 'host', DSH_COMPATIBILITY, 'supported', ['host/index.ts', 'host/modules/pwa/pwa-viewport.ts']),
-  route('layout.columns', 'layout-columns-020', 'client', DSH_COMPATIBILITY, 'supported', ['client/mobile-sidebar-gestures.ts', 'client/features/workspace-session-enhancement.ts', 'client/mobile-sidebar-rail-dom.ts', 'client/features/mobile-access.ts']),
-  route('sidebar.right.expand', 'sidebar-right-expand-020', 'client', DSH_COMPATIBILITY, 'supported', ['client/mobile-sidebar-gestures.ts', 'client/features/workspace-session-enhancement.ts']),
+  route('layout.columns', 'layout-columns-020', 'client', DSH_COMPATIBILITY, 'supported', ['client/features/workspace-session-enhancement.ts']),
+  route('sidebar.right.expand', 'sidebar-right-expand-020', 'client', DSH_COMPATIBILITY, 'supported', ['client/features/workspace-session-enhancement.ts']),
   route('session.deletion.persistence-location', 'session-deletion-persistence-location-022', 'host', DSH_COMPATIBILITY, 'supported', ['dsh-capabilities/host/session-deletion-adapter.ts', 'host/features/session-deletion.ts', 'host/session-deletion/target-locator.ts']),
   route('session.deletion.immediate', 'session-deletion-immediate-022', 'host', DSH_COMPATIBILITY, 'supported', ['dsh-capabilities/host/session-deletion-adapter.ts', 'host/session-deletion/service.ts']),
   route('session.deletion.restart-replay', 'session-deletion-restart-replay-022', 'host', DSH_COMPATIBILITY, 'supported', ['dsh-capabilities/host/session-deletion-adapter.ts', 'host/session-deletion/service.ts']),

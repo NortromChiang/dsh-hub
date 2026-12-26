@@ -245,7 +245,6 @@ test('0.2 世代 Host fixture 按服务形状解析到 020 路由', () => {
     ['session.format-v4', 'session-format-v4'],
     ['agent-team.native', 'agent-team-native-020'],
     ['web.index-inject', 'index-inject-rows-020'],
-    ['web.index-tap', 'index-tap-020'],
   ] as const
   for (const dshVersion of [minimumVersion, '0.2.2-rc.5', SUPPORTED_DSH_VERSION, '0.3.0-alpha.1', '1.0.0']) {
     const profile = createDshCapabilityRegistry(dshVersion, 'host', context).getProfile(context)
@@ -362,8 +361,8 @@ test('0.2.0-rc.1 fixture 缺失结构时保持不可用并生成诊断', () => {
   assert.ok(clientProfile.diagnostics.some((item) => item.code === 'CAPABILITY_VERSION_UNSUPPORTED'))
 })
 
-test('移动端 PWA 与手势能力已进入矩阵并覆盖支持版本', () => {
-  for (const capability of ['web.index-inject', 'web.index-tap', 'layout.columns', 'sidebar.right.expand'] as const) {
+test('启动页注入与布局能力已进入矩阵并覆盖支持版本', () => {
+  for (const capability of ['web.index-inject', 'layout.columns', 'sidebar.right.expand'] as const) {
     const routes = DSH_CAPABILITY_MATRIX.filter((route) => route.capability === capability)
     assert.ok(routes.length > 0, capability)
     assert.ok(routes.every((route) => route.consumers.length > 0), capability)
@@ -371,11 +370,11 @@ test('移动端 PWA 与手势能力已进入矩阵并覆盖支持版本', () => 
   }
 })
 
-test('移动端 PWA 与手势能力在旧版本上整块不可用并给出诊断', () => {
+test('启动页注入与布局能力在旧版本上整块不可用并给出诊断', () => {
   for (const version of ['0.1.5-rc.3', '0.1.6-alpha.2', '0.1.7-rc.2'] as const) {
     const hostContext = { on: () => undefined, webServer: { port: 3080, tapIndex: () => () => undefined } }
     const hostProfile = createDshCapabilityRegistry(version, 'host', hostContext).getProfile(hostContext)
-    for (const capability of ['web.index-inject', 'web.index-tap'] as const) {
+    for (const capability of ['web.index-inject'] as const) {
       assert.equal(hostProfile.capabilities.get(capability)?.status, 'unavailable', `${version} ${capability}`)
     }
     const clientContext = { layout: { toggleSidebar: () => undefined }, sidebarRight: { isExpanded: () => false, toggleExpanded: () => undefined } }
@@ -384,7 +383,7 @@ test('移动端 PWA 与手势能力在旧版本上整块不可用并给出诊断
       assert.equal(clientProfile.capabilities.get(capability)?.status, 'unavailable', `${version} ${capability}`)
     }
     // 诊断必须能解释“为什么没有”，而不是静默降级。
-    assert.ok(hostProfile.diagnostics.some((item) => item.code === 'CAPABILITY_VERSION_UNSUPPORTED' && item.capability === 'web.index-tap'))
+    assert.ok(hostProfile.diagnostics.some((item) => item.code === 'CAPABILITY_VERSION_UNSUPPORTED' && item.capability === 'web.index-inject'))
     assert.ok(clientProfile.diagnostics.some((item) => item.code === 'CAPABILITY_VERSION_UNSUPPORTED' && item.capability === 'layout.columns'))
   }
 })

@@ -315,7 +315,6 @@ export {
   createNodeLanAccessDshRuntime,
   normalizeLanAccessDshConfig,
   openLoginProtectionSession,
-  resolveLanAccessDshPwaResponse,
   synthLanResponse,
   verifyLoginProtectionSession,
   type LanAccessDshRuntime,
@@ -324,22 +323,7 @@ export {
   type LanAccessDshLoginStore,
   type LanSynthesizedResponse,
 } from './lan-access-dsh.js'
-export { injectDshWebPwaMetadata, injectDshWebTransportOwnership, CODINGNS_PWA_METADATA_MARKUP } from './index-injection.js'
-export {
-  PWA_ASSET_PREFIX,
-  PWA_MANIFEST_PATH,
-  PWA_SERVICE_WORKER_PATH,
-  createLanAccessDshPwaBundle,
-  createLanAccessDshPwaProvider,
-  createPwaClientScript,
-  createPwaIconPng,
-  createPwaManifest,
-  createPwaServiceWorkerScript,
-  type LanAccessDshPwaAsset,
-  type LanAccessDshPwaBundle,
-  type LanAccessDshPwaProvider,
-} from './modules/pwa/index.js'
-export { applyViewportFitTap, hasViewportFit } from './modules/pwa/pwa-viewport.js'
+export { injectDshWebTransportOwnership } from './index-injection.js'
 export {
   CODINGNS_TUNNEL_DATA_CHANNEL_LABEL,
   FileHostDtlsIdentityStore,

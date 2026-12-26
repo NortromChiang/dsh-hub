@@ -470,22 +470,13 @@ function operationsToPatch(operations: readonly CodingNsSettingsOperation[]): Re
 }
 
 function isAllowedSettingsPath(path: readonly string[]): boolean {
-  if (path.length === 1) return ['controlBaseUrl', 'controlBaseUrls', 'terminalEnhancement', 'workspaceSessionEnhancement', 'fileManagement', 'mobileAccess', 'subscriptionUsage', 'subscriptionReports', 'sessionTranslation', 'gitManagement'].includes(path[0] ?? '')
-  if (path[0] === 'modules') return path.length === 2 && ['lanAccess', 'reverseProxy', 'cliAdapters', 'magpieManagement', 'terminalEnhancement', 'workspaceSessionEnhancement', 'debug', 'gitManagement', 'fileManagement', 'mobileAccess', 'peerHost', 'sessionTranslation', 'workspaceMcp', 'workspaceMcpLanAccess', 'credentials'].includes(path[1] ?? '')
+  if (path.length === 1) return ['controlBaseUrl', 'controlBaseUrls', 'terminalEnhancement', 'workspaceSessionEnhancement', 'fileManagement', 'subscriptionUsage', 'subscriptionReports', 'sessionTranslation', 'gitManagement'].includes(path[0] ?? '')
+  if (path[0] === 'modules') return path.length === 2 && ['lanAccess', 'reverseProxy', 'cliAdapters', 'magpieManagement', 'terminalEnhancement', 'workspaceSessionEnhancement', 'debug', 'gitManagement', 'fileManagement', 'peerHost', 'sessionTranslation', 'workspaceMcp', 'workspaceMcpLanAccess', 'credentials'].includes(path[1] ?? '')
   if (path[0] === 'workspaceSessionEnhancement') {
     return path.length === 2 && [
       'showAdapterLogo', 'showArchivedSessions', 'showWorkspaceHiding', 'hiddenWorkspaceIds',
       'showSubscriptionUsage', 'showQuickPhrases', 'showSkillQuickReference', 'optimizeSessionTitles', 'rememberConversationRightbarRatio',
       'enableSessionDeletion', 'quickPhrases', 'quickPhrasesSeeded',
-    ].includes(path[1] ?? '')
-  }
-  if (path[0] === 'mobileAccess') {
-    return path.length === 2 && [
-      'hideSidebarOnMobile', 'mobileViewportMaxPx',
-      'sidebarGestures', 'sidebarGestureMapping', 'sidebarGestureEdge', 'sidebarGestureDistancePercent',
-      // 旧像素门槛继续放行：已安装的 PWA 可能仍在运行缓存里的旧 bundle，
-      // 直接拒绝会让用户的设置保存报错。写入后由 normalizer 换算成比例。
-      'sidebarGestureThresholdPx',
     ].includes(path[1] ?? '')
   }
   if (path[0] === 'subscriptionUsage') {
@@ -506,9 +497,7 @@ function isAllowedSettingsPath(path: readonly string[]): boolean {
   if (path[0] === 'fileManagement') {
     return path.length === 2 && ['menuEnhancement', 'fileEditor', 'sessionChangedFiles'].includes(path[1] ?? '')
   }
-  // 局域网入口的 PWA 资产设置由「移动端访问增强」卡片写入：非回环页面没有本地设置镜像，
-  // 必须在这里放行 `lanAccessDsh.pwa`，否则手机上的开关会被直接拒绝。
-  return path[0] === 'lanAccessDsh' && path.length === 2 && ['autoStart', 'listenHost', 'listenPort', 'dshPort', 'pwa'].includes(path[1] ?? '')
+  return path[0] === 'lanAccessDsh' && path.length === 2 && ['autoStart', 'listenHost', 'listenPort', 'dshPort'].includes(path[1] ?? '')
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

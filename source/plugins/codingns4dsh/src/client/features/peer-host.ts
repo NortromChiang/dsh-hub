@@ -483,7 +483,7 @@ export function createPeerHostPageTransport(
   }
   const navigationScope = (): HostScope | undefined => {
     const selection = readNativeNavigationStore(uiContext)?.getSnapshot()
-    // 空选择和本机选择都是明确的本机状态；Desktop/PWA 的根地址不表达导航，
+    // 空选择和本机选择都是明确的本机状态；Desktop/Web 的根地址不表达导航，
     // 也不能让旧 URL 覆盖当前会话。新远端会话的 ID 由 pending 作用域补齐。
     if (selection !== undefined) {
       const direct = findScope(selection)

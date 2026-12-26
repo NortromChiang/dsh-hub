@@ -2020,15 +2020,8 @@ const MAGPIE_PAGE_CSS = `
 .codingns-magpie-group-model-picker-option .codingns-magpie-model-name{font-size:${uiFontSize(11)}}
 .codingns-magpie-group-model-picker-option .codingns-magpie-model-meta{font-size:${uiFontSize(11)}}
 .codingns-magpie-group-model-picker-mark{display:grid;place-items:center;flex:0 0 24px;width:24px;height:24px;border-radius:7px;background:color-mix(in srgb,var(--mp-accent) 10%,transparent);color:var(--mp-accent);font-size:${uiFontSize(11)};font-weight:750}
-/* -- Mobile layout --
-   With the sidebar hidden DSH keeps only a floating logo button at the top-left, so the
-   page stops indenting by the whole clearance width: the page fills the viewport, only the
-   header's first row is pushed past the button, and the body, toolbar, and tables start at
-   the left edge. This section must come after every default rule so it overrides the
-   desktop paddings above. */
 .codingns-magpie-page{--mp-topbar-pad-x:16px;--mp-topbar-pad-y:0px;--mp-leading-inset:0px;padding-left:var(--dsh-frame-leading-clearance,0px)}
 .codingns-magpie-topbar{padding-right:var(--mp-topbar-pad-x);padding-left:calc(var(--mp-topbar-pad-x) + var(--mp-leading-inset))}
-html[data-codingns-mobile-sidebar="on"] .codingns-magpie-page{padding-left:0;--mp-leading-inset:max(0px,calc(var(--dsh-frame-leading-clearance,0px) - 20px))}
 /* DSH 0.2.2 narrow-screen drawer mode: the sidebar is an overlay drawer, and DSH pads a
    global panel's top by 48px (minus the window top clearance) so content starts below its
    floating toggle button. Instead of leaving that strip empty, pull the page up into it so

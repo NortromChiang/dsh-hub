@@ -7,7 +7,6 @@ import { cliAdaptersFeature } from './cli-adapters.js'
 import { magpieManagementFeature } from './magpie-management.js'
 import { terminalEnhancementFeature } from './terminal-enhancement.js'
 import { workspaceSessionEnhancementFeature } from './workspace-session-enhancement.js'
-import { mobileAccessFeature } from './mobile-access.js'
 import { debugFeature } from './debug.js'
 import { gitManagementFeature } from '../git-management.js'
 import { fileManagementFeature } from './file-management.js'
@@ -30,7 +29,6 @@ export const CLIENT_FEATURES: readonly CodingNsClientFeatureModule[] = [
   cliAdaptersFeature,
   magpieManagementFeature,
   workspaceSessionEnhancementFeature,
-  mobileAccessFeature,
   terminalEnhancementFeature,
   debugFeature,
   gitManagementFeature,
@@ -65,7 +63,7 @@ export function settingsModules(
   return entries
 }
 
-export { lanAccessFeature, loginProtectionFeature, reverseProxyFeature, cliAdaptersFeature, workspaceSessionEnhancementFeature, mobileAccessFeature, terminalEnhancementFeature, debugFeature, gitManagementFeature, fileManagementFeature, peerHostFeature, workspaceMcpFeature }
+export { lanAccessFeature, loginProtectionFeature, reverseProxyFeature, cliAdaptersFeature, workspaceSessionEnhancementFeature, terminalEnhancementFeature, debugFeature, gitManagementFeature, fileManagementFeature, peerHostFeature, workspaceMcpFeature }
 export { credentialsFeature } from './credentials.js'
 export { magpieManagementFeature } from './magpie-management.js'
 export { subagentCollapsedLineageFeature } from './subagent-collapsed-lineage.js'
@@ -84,7 +82,6 @@ export { ReverseProxyPanel } from './reverse-proxy-panel.js'
 export { CliAdaptersPanel } from './cli-adapters.js'
 export { TerminalEnhancementPanel } from './terminal-enhancement-panel.js'
 export { WorkspaceSessionEnhancementPanel } from './workspace-session-enhancement-panel.js'
-export { MobileAccessPanel } from './mobile-access-panel.js'
 export { SubscriptionUsageSettingsDialog } from './subscription-usage-panel.js'
 export type {
   CodingNsClientFeatureModule,

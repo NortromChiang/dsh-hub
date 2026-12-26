@@ -151,7 +151,7 @@ test('目录缓存按 Host 切换：同一 Host 的会话与工作区切换不�
   })
 })
 
-test('本机选择覆盖残留远端 URL，PWA 与 Desktop 根地址保持相同路由语义', async () => {
+test('本机选择覆盖残留远端 URL，Web 与 Desktop 根地址保持相同路由语义', async () => {
   await withDesktopNavigation(async page => {
     window.location.pathname = `/workspaces/${encodeURIComponent(peerWorkspace())}`
     assert.deepEqual(providers(await page.call('session/modelCatalog')), ['glor'])

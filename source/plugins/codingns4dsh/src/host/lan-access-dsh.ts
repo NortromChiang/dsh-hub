@@ -5,14 +5,13 @@ import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import { homedir } from 'node:os'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import type { CodingNsSettings, LanAccessDshLoginSettings, LanAccessDshPwaSettings, LanAccessDshSettings, LoginProtectionScopes } from '../shared/contracts/config.js'
-import { DEFAULT_CODINGNS_SETTINGS, normalizeLanAccessDshPwaSettings, DEFAULT_LAN_ACCESS_DSH_PWA_SETTINGS } from '../shared/contracts/config.js'
-import type { LanAccessDshConfig, LanAccessDshLoginConfig, LanAccessDshPwaStatus, LanAccessDshSnapshot } from '../shared/contracts/lan-access-dsh.js'
-import { PWA_ASSET_PREFIX, PWA_MANIFEST_PATH, PWA_SERVICE_WORKER_PATH, type LanAccessDshPwaBundle, type LanAccessDshPwaProvider, type PwaPushService, type PwaPushSubscriptionInput } from './modules/pwa/index.js'
+import type { CodingNsSettings, LanAccessDshLoginSettings, LanAccessDshSettings, LoginProtectionScopes } from '../shared/contracts/config.js'
+import { DEFAULT_CODINGNS_SETTINGS } from '../shared/contracts/config.js'
+import type { LanAccessDshConfig, LanAccessDshLoginConfig, LanAccessDshSnapshot } from '../shared/contracts/lan-access-dsh.js'
 import { CodingNsRpcError } from './rpc-table.js'
 import type { DshHostSettingsScope } from '../dsh-capabilities/host/config-forms-adapter.js'
 import { createLoginAttemptContext, LoginAttemptGuard, type LoginAttemptContext } from './login-attempt-guard.js'
-import { hostBrowserText, resolveAcceptLanguageLocale, resolveHostPushLocale, type HostLocale } from './browser-text.js'
+import { hostBrowserText, resolveAcceptLanguageLocale, type HostLocale } from './browser-text.js'
 import { isPeerHostHttpRoute } from '../shared/peer-host-http-routes.js'
 
 export interface LanAccessDshStream {
@@ -202,7 +201,6 @@ export class LanAccessDshProxy {
   /** 当前进程内主动退出的会话；正常会话由签名令牌承载，可跨代理重建复用。 */
   private readonly revokedSessions = new Set<string>()
   private readonly loginAttempts = new LoginAttemptGuard()
-  private pwaProvider: LanAccessDshPwaProvider | null = null
 
   constructor(
     private readonly runtime: LanAccessDshRuntime = createNodeLanAccessDshRuntime(),
@@ -283,24 +281,6 @@ export class LanAccessDshProxy {
     this.loginConfig = config === null ? null : normalizeLoginConfig(config)
     this.loginAttempts.reset()
     if (config === null || !config.enabled) this.revokedSessions.clear()
-  }
-
-  /** 注入 PWA 资产来源；传 null 表示回到“不提供 PWA 资产”的原始行为。 */
-  setPwaProvider(provider: LanAccessDshPwaProvider | null): void {
-    this.pwaProvider = provider
-  }
-
-  /** PWA 资产就绪状态；只描述代理侧能力，不含浏览器状态与凭据。 */
-  pwaStatus(): LanAccessDshPwaStatus {
-    const bundle = this.pwaProvider?.snapshot() ?? null
-    return {
-      listening: this.active?.state === 'listening',
-      manifest: bundle !== null,
-      serviceWorker: bundle?.serviceWorker !== null && bundle?.serviceWorker !== undefined,
-      marker: bundle?.marker ?? null,
-      assetPaths: bundle === null ? [] : [...bundle.assets.keys()],
-      paths: { manifest: PWA_MANIFEST_PATH, serviceWorker: PWA_SERVICE_WORKER_PATH },
-    }
   }
 
   loginSettings(): LanAccessDshLoginSettings {
@@ -399,10 +379,6 @@ export class LanAccessDshProxy {
     // Keep rejecting app-origin requests even after a transport configuration is removed:
     // old app documents may still be executing in a browser after their listener closes.
     if (isCrossOriginLanBrowserRequest(request.headers, request.method, request.path)) return loginResponse(403, 'Cross-origin DSH access is denied.')
-    // PWA 静态资产先于登录判定：它们只包含公开元数据，未登录时也可取；命中时
-    // 直接合成响应，不进入上游转发路径。
-    const pwaResponse = this.authorizePwa(request)
-    if (pwaResponse !== undefined) return pwaResponse
     if (request.path === '/__codingns/captcha' && request.method === 'GET') {
       const captchaId = readQueryParameter(request.query, 'id')
       const svg = !localAddress && config !== null && config.enabled && config.scopes.lan && captchaId !== undefined
@@ -473,9 +449,6 @@ export class LanAccessDshProxy {
       if (token !== undefined && verifySignedSessionToken(token, config, 'lan')) this.revokedSessions.add(token)
       return loginResponse(303, '', { 'Set-Cookie': clearSessionCookie(this.sessionCookieName), Location: '/' })
     }
-    // 浏览器会在页面刷新时独立请求 Web App manifest；它只包含静态元数据，
-    // 不应因为登录保护缺少 Cookie 而产生 401 控制台噪声。
-    if (request.path === '/manifest.webmanifest' && request.method === 'GET') return 'pass'
     const token = readCookie(request.headers.cookie, this.sessionCookieName)
     if (token !== undefined && !this.revokedSessions.has(token) && verifySignedSessionToken(token, config, 'lan')) {
       return this.afterDshLogin(locale, config.username, () =>
@@ -489,19 +462,6 @@ export class LanAccessDshProxy {
     if (request.path !== '/' && !request.path.endsWith('.html')) return loginResponse(401, hostBrowserText(locale, 'login.required'))
     const challenge = this.loginAttempts.requiresCaptcha(loginContext) ? this.loginAttempts.issueCaptcha(loginContext) : undefined
     return loginResponse(200, loginPage(challenge, locale))
-  }
-
-  /**
-   * PWA 白名单：`/manifest.webmanifest`、`/sw.js` 与 `/__codingns/pwa/*`。
-   *
-   * 返回 undefined 表示“不属于 PWA 白名单，或当前未启用”，交回原有登录与转发
-   * 语义；这样关闭增强时行为与改造前完全一致。合成内容只有公开元数据与图标，
-   * 不允许出现任何 Cookie、令牌或宿主路径。
-   */
-  private authorizePwa(request: ParsedLanRequest): Uint8Array | undefined {
-    // manifest 的 description 属于浏览器可见文案，按请求语言选择。
-    const locale = resolveAcceptLanguageLocale(request.headers['accept-language'])
-    return resolveLanAccessDshPwaResponse(request, this.pwaProvider?.snapshot(locale) ?? null)
   }
 
   private afterDshLogin(locale: HostLocale, username: string, next: () => Uint8Array | 'pass', showPage = true): Uint8Array | 'pass' | Promise<Uint8Array | 'pass'> {
@@ -540,7 +500,7 @@ export class LanAccessDshProxy {
  * 票据校验在调用方完成：这里只回答“这条路由是否属于 Host-to-Host 数据面”，
  * 避免把路径判定和签名校验混在一起，也避免把整个 LAN API 变成公开入口。
  */
-export function isPeerHostRouteRequest(request: LanAccessDshPwaRequest): boolean {
+export function isPeerHostRouteRequest(request: LanAccessDshRouteRequest): boolean {
   // WebSocket 只在目标入口鉴权，HTTP 则必须与发送端代理使用同一份规则。
   if (request.path === '/ws' || request.path.startsWith('/ws/')) return request.method.toUpperCase() === 'GET'
   return isPeerHostHttpRoute(request.method, request.path)
@@ -666,73 +626,9 @@ function readJsonBody(body: Uint8Array): Record<string, unknown> | null {
   }
 }
 
-/** PWA 白名单判定所需的请求子集；单独抽出来便于直接单测。 */
-export interface LanAccessDshPwaRequest {
+export interface LanAccessDshRouteRequest {
   readonly method: string
   readonly path: string
-}
-
-/**
- * PWA 静态资产白名单：`/manifest.webmanifest`、`/sw.js` 与 `/__codingns/pwa/*`。
- *
- * 返回 undefined 表示“不属于白名单，或当前未启用”，交回原有登录与转发语义；
- * 这样关闭增强时行为与改造前完全一致。合成内容只有公开元数据与图标，不允许
- * 出现任何 Cookie、令牌或宿主路径。
- */
-export function resolveLanAccessDshPwaResponse(
-  request: LanAccessDshPwaRequest,
-  bundle: LanAccessDshPwaBundle | null,
-): Uint8Array | undefined {
-  const path = request.path
-  const inWhitelist = path === PWA_MANIFEST_PATH || path === PWA_SERVICE_WORKER_PATH || path.startsWith(PWA_ASSET_PREFIX)
-  if (!inWhitelist) return undefined
-  const headOnly = request.method === 'HEAD'
-  if (request.method !== 'GET' && !headOnly) {
-    return synthLanResponse({
-      status: 405,
-      contentType: 'text/plain; charset=utf-8',
-      body: 'Method Not Allowed',
-      headers: { Allow: 'GET, HEAD' },
-    })
-  }
-  if (bundle === null) {
-    // 未启用：manifest 与 SW 保持原有语义（manifest 透传上游、/sw.js 走登录/上游），
-    // 图标路径没有上游对应物，直接 404 以免落到 SPA 兜底。
-    return path.startsWith(PWA_ASSET_PREFIX)
-      ? synthLanResponse({ status: 404, contentType: 'text/plain; charset=utf-8', body: 'Not Found' })
-      : undefined
-  }
-  if (path === PWA_MANIFEST_PATH) {
-    return synthLanResponse({
-      status: 200,
-      contentType: 'application/manifest+json; charset=utf-8',
-      body: bundle.manifest,
-      cacheControl: 'public, max-age=300',
-      headOnly,
-    })
-  }
-  if (path === PWA_SERVICE_WORKER_PATH) {
-    if (bundle.serviceWorker === null) return undefined
-    return synthLanResponse({
-      status: 200,
-      contentType: 'text/javascript; charset=utf-8',
-      body: bundle.serviceWorker,
-      // SW 脚本必须每次回源校验：插件升级后要能立刻安装新版本。
-      cacheControl: 'no-cache',
-      headOnly,
-    })
-  }
-  const asset = bundle.assets.get(path)
-  if (asset === undefined) {
-    return synthLanResponse({ status: 404, contentType: 'text/plain; charset=utf-8', body: 'Not Found' })
-  }
-  return synthLanResponse({
-    status: 200,
-    contentType: asset.contentType,
-    body: asset.body,
-    cacheControl: asset.cacheControl,
-    headOnly,
-  })
 }
 
 function isLoopbackSocket(socket: LanAccessDshStream): boolean {
@@ -918,7 +814,7 @@ function loginPage(captcha: { readonly id: string } | undefined, locale: HostLoc
   // 视觉规则直接复用 codingns4dsh-h5/styles.css 的 Cyber 登录区，只把 Connect
   // 账号字段替换成本地用户名/密码；不能依赖外部 CSS，避免局域网入口离线时失效。
   // 与主页面使用相同的状态栏模式，登录前后都由系统保留顶部空间。
-  return `<!doctype html><html lang="${locale === 'zh' ? 'zh-CN' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0a0f1d"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><link rel="apple-touch-icon" sizes="180x180" href="/__codingns/pwa/apple-touch-icon.png"><title>${escapeHtml(hostBrowserText(locale, 'login.documentTitle'))}</title><style>
+  return `<!doctype html><html lang="${locale === 'zh' ? 'zh-CN' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0a0f1d"><title>${escapeHtml(hostBrowserText(locale, 'login.documentTitle'))}</title><style>
 :root{font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;color:#f1f5f9;background:#0a0f1d}*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0}body{overflow:hidden}.cyber-login-page{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;overflow:hidden;background:radial-gradient(ellipse at center,#0f172a 0%,#0a0f1d 100%);color:#f1f5f9}.cyber-login-page:before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(59,130,246,.08) 1px,transparent 1px),linear-gradient(90deg,rgba(59,130,246,.08) 1px,transparent 1px);background-size:50px 50px;transform:perspective(500px) rotateX(60deg);transform-origin:center top}.cyber-login-page:after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,.15) 2px,rgba(0,0,0,.15) 4px)}.cyber-login-container{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:30px;width:min(440px,calc(100% - 32px));padding:calc(24px + env(safe-area-inset-top,0px)) calc(24px + env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) calc(24px + env(safe-area-inset-left,0px))}.cyber-login-content{display:flex;flex-direction:column;align-items:center;gap:28px;width:100%}.cyber-brand{display:flex;flex-direction:column;align-items:center;gap:13px;text-align:center}.cyber-logo{display:grid;place-items:center;width:80px;height:80px;border:1px solid rgba(59,130,246,.48);border-radius:22px;color:#60a5fa;font-size:19px;font-weight:700;letter-spacing:2px;box-shadow:0 0 25px rgba(0,212,255,.35),inset 0 0 22px rgba(59,130,246,.18);transform:rotate(30deg)}.cyber-logo span{transform:rotate(-30deg)}.cyber-brand-title{margin:0;color:#f1f5f9;font-size:28px;font-weight:700;letter-spacing:4px}.cyber-brand-subtitle{margin:0;color:#94a3b8;font-size:12px;letter-spacing:1.5px}.cyber-card{width:100%;padding:30px;border:1px solid rgba(59,130,246,.28);border-radius:12px;background:rgba(30,41,59,.78);backdrop-filter:blur(10px);box-shadow:0 8px 32px rgba(0,0,0,.4),0 0 0 1px rgba(59,130,246,.28)}.cyber-card-header{display:flex;align-items:center;gap:12px;margin-bottom:22px}.cyber-line{flex:1;height:1px;background:linear-gradient(90deg,transparent,rgba(59,130,246,.48),transparent)}.cyber-card-label{color:#94a3b8;font-size:11px;font-weight:600;letter-spacing:3px;white-space:nowrap}.cyber-form{display:flex;flex-direction:column;gap:18px}.cyber-connect-hint{margin:0;color:#94a3b8;font-size:12px;line-height:1.7}.cyber-field{position:relative;padding:12px 16px;border:1px solid rgba(59,130,246,.28);border-radius:8px;background:rgba(15,23,42,.68)}.cyber-field-label{display:flex;align-items:center;gap:8px;margin-bottom:8px;color:#94a3b8;font-size:11px;letter-spacing:1px}.cyber-field-icon{color:#60a5fa}.cyber-input{width:100%;padding:0;border:0;outline:0;background:transparent;color:#f1f5f9;font:14px var(--font-mono)}.cyber-input::placeholder{color:#94a3b8;opacity:.55}.cyber-captcha{display:flex;align-items:center;gap:12px}.cyber-captcha img{display:block;flex:0 0 140px;width:140px;height:52px;border:1px solid rgba(59,130,246,.28);border-radius:7px}.cyber-captcha .cyber-input{flex:1;min-width:0;width:auto;padding:12px;border:1px solid rgba(59,130,246,.28);border-radius:8px;background:rgba(15,23,42,.68)}.cyber-submit{position:relative;width:100%;min-height:48px;margin-top:4px;padding:14px 24px;overflow:hidden;border:0;border-radius:8px;background:linear-gradient(135deg,#3b82f6,#06b6d4);color:white;font:600 13px var(--font-mono);letter-spacing:2px;cursor:pointer;box-shadow:0 0 18px rgba(59,130,246,.32)}.cyber-submit:hover{filter:brightness(1.12)}.cyber-submit:active{transform:translateY(1px)}.cyber-submit:disabled{cursor:wait;opacity:.6}.cyber-submit-text{position:relative;display:flex;align-items:center;justify-content:center;gap:8px}.cyber-status{display:flex;align-items:center;gap:8px;margin:0;padding:10px 12px;border:1px solid rgba(239,68,68,.25);border-radius:6px;background:rgba(239,68,68,.1);color:#fca5a5;font-size:12px;line-height:1.5}.cyber-footer{margin-top:2px}.cyber-divider{display:flex;align-items:center;gap:12px;margin-bottom:14px}.cyber-divider-line{flex:1;height:1px;background:linear-gradient(90deg,transparent,rgba(59,130,246,.48),transparent)}.cyber-divider-text{color:#64748b;font-size:10px;letter-spacing:2px}.cyber-version{display:flex;align-items:center;gap:12px;color:#64748b;font-size:10px;letter-spacing:2px;opacity:.65}@media(prefers-color-scheme:light){.cyber-login-page{color:#0f172a;background:radial-gradient(ellipse at center,#f8fafc 0%,#eef4fb 100%)}.cyber-card{background:rgba(255,255,255,.86);box-shadow:0 8px 28px rgba(15,23,42,.12),0 0 0 1px rgba(37,99,235,.13)}.cyber-brand-title{color:#0f172a}.cyber-input{color:#0f172a}.cyber-connect-hint,.cyber-field-label,.cyber-card-label{color:#64748b}.cyber-field{background:rgba(241,245,249,.86)}}@media(max-width:520px){.cyber-login-container{width:100%;padding:calc(20px + env(safe-area-inset-top,0px)) calc(16px + env(safe-area-inset-right,0px)) calc(20px + env(safe-area-inset-bottom,0px)) calc(16px + env(safe-area-inset-left,0px))}.cyber-card{padding:24px 20px}.cyber-brand-subtitle{font-size:10px;letter-spacing:1px}}
 </style></head><body><main class="cyber-login-page"><div class="cyber-login-container"><div class="cyber-login-content"><div class="cyber-brand"><div class="cyber-logo"><span>DSH</span></div><h1 class="cyber-brand-title">DSH Web</h1><p class="cyber-brand-subtitle">LOCAL SECURE DSH ENVIRONMENT</p></div><div class="cyber-card"><form class="cyber-form" method="post" action="/__codingns/login"><div class="cyber-card-header"><div class="cyber-line"></div><span class="cyber-card-label">LOCAL ACCESS</span><div class="cyber-line"></div></div><p class="cyber-connect-hint">${escapeHtml(hostBrowserText(locale, 'login.description'))}</p><div class="cyber-field"><label class="cyber-field-label" for="login-username"><span class="cyber-field-icon" aria-hidden="true">⌁</span>${escapeHtml(hostBrowserText(locale, 'login.username'))}</label><input class="cyber-input" id="login-username" name="username" autocomplete="username" placeholder="${escapeHtml(hostBrowserText(locale, 'login.usernamePlaceholder'))}" required></div><div class="cyber-field"><label class="cyber-field-label" for="login-password"><span class="cyber-field-icon" aria-hidden="true">⚷</span>${escapeHtml(hostBrowserText(locale, 'login.password'))}</label><input class="cyber-input" id="login-password" name="password" type="password" autocomplete="current-password" placeholder="${escapeHtml(hostBrowserText(locale, 'login.passwordPlaceholder'))}" required></div>${captchaFields}<button class="cyber-submit" type="submit"><span class="cyber-submit-text"><span aria-hidden="true">➤</span>${escapeHtml(hostBrowserText(locale, 'login.submit'))}</span></button><div class="cyber-footer"><div class="cyber-divider"><span class="cyber-divider-line"></span><span class="cyber-divider-text">CODINGNS</span><span class="cyber-divider-line"></span></div></div></form></div></div><div class="cyber-version"><span>CODINGNS4DSH</span><span>|</span><span>LOCAL AUTH READY</span></div></div></main></body></html>`
 }
@@ -1223,23 +1119,11 @@ export function normalizeLanAccessDshConfig(value: Partial<LanAccessDshConfig>, 
   }
 }
 
-export interface LanAccessDshRpcOptions {
-  /** 推送服务；未提供时 `pwa/push/*` 返回可解释的不可用错误。 */
-  readonly push?: PwaPushService
-  /** 推送通知语言；缺省 `zh`。Host 侧主动推送没有浏览器请求上下文，只能读持久化偏好。 */
-  readonly resolveLocale?: () => HostLocale
-}
-
 export function createLanAccessDshRpcHandler(
   proxy: LanAccessDshProxy,
   settings?: DshHostSettingsScope<CodingNsSettings>,
   loginStore: LanAccessDshLoginStore = new FileLanAccessDshLoginStore(),
-  options: LanAccessDshRpcOptions = {},
 ): (action: string, payload: unknown) => unknown | Promise<unknown> {
-  const requirePush = (): PwaPushService => {
-    if (options.push === undefined) throw new CodingNsRpcError('CODINGNS_PWA_PUSH_UNAVAILABLE', '推送服务未启用')
-    return options.push
-  }
   return async (action, payload) => {
     switch (action) {
       case 'addresses':
@@ -1252,44 +1136,12 @@ export function createLanAccessDshRpcHandler(
         return settings?.get().lanAccessDsh ?? defaultLanAccessDshSettings()
       case 'settings/set': {
         if (settings === undefined) throw new CodingNsRpcError('CODINGNS_SETTINGS_UNAVAILABLE', 'Codingns4DSH 设置服务不可用')
-        const next = parseLanAccessDshSettings(payload, proxy.listenHosts(), settings.get().lanAccessDsh.pwa)
+        const next = parseLanAccessDshSettings(payload, proxy.listenHosts())
         await settings.update({ lanAccessDsh: next })
         return settings.get().lanAccessDsh
       }
       case 'login/get':
         return proxy.loginSettings()
-      case 'pwa/status':
-        return proxy.pwaStatus()
-      case 'pwa/vapid': {
-        const push = requirePush()
-        return { available: true, publicKey: (await push.vapidKeys()).publicKey }
-      }
-      case 'pwa/push/status': {
-        if (options.push === undefined) return { available: false, subscriptions: 0 }
-        const subscriptions = await options.push.listSubscriptions()
-        return { available: true, subscriptions: subscriptions.length }
-      }
-      case 'pwa/push/subscribe': {
-        const push = requirePush()
-        const input = parsePushSubscribePayload(payload)
-        const record = await push.subscribe(input, readPushLabel(payload))
-        return { endpoint: record.endpoint, createdAt: record.createdAt, subscriptions: (await push.listSubscriptions()).length }
-      }
-      case 'pwa/push/unsubscribe': {
-        const push = requirePush()
-        const endpoint = readPushEndpoint(payload)
-        return { removed: await push.unsubscribe(endpoint) }
-      }
-      case 'pwa/push/test': {
-        const push = requirePush()
-        const locale = options.resolveLocale?.() ?? 'zh'
-        const summary = await push.sendToAll({
-          title: hostBrowserText(locale, 'push.testTitle'),
-          body: hostBrowserText(locale, 'push.testBody'),
-          tag: 'codingns4dsh-test',
-        })
-        return summary
-      }
       case 'login/set': {
         const current = await loginStore.read()
         const next = parseLoginSettings(payload, current)
@@ -1346,7 +1198,7 @@ function parseLoginSessionRefreshPayload(value: unknown): { token: string; scope
 }
 
 function defaultLanAccessDshSettings(): LanAccessDshSettings {
-  return { ...DEFAULT_CODINGNS_SETTINGS.lanAccessDsh, pwa: { ...DEFAULT_LAN_ACCESS_DSH_PWA_SETTINGS } }
+  return { ...DEFAULT_CODINGNS_SETTINGS.lanAccessDsh }
 }
 
 function parseLoginSettings(value: unknown, current: LanAccessDshLoginRecord | null): LanAccessDshLoginRecord | null {
@@ -1456,41 +1308,11 @@ function parseLoginScopes(value: unknown): LoginProtectionScopes {
   return { lan: input.lan, relay: input.relay }
 }
 function isNodeError(error: unknown, code: string): boolean { return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === code }
-/** 推送订阅只接受 endpoint + 两个密钥，其余字段忽略；非法输入给出稳定错误码。 */
-function parsePushSubscribePayload(value: unknown): PwaPushSubscriptionInput {
-  if (!isRecord(value)) throw new CodingNsRpcError('CODINGNS_PWA_PUSH_INVALID', '推送订阅参数无效')
-  const keys = value.keys
-  if (typeof value.endpoint !== 'string' || !isRecord(keys) || typeof keys.p256dh !== 'string' || typeof keys.auth !== 'string') {
-    throw new CodingNsRpcError('CODINGNS_PWA_PUSH_INVALID', '推送订阅参数无效')
-  }
-  return { endpoint: value.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } }
-}
-
-function readPushLabel(value: unknown): string {
-  if (!isRecord(value)) return ''
-  return typeof value.label === 'string' ? value.label : ''
-}
-
-function readPushEndpoint(value: unknown): string {
-  if (!isRecord(value) || typeof value.endpoint !== 'string' || value.endpoint === '') {
-    throw new CodingNsRpcError('CODINGNS_PWA_PUSH_INVALID', '推送订阅 endpoint 无效')
-  }
-  return value.endpoint
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
 
-/**
- * 解析监听映射设置。
- *
- * PWA 设置已经移到「移动端访问增强」卡片，它的写入走设置 RPC 的 `lanAccessDsh.pwa` 路径；
- * 这里在请求未携带 `pwa` 时沿用当前值，避免用户在局域网卡片里只改监听端口就把手机端
- * 资产配置重置成默认档位。显式传入 `pwa` 时仍然走归一化。
- */
 function parseLanAccessDshSettings(
   value: unknown,
   allowedListenHosts: readonly string[],
-  currentPwa: LanAccessDshPwaSettings | null = null,
 ): LanAccessDshSettings {
   if (!value || typeof value !== 'object') throw new LanAccessDshError('LAN_ACCESS_DSH_INVALID', '局域网访问 DSH 设置必须是对象')
   const input = value as Record<string, unknown>
@@ -1499,15 +1321,7 @@ function parseLanAccessDshSettings(
   const listenPort = requirePort(input.listenPort, 'listenPort', true)
   const dshPort = requirePort(input.dshPort, 'dshPort', true)
   if (!new Set(allowedListenHosts).has(listenHost)) throw new LanAccessDshError('LAN_ACCESS_DSH_INVALID', '监听地址必须来自本机网卡或 0.0.0.0')
-  const pwa = input.pwa === undefined && currentPwa !== null
-    ? currentPwa
-    : parseLanAccessDshPwaSettings(input.pwa)
-  return { autoStart: input.autoStart, listenHost, listenPort, dshPort, pwa }
-}
-
-/** PWA 档位走归一化而非严格校验：非法值收敛到保守默认，避免设置页写不进去。 */
-function parseLanAccessDshPwaSettings(value: unknown): LanAccessDshPwaSettings {
-  return normalizeLanAccessDshPwaSettings(value)
+  return { autoStart: input.autoStart, listenHost, listenPort, dshPort }
 }
 
 function parseStartPayload(value: unknown): Partial<LanAccessDshConfig> {

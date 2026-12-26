@@ -29,8 +29,6 @@ export interface CodingNsSettings {
   workspaceSessionEnhancement: WorkspaceSessionEnhancementSettings
   /** DSH 文件管理侧栏的独立增强选项。 */
   fileManagement: FileManagementSettings
-  /** 手机/平板窄屏访问时的界面增强选项。 */
-  mobileAccess: MobileAccessSettings
   /** 用量查询设置：超时控制单次网络查询，间隔控制自动刷新。 */
   subscriptionUsage: SubscriptionUsageSettings
   /** 订阅用量页面的显示选项；存在 Host，刷新页面或换设备后都保持一致。 */
@@ -218,107 +216,6 @@ export interface WorkspaceSessionEnhancementSettings {
   quickPhrases: QuickPhrase[]
   /** 内置快捷会话是否已经完成首次初始化；仅用于兼容旧配置。 */
   quickPhrasesSeeded: boolean
-  /**
-   * 旧版本曾把手势设置写在这里。保留可选字段只用于读取旧配置，新的设置一律写入
-   * `mobileAccess`，避免升级后把用户主动关闭的手势重新打开。
-   */
-  sidebarGestures?: boolean
-  sidebarGestureMapping?: SidebarGestureMapping
-  sidebarGestureEdge?: SidebarGestureEdgeMode
-  /** 已废弃的像素门槛；只在归一化时用于推导比例，新配置一律写入 `sidebarGestureDistancePercent`。 */
-  sidebarGestureThresholdPx?: number
-}
-
-/** 移动端侧栏横滑设置。 */
-export interface SidebarGestureSettings {
-  /** 是否在触摸设备上启用横滑开合左右侧栏。 */
-  sidebarGestures: boolean
-  /** 手势方向映射：右滑/左滑分别对应哪一侧栏。 */
-  sidebarGestureMapping: SidebarGestureMapping
-  /** 手势起手区域：是否允许贴上系统边缘热区。 */
-  sidebarGestureEdge: SidebarGestureEdgeMode
-  /**
-   * 触发手势所需的水平位移占视口宽度的百分比。
-   *
-   * 用比例而不是像素：同一个像素值在 360px 手机与 1024px 平板上的手势占比相差
-   * 近三倍，只有比例才能让「灵敏度」这个设置在各类设备上表达同一件事。
-   *
-   * 该值只约束**距离通道**；位移不足时仍可由甩动通道（快速轻甩）触发。
-   */
-  sidebarGestureDistancePercent: number
-}
-
-/** 横滑手势的方向映射。 */
-export type SidebarGestureMapping = 'swipe-inward' | 'swap'
-
-/** 横滑手势的起手区域。 */
-export type SidebarGestureEdgeMode = 'avoid' | 'edge'
-
-export const SIDEBAR_GESTURE_DISTANCE_PERCENT_LIMITS = { min: 15, max: 80 } as const
-/**
- * 默认 25%：配合甩动通道，实测有意手势成功率 100%、误触率 0%。
- *
- * 旧默认 40% 与「距离与速度同时达标」的组合让正常滑动被系统性误杀（实测成功率仅 30%），
- * 用户需要重复滑动才能呼出侧栏。
- */
-export const DEFAULT_SIDEBAR_GESTURE_DISTANCE_PERCENT = 25
-/**
- * 旧像素门槛换算成比例时使用的参考视口宽度。
- *
- * 旧实现的有效阈值是 `max(像素值, 视口宽度 × 40%)`，像素值只有超过该下限才生效。
- * 取常见手机宽度 390px 作为换算基准，并保证结果不低于新的默认值，让「没生效过的旧值」
- * 迁移后直接落到新默认值，从而真正获得本次灵敏度修复。
- */
-export const SIDEBAR_GESTURE_LEGACY_THRESHOLD_PX_REFERENCE_WIDTH = 390
-
-export const DEFAULT_SIDEBAR_GESTURE_SETTINGS: SidebarGestureSettings = {
-  sidebarGestures: true,
-  sidebarGestureMapping: 'swipe-inward',
-  sidebarGestureEdge: 'avoid',
-  sidebarGestureDistancePercent: DEFAULT_SIDEBAR_GESTURE_DISTANCE_PERCENT,
-}
-
-/** 手势设置的归一化输入；保留旧版本写入的像素门槛用于一次性迁移。 */
-export type SidebarGestureSettingsInput = Partial<SidebarGestureSettings> & {
-  /** 已废弃的像素门槛；只用于推导比例，不再被写回。 */
-  sidebarGestureThresholdPx?: number
-}
-
-/** 归一化手势设置：缺省回填、越界收敛，非法枚举回落到默认值。 */
-export function normalizeSidebarGestureSettings(
-  value: SidebarGestureSettingsInput | undefined,
-): SidebarGestureSettings {
-  const record = typeof value === 'object' && value !== null ? value as Record<string, unknown> : {}
-  const percent = record.sidebarGestureDistancePercent === undefined
-    ? legacyThresholdPxToPercent(record.sidebarGestureThresholdPx)
-    : record.sidebarGestureDistancePercent
-  return {
-    // 移动端访问增强默认提供横滑入口；桌面端控制器仍会按触摸能力和视口门禁不挂监听。
-    sidebarGestures: record.sidebarGestures === undefined
-      ? DEFAULT_SIDEBAR_GESTURE_SETTINGS.sidebarGestures
-      : record.sidebarGestures === true,
-    sidebarGestureMapping: record.sidebarGestureMapping === 'swap' ? 'swap' : 'swipe-inward',
-    sidebarGestureEdge: record.sidebarGestureEdge === 'edge' ? 'edge' : 'avoid',
-    sidebarGestureDistancePercent: clampSettingsInteger(
-      percent,
-      SIDEBAR_GESTURE_DISTANCE_PERCENT_LIMITS,
-      DEFAULT_SIDEBAR_GESTURE_DISTANCE_PERCENT,
-    ),
-  }
-}
-
-/**
- * 把已废弃的像素门槛换算成视口百分比。
- *
- * 换算结果不低于当前默认值：旧像素值在绝大多数移动视口上本来就低于
- * `视口宽度 × 40%`，属于「从未生效」的设置，用户实际上一直在用默认手感。
- * 让它们落到新默认值，才能获得本次灵敏度修复；只有确实高于下限的旧值
- * 才保留其「更严格」的意图。
- */
-function legacyThresholdPxToPercent(value: unknown): number | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined
-  const percent = Math.round(value / SIDEBAR_GESTURE_LEGACY_THRESHOLD_PX_REFERENCE_WIDTH * 100)
-  return Math.max(DEFAULT_SIDEBAR_GESTURE_DISTANCE_PERCENT, percent)
 }
 
 /** 文件管理增强的独立能力开关。 */
@@ -335,71 +232,6 @@ export const DEFAULT_FILE_MANAGEMENT_SETTINGS: FileManagementSettings = {
   menuEnhancement: true,
   fileEditor: true,
   sessionChangedFiles: true,
-}
-
-/** 移动端访问增强的独立能力开关；全部只作用于浏览器侧界面。 */
-export interface MobileAccessSettings {
-  /** 已废弃：保留字段以读取旧配置；当前布局由 DSH 原生移动端实现负责。 */
-  hideSidebarOnMobile: boolean
-  /** 已废弃：保留字段以读取旧配置；当前设置弹窗由 DSH 原生移动端实现负责。 */
-  optimizeSettingsOnMobile: boolean
-  /** 判定“移动端/窄屏”的视口宽度上限（像素）。 */
-  mobileViewportMaxPx: number
-  /** 移动端触摸设备上是否启用横滑开合左右侧栏。 */
-  sidebarGestures: boolean
-  /** 手势方向映射：右滑/左滑分别对应哪一侧栏。 */
-  sidebarGestureMapping: SidebarGestureMapping
-  /** 手势起手区域：是否允许贴上系统边缘热区。 */
-  sidebarGestureEdge: SidebarGestureEdgeMode
-  /** 触发手势所需的水平位移占视口宽度的百分比（15–80，默认 25）。 */
-  sidebarGestureDistancePercent: number
-}
-
-export const MOBILE_VIEWPORT_MAX_PX_LIMITS = { min: 480, max: 1280 } as const
-export const DEFAULT_MOBILE_VIEWPORT_MAX_PX = 1024
-
-export const DEFAULT_MOBILE_ACCESS_SETTINGS: MobileAccessSettings = {
-  // Legacy layout switches remain in the schema for old profiles but are disabled permanently.
-  hideSidebarOnMobile: false,
-  optimizeSettingsOnMobile: false,
-  mobileViewportMaxPx: DEFAULT_MOBILE_VIEWPORT_MAX_PX,
-  ...DEFAULT_SIDEBAR_GESTURE_SETTINGS,
-}
-
-/**
- * 归一化移动端访问设置：缺省回填默认值，越界值收敛到允许范围。
- * 第二个参数只用于读取旧版本写在 workspaceSessionEnhancement 下的手势设置。
- */
-export function normalizeMobileAccessSettings(value: unknown, legacyGestureValue?: unknown): MobileAccessSettings {
-  const record = typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
-  const legacy = typeof legacyGestureValue === 'object' && legacyGestureValue !== null && !Array.isArray(legacyGestureValue)
-    ? legacyGestureValue as Record<string, unknown>
-    : {}
-  const gestureValue = (key: string): unknown => record[key] ?? legacy[key]
-  const gesture: SidebarGestureSettingsInput = {}
-  const sidebarGestures = gestureValue('sidebarGestures')
-  const sidebarGestureMapping = gestureValue('sidebarGestureMapping')
-  const sidebarGestureEdge = gestureValue('sidebarGestureEdge')
-  const sidebarGestureDistancePercent = gestureValue('sidebarGestureDistancePercent')
-  const sidebarGestureThresholdPx = gestureValue('sidebarGestureThresholdPx')
-  if (sidebarGestures !== undefined) gesture.sidebarGestures = sidebarGestures as boolean
-  if (sidebarGestureMapping !== undefined) gesture.sidebarGestureMapping = sidebarGestureMapping as SidebarGestureMapping
-  if (sidebarGestureEdge !== undefined) gesture.sidebarGestureEdge = sidebarGestureEdge as SidebarGestureEdgeMode
-  if (sidebarGestureDistancePercent !== undefined) gesture.sidebarGestureDistancePercent = sidebarGestureDistancePercent as number
-  // 旧像素门槛只在没有新比例值时参与换算，避免把已经迁移过的配置再次改写。
-  if (sidebarGestureDistancePercent === undefined && sidebarGestureThresholdPx !== undefined) {
-    gesture.sidebarGestureThresholdPx = sidebarGestureThresholdPx as number
-  }
-  return {
-    hideSidebarOnMobile: false,
-    optimizeSettingsOnMobile: false,
-    mobileViewportMaxPx: clampSettingsInteger(
-      record.mobileViewportMaxPx,
-      MOBILE_VIEWPORT_MAX_PX_LIMITS,
-      DEFAULT_MOBILE_ACCESS_SETTINGS.mobileViewportMaxPx,
-    ),
-    ...normalizeSidebarGestureSettings(gesture),
-  }
 }
 
 /** 可复用的快捷会话文本。 */
@@ -422,40 +254,6 @@ export interface LanAccessDshSettings {
   listenHost: string
   listenPort: number
   dshPort: number
-  /** PWA 资产与安装引导；只在局域网入口生效，不影响本机与中继入口。 */
-  pwa: LanAccessDshPwaSettings
-}
-
-/** 局域网入口的 PWA 增强档位。 */
-export interface LanAccessDshPwaSettings {
-  /** 是否由代理提供 manifest、图标等静态资产与启动页元数据。 */
-  enabled: boolean
-  /** 是否合成 `/sw.js` 并在安全上下文里注册；默认关闭，避免驻留。 */
-  serviceWorker: boolean
-  /** 是否注入安装引导（Android 提示按钮 / iOS 指引）。 */
-  installPrompt: boolean
-  /** 通知档位；`push` 需要 Host 侧 VAPID 就绪。 */
-  notifications: LanAccessDshNotificationMode
-}
-
-export type LanAccessDshNotificationMode = 'off' | 'local' | 'push'
-
-export const DEFAULT_LAN_ACCESS_DSH_PWA_SETTINGS: LanAccessDshPwaSettings = {
-  enabled: true,
-  serviceWorker: false,
-  installPrompt: true,
-  notifications: 'off',
-}
-
-/** 归一化 PWA 设置：缺省回填默认值，非法枚举回落到最保守档位。 */
-export function normalizeLanAccessDshPwaSettings(value: unknown): LanAccessDshPwaSettings {
-  const record = typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
-  return {
-    enabled: record.enabled === undefined ? DEFAULT_LAN_ACCESS_DSH_PWA_SETTINGS.enabled : record.enabled === true,
-    serviceWorker: record.serviceWorker === true,
-    installPrompt: record.installPrompt === undefined ? DEFAULT_LAN_ACCESS_DSH_PWA_SETTINGS.installPrompt : record.installPrompt === true,
-    notifications: record.notifications === 'local' || record.notifications === 'push' ? record.notifications : 'off',
-  }
 }
 
 export interface LoginProtectionScopes {
@@ -493,7 +291,6 @@ export const CODINGNS_LAN_ACCESS_DSH_FIELD = 'lanAccessDsh'
 export const CODINGNS_TERMINAL_ENHANCEMENT_FIELD = 'terminalEnhancement'
 export const CODINGNS_WORKSPACE_SESSION_ENHANCEMENT_FIELD = 'workspaceSessionEnhancement'
 export const CODINGNS_FILE_MANAGEMENT_FIELD = 'fileManagement'
-export const CODINGNS_MOBILE_ACCESS_FIELD = 'mobileAccess'
 export const CODINGNS_SUBSCRIPTION_USAGE_FIELD = 'subscriptionUsage'
 export const CODINGNS_SUBSCRIPTION_REPORTS_FIELD = 'subscriptionReports'
 export const CODINGNS_SESSION_TRANSLATION_FIELD = 'sessionTranslation'
@@ -548,7 +345,6 @@ export const DEFAULT_CODINGNS_SETTINGS: CodingNsSettings = {
   terminalEnhancement: DEFAULT_TERMINAL_ENHANCEMENT_SETTINGS,
   workspaceSessionEnhancement: DEFAULT_WORKSPACE_SESSION_ENHANCEMENT_SETTINGS,
   fileManagement: DEFAULT_FILE_MANAGEMENT_SETTINGS,
-  mobileAccess: DEFAULT_MOBILE_ACCESS_SETTINGS,
   subscriptionUsage: DEFAULT_SUBSCRIPTION_USAGE_SETTINGS,
   subscriptionReports: DEFAULT_SUBSCRIPTION_REPORT_SETTINGS,
   lanAccessDsh: {
@@ -556,7 +352,6 @@ export const DEFAULT_CODINGNS_SETTINGS: CodingNsSettings = {
     listenHost: '127.0.0.1',
     listenPort: 13080,
     dshPort: 0,
-    pwa: DEFAULT_LAN_ACCESS_DSH_PWA_SETTINGS,
   },
 }
 

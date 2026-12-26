@@ -45,7 +45,6 @@ export type DshCapabilityId =
   | 'agent-team.external-lead'
   | 'client.boot-graph'
   | 'web.index-inject'
-  | 'web.index-tap'
   | 'layout.columns'
   | 'sidebar.right.expand'
   | 'peer-host.store'

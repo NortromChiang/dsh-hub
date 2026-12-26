@@ -270,13 +270,6 @@ function addDsh020HostRoutes(add: CapabilityRouteAdder, supportedDsh: string): v
     detect: (ctx) => typeof read(ctx, 'on') === 'function' && read(ctx, 'webServer') !== undefined,
     create: (ctx) => ({ events: read(ctx, 'on'), webServer: read(ctx, 'webServer') }),
   })
-  add({
-    id: 'index-tap-020', capability: 'web.index-tap', supportedDsh, runtime: 'host', priority: 30,
-    status: 'supported', introducedIn: '0.2.0-rc.1',
-    // raw HTML 变换是逃生口：只有确认存在 tapIndex 才允许注册。
-    detect: (ctx) => typeof read(ctx, 'webServer.tapIndex') === 'function',
-    create: (ctx) => read(ctx, 'webServer'),
-  })
 }
 
 /** DSH 0.2 Client 结构化能力；图标和 UI 服务允许由新旧导出共同提供。 */

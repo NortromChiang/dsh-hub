@@ -1,7 +1,7 @@
 import type { DshHostSettingsProvider } from '../dsh-capabilities/host/config-forms-adapter.js'
 
 /**
- * Host 侧浏览器可见文案（局域网登录页、PWA manifest 与推送通知）。
+ * Host 侧浏览器可见文案（局域网登录和会话状态）。
  *
  * Host 没有 DSH Client 的 locale 运行时，因此这里提供最小的语言选择与词典：
  * - 由浏览器请求触发的页面按 `Accept-Language` 选择；
@@ -26,13 +26,6 @@ export type HostBrowserTextKey =
   | 'login.badCredentials'
   | 'login.hostUnavailable'
   | 'login.headerTooLarge'
-  | 'manifest.description'
-  | 'push.turnEndTitle'
-  | 'push.turnEndBody'
-  | 'push.waitingTitle'
-  | 'push.waitingBody'
-  | 'push.testTitle'
-  | 'push.testBody'
   | 'compact.completed'
   | 'compact.unchanged'
   | 'compact.empty'
@@ -61,13 +54,6 @@ const TEXT: Record<HostLocale, Record<HostBrowserTextKey, string>> = {
     'login.badCredentials': 'Incorrect username or password.',
     'login.hostUnavailable': 'DSH could not complete sign-in. Please try again shortly.',
     'login.headerTooLarge': 'Request headers too large',
-    'manifest.description': 'DeepSeek Harness Web app (Codingns4DSH LAN entry)',
-    'push.turnEndTitle': 'DSH session finished',
-    'push.turnEndBody': 'Session {sessionId} finished its current turn.',
-    'push.waitingTitle': 'DSH is waiting for your input',
-    'push.waitingBody': 'Session {sessionId} is waiting for confirmation or an answer.',
-    'push.testTitle': 'DSH test notification',
-    'push.testBody': 'If you can see this notification, the push pipeline works.',
     'compact.completed': '{agent}: native context compacted.',
     'compact.unchanged': '{agent}: no context was compacted.',
     'compact.empty': '{agent}: there is no provider conversation to compact yet. Send a message first.',
@@ -97,13 +83,6 @@ const TEXT: Record<HostLocale, Record<HostBrowserTextKey, string>> = {
     'login.badCredentials': '用户名或密码错误',
     'login.hostUnavailable': 'DSH 暂时无法完成登录，请稍后重试。',
     'login.headerTooLarge': '请求头过大',
-    'manifest.description': 'DeepSeek Harness Web 应用（Codingns4DSH 局域网入口）',
-    'push.turnEndTitle': 'DSH 会话已完成',
-    'push.turnEndBody': '会话 {sessionId} 已完成当前轮次。',
-    'push.waitingTitle': 'DSH 等待你的输入',
-    'push.waitingBody': '会话 {sessionId} 正在等待确认或回答。',
-    'push.testTitle': 'DSH 测试通知',
-    'push.testBody': '如果你看到这条通知，推送链路已经打通。',
     'compact.completed': '{agent}：原生上下文已压缩。',
     'compact.unchanged': '{agent}：本次未压缩上下文。',
     'compact.empty': '{agent}：尚无可压缩的原生会话，请先发送消息。',

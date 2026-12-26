@@ -9,7 +9,6 @@ import {
   CLIENT_FEATURES,
   debugFeature,
   lanAccessFeature,
-  mobileAccessFeature,
   magpieManagementFeature,
   reverseProxyFeature,
   sessionTranslationFeature,
@@ -415,7 +414,7 @@ test('远程设置 RPC 返回版本并只允许修改 Codingns4DSH 字段', asyn
   )
 })
 
-test('移动端访问增强的设置路径与模块开关可通过 RPC 写入', async () => {
+test('旧移动入口不能再经设置 RPC 恢复，独立的工作区服务保持可用', async () => {
   let received: unknown
   const handler = createCodingNsSettingsRpcHandler({
     writable: true,
@@ -424,69 +423,13 @@ test('移动端访问增强的设置路径与模块开关可通过 RPC 写入', 
     mutate: async (_namespace: string, ops: unknown) => { received = { ops, expectedRevision: undefined } },
   } as never)
 
-  await handler('set', {
-    ops: [
-      { op: 'set', path: ['modules', 'mobileAccess'], value: true },
-      { op: 'set', path: ['mobileAccess', 'hideSidebarOnMobile'], value: true },
-      { op: 'set', path: ['mobileAccess', 'mobileViewportMaxPx'], value: 900 },
-    ],
-  })
-  assert.deepEqual(received, {
-    ops: [
-      { op: 'set', path: ['modules', 'mobileAccess'], value: true },
-      { op: 'set', path: ['mobileAccess', 'hideSidebarOnMobile'], value: true },
-      { op: 'set', path: ['mobileAccess', 'mobileViewportMaxPx'], value: 900 },
-    ],
-    expectedRevision: undefined,
-  })
-
-  // 手势设置归属移动端访问增强：非回环页面没有本地设置镜像，写入只能走这条 RPC。
-  await handler('set', {
-    ops: [
-      { op: 'set', path: ['mobileAccess', 'sidebarGestures'], value: true },
-      { op: 'set', path: ['mobileAccess', 'sidebarGestureMapping'], value: 'swipe-inward' },
-      { op: 'set', path: ['mobileAccess', 'sidebarGestureEdge'], value: 'avoid' },
-      { op: 'set', path: ['mobileAccess', 'sidebarGestureDistancePercent'], value: 50 },
-    ],
-  })
-  assert.deepEqual(received, {
-    ops: [
-      { op: 'set', path: ['mobileAccess', 'sidebarGestures'], value: true },
-      { op: 'set', path: ['mobileAccess', 'sidebarGestureMapping'], value: 'swipe-inward' },
-      { op: 'set', path: ['mobileAccess', 'sidebarGestureEdge'], value: 'avoid' },
-      { op: 'set', path: ['mobileAccess', 'sidebarGestureDistancePercent'], value: 50 },
-    ],
-    expectedRevision: undefined,
-  })
-
-  // 旧像素字段继续放行：已安装的 PWA 可能仍在运行缓存里的旧 bundle，
-  // 拒绝写入会让用户的设置保存直接报错。
-  await handler('set', {
-    ops: [{ op: 'set', path: ['mobileAccess', 'sidebarGestureThresholdPx'], value: 80 }],
-  })
-  assert.deepEqual(received, {
-    ops: [{ op: 'set', path: ['mobileAccess', 'sidebarGestureThresholdPx'], value: 80 }],
-    expectedRevision: undefined,
-  })
-
-  await assert.rejects(
-    handler('set', { ops: [{ op: 'set', path: ['workspaceSessionEnhancement', 'sidebarGestures'], value: true }] }),
-    /禁止修改设置字段/u,
-  )
-
-  await assert.rejects(
-    handler('set', { ops: [{ op: 'set', path: ['mobileAccess', 'unknownField'], value: 1 }] }),
-    /禁止修改设置字段/u,
-  )
-
-  // 局域网入口的 PWA 资产由「移动端访问增强」卡片写入：非回环页面没有本地设置镜像，
-  // 这条路径必须放行，否则手机上的 PWA 开关会被直接拒绝。
-  const pwa = { enabled: false, serviceWorker: true, installPrompt: false, notifications: 'local' }
-  await handler('set', { ops: [{ op: 'set', path: ['lanAccessDsh', 'pwa'], value: pwa }] })
-  assert.deepEqual(received, {
-    ops: [{ op: 'set', path: ['lanAccessDsh', 'pwa'], value: pwa }],
-    expectedRevision: undefined,
-  })
+  for (const path of [
+    ['modules', 'mobileAccess'], ['mobileAccess'], ['mobileAccess', 'sidebarGestures'],
+    ['workspaceSessionEnhancement', 'sidebarGestures'], ['lanAccessDsh', 'pwa'],
+  ]) {
+    await assert.rejects(handler('set', { ops: [{ op: 'set', path, value: true }] }), /禁止修改设置字段/u)
+  }
+  assert.equal(received, undefined)
   await handler('set', { ops: [{ op: 'set', path: ['modules', 'workspaceMcpLanAccess'], value: true }] })
   assert.deepEqual(received, {
     ops: [{ op: 'set', path: ['modules', 'workspaceMcpLanAccess'], value: true }],
@@ -616,18 +559,6 @@ test('工作区会话增强作为依赖外部 Agent 的实时 Client 模块登�
   assert.equal(workspaceSessionEnhancementFeature.descriptor.activation, undefined)
   assert.equal(workspaceSessionEnhancementFeature.descriptor.ui?.labelKey, 'feature.workspaceSession.label')
   assert.equal(workspaceSessionEnhancementFeature.settingsPanel?.name, 'WorkspaceSessionEnhancementPanel')
-})
-
-test('移动端访问增强作为默认启用、依赖布局能力的 Client 模块登记', () => {
-  assert.equal(mobileAccessFeature.descriptor.name, 'mobileAccess')
-  assert.equal(mobileAccessFeature.descriptor.runtime, 'client')
-  assert.equal(mobileAccessFeature.descriptor.enabledByDefault, true)
-  assert.deepEqual(mobileAccessFeature.descriptor.dependencies, [])
-  assert.deepEqual(mobileAccessFeature.descriptor.requires, [
-    { capability: 'layout.columns', required: false, fallback: 'disable' },
-  ])
-  assert.equal(mobileAccessFeature.descriptor.ui?.labelKey, 'feature.mobileAccess.label')
-  assert.equal(mobileAccessFeature.settingsPanel?.name, 'MobileAccessPanel')
 })
 
 test('工作区调试面板作为可独立启停的 Client 模块登记', () => {

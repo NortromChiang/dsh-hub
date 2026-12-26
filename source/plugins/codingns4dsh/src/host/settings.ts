@@ -7,8 +7,6 @@ import {
   CODINGNS_SETTINGS_NAMESPACE,
   isCodingNsSettingsEntryId,
   DEFAULT_CODINGNS_SETTINGS,
-  MOBILE_VIEWPORT_MAX_PX_LIMITS,
-  SIDEBAR_GESTURE_DISTANCE_PERCENT_LIMITS,
   SUBSCRIPTION_USAGE_REFRESH_INTERVAL_MINS_LIMITS,
   SUBSCRIPTION_USAGE_TIMEOUT_SECS_LIMITS,
   SUBAGENT_BRIDGE_MAX_CONCURRENT_LIMITS,
@@ -90,13 +88,6 @@ export const CodingNsSettingsSchema = z.object({
     listenHost: z.string().default(DEFAULT_CODINGNS_SETTINGS.lanAccessDsh.listenHost),
     listenPort: z.number().default(DEFAULT_CODINGNS_SETTINGS.lanAccessDsh.listenPort),
     dshPort: z.number().default(DEFAULT_CODINGNS_SETTINGS.lanAccessDsh.dshPort),
-    pwa: z.object({
-      enabled: z.boolean().default(DEFAULT_CODINGNS_SETTINGS.lanAccessDsh.pwa.enabled),
-      serviceWorker: z.boolean().default(DEFAULT_CODINGNS_SETTINGS.lanAccessDsh.pwa.serviceWorker),
-      installPrompt: z.boolean().default(DEFAULT_CODINGNS_SETTINGS.lanAccessDsh.pwa.installPrompt),
-      notifications: z.union([z.const('off'), z.const('local'), z.const('push')])
-        .default(DEFAULT_CODINGNS_SETTINGS.lanAccessDsh.pwa.notifications),
-    }).default(DEFAULT_CODINGNS_SETTINGS.lanAccessDsh.pwa),
   }).default(DEFAULT_CODINGNS_SETTINGS.lanAccessDsh),
   terminalEnhancement: z.object({
     bindingScope: z.union([z.const('workspace'), z.const('session')])
@@ -150,31 +141,6 @@ export const CodingNsSettingsSchema = z.object({
     fileEditor: z.boolean().default(DEFAULT_CODINGNS_SETTINGS.fileManagement.fileEditor),
     sessionChangedFiles: z.boolean().default(DEFAULT_CODINGNS_SETTINGS.fileManagement.sessionChangedFiles),
   }).default(DEFAULT_CODINGNS_SETTINGS.fileManagement),
-  mobileAccess: z.object({
-    // Legacy layout switches are retained for profile compatibility but always normalize disabled.
-    hideSidebarOnMobile: z.boolean().default(false),
-    optimizeSettingsOnMobile: z.boolean().default(false),
-    mobileViewportMaxPx: z.number().step(1)
-      .min(MOBILE_VIEWPORT_MAX_PX_LIMITS.min)
-      .max(MOBILE_VIEWPORT_MAX_PX_LIMITS.max)
-      .default(DEFAULT_CODINGNS_SETTINGS.mobileAccess.mobileViewportMaxPx),
-    // 手势字段不设置 schema 默认值，让旧配置可以由 Client 从 workspaceSessionEnhancement 回填。
-    sidebarGestures: z.union([z.boolean(), z.const(undefined)]),
-    sidebarGestureMapping: z.union([z.const('swipe-inward'), z.const('swap'), z.const(undefined)]),
-    sidebarGestureEdge: z.union([z.const('avoid'), z.const('edge'), z.const(undefined)]),
-    sidebarGestureDistancePercent: z.union([
-      z.number().step(1)
-        .min(SIDEBAR_GESTURE_DISTANCE_PERCENT_LIMITS.min)
-        .max(SIDEBAR_GESTURE_DISTANCE_PERCENT_LIMITS.max),
-      z.const(undefined),
-    ]),
-    // 旧像素门槛保留在 schema 里，保证升级后仍能读到并换算成比例；新写入不再使用。
-    sidebarGestureThresholdPx: z.union([z.number(), z.const(undefined)]),
-  }).default({
-    hideSidebarOnMobile: false,
-    optimizeSettingsOnMobile: false,
-    mobileViewportMaxPx: DEFAULT_CODINGNS_SETTINGS.mobileAccess.mobileViewportMaxPx,
-  }),
   subscriptionUsage: z.object({
     timeoutSecs: z.number().step(1)
       .min(SUBSCRIPTION_USAGE_TIMEOUT_SECS_LIMITS.min)
