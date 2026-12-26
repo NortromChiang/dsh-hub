@@ -9,7 +9,7 @@ CURRENT = ARCHIVES / 'release'
 def manifest():
     file = CURRENT / 'manifest.json'
     raw = file.read_bytes()
-    expected = '23df5ea99b82b37d48bfd929e3ab65541749e521ba289a3430b578e4f0801deb'
+    expected = '76f51c7c5c16bd79ca4594511b4860263cecccd7486027c182804616a75ba787'
     if file.resolve() != file or sha256(raw).hexdigest() != expected:
         raise RuntimeError('Unexpected deployment manifest: ' + str(CURRENT))
     return json.loads(raw)

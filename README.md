@@ -22,11 +22,11 @@
 
 | 源码工程 | Mac 桌面 | 远端 Web |
 | --- | --- | --- |
-| [项目树与 Guest](source/plugins/desktop-projects/) | Desktop 1.8.7 | Guest 1.8.6 |
+| [项目树与 Guest](source/plugins/desktop-projects/) | Desktop 1.8.8 | Guest 1.8.6 |
 | [历史目录](source/plugins/history-catalog/) | 0.10.15 | 0.10.14 |
 | [用量账本](source/plugins/usage-ledger/) | 0.2.18 | 0.2.17 |
-| [Codingns4DSH](source/plugins/codingns4dsh/BUILD.md) | UX32 | UX32 |
-| [Workflows](source/plugins/workflows/) | 1.1.3 | 1.1.3 |
+| [Codingns4DSH](source/plugins/codingns4dsh/BUILD.md) | UX33 | UX33 |
+| [Workflows](source/plugins/workflows/) | 1.1.4 | 1.1.4 |
 
 共五个工程、六个插件身份、八个不同安装包。最后两项跨端共用同一份包。桌面和远端各安装五个。历史和用量按角色分别构建。
 
