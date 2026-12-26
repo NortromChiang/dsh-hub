@@ -10,6 +10,8 @@ from pathlib import Path
 import re
 import stat
 
+from dsh_tree.observer import registered_directory
+
 
 def require(value, reason):
     if not value:
@@ -36,7 +38,7 @@ def projection(cfg):
     store = root / 'desktop-projects'
     installation = private_json(desktop['installation'], store / 'installation.json')
     projects = private_json(desktop['catalog'], store / 'catalog/config.json')['projects']
-    spaces = private_json(root / 'storages/workspace.json', root / 'storages/workspace.json')['tables']['workspaces']
+    spaces = private_json(root / 'storages/workspace.json', root / 'storages/workspace.json')
     repo = Path(installation['repo'])
     tree = installation['tree']
     require(installation['version'] == 1 and not installation.get('verifyOnly')
@@ -54,7 +56,7 @@ def projection(cfg):
         path = Path(project['roots'][0])
         wid = project['workspaceId']
         require(slug(wid) and path.is_absolute() and path.resolve(strict=True) == path and path.is_dir()
-                and spaces.get(wid, {}).get('path') == str(path)
+                and registered_directory(spaces, wid) == str(path)
                 and sum(p['workspaceId'] == wid or str(path) in p['roots'] for p in projects) == 1,
                 'Local project binding mismatch')
         local.append(dict(projectId=project_id, workspaceId=wid, path=str(path)))

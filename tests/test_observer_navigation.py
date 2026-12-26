@@ -18,6 +18,26 @@ spec.loader.exec_module(module)
 
 
 class Navigation(unittest.TestCase):
+    def test_single_directory_before_and_after_migration(self):
+        tables = {'workspaces': {'a': {'path': '/work'}, 'b': {'defaultEnvironmentId': 'e'}},
+                  'environments': {'e': {'resources': [{'kind': 'dir', 'path': '/qa'}]}}}
+        lookup = lambda key: module.registered_directory({'tables': tables}, key)
+        self.assertEqual(lookup('a'), '/work')
+        self.assertEqual(lookup('b'), '/qa')
+        self.assertIsNone(lookup('c'))
+        tables['workspaces']['a'] = {'defaultEnvironmentId': 'e'}
+        self.assertIsNone(lookup('b'))
+        del tables['workspaces']['a']
+        tables['workspaces']['b']['path'] = '/stale'
+        self.assertIsNone(lookup('b'))
+        del tables['workspaces']['b']['path']
+        d = {'kind': 'dir', 'path': '/qa'}
+        for value in [[], [d, d], [dict(d, kind='file')], [dict(d, path='../qa')]]:
+            tables['environments']['e']['resources'] = value
+            self.assertIsNone(lookup('b'))
+        del tables['environments']
+        self.assertIsNone(lookup('b'))
+
     def test_published_observer_matches_the_live_connector(self):
         self.assertEqual(file.read_bytes(), (root / 'source/plugins/desktop-projects/runtime-support/observer.py').read_bytes())
 

@@ -49,6 +49,7 @@ CONTROL = ('desktop-projects/installation.json','desktop-projects/catalog/config
            'storages/workspace.json','storages/schedule.json')
 sys.path.insert(0,str(HERE.parent))
 from hub_config import load
+from dsh_tree.observer import registered_directory
 from active_releases import manifest
 CONTROL=CONTROL+('desktop-projects/hub-runtime.json',)
 RELEASE='hub-monorepo'
@@ -360,14 +361,14 @@ def journal_status(home, host):
     """Read the live Host's bound databases without calling /health (which can attach workspaces)."""
     catalog = directory(home/'desktop-projects/catalog')
     projects = read(catalog/'config.json')['projects']
-    workspaces = read(home/'storages/workspace.json')['tables']['workspaces']
+    workspaces = read(home/'storages/workspace.json')
     result = {}
     for label in load()['desktop']['local_ids']:
         matching = [p for p in projects if p['projectId']==label]
         ensure(len(matching)==1,'missing-project')
         project, = matching
         workspace = project['workspaceId']
-        ensure(workspaces[workspace]['path'] in project['roots'], 'workspace-registration')
+        ensure(registered_directory(workspaces, workspace) in project['roots'], 'workspace-registration')
         folder = directory(catalog/'workflows'/sha(workspace.encode()))
         file = regular(folder/'runs.sqlite')
         ensure(not (folder.stat().st_mode & 0o077 or file.stat().st_mode & 0o077),'journal-permissions')

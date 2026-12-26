@@ -41,9 +41,9 @@ class WorkflowJournal(unittest.TestCase):
     def audit(self):
         (self.home/'storages').mkdir(exist_ok=True)
         (self.home/'storages/workspace.json').write_text(json.dumps(
-            dict(tables=dict(workspaces=dict(workspace=dict(path='fixture'))))))
+            dict(tables=dict(workspaces=dict(workspace=dict(path=str(self.home)))))))
         (self.catalog/'config.json').write_text(json.dumps(
-            dict(projects=[dict(projectId='local',workspaceId='workspace',roots=['fixture'])])))
+            dict(projects=[dict(projectId='local',workspaceId='workspace',roots=[str(self.home)])])))
         with patch.object(mac, 'load', return_value={'desktop':{'local_ids':['local']}}), \
                 patch.object(mac.subprocess, 'check_output', return_value=b'123'):
             return mac.journal_status(self.home,123)['local']

@@ -52,6 +52,29 @@ def read_json(path):
     return json.loads(path.read_text())
 
 
+def registered_directory(registry, workspace_id):
+    """Read one registered root. A v3 environment is authoritative, even in a mixed snapshot."""
+    tables = registry['tables']
+    rows = tables['workspaces']
+    row = rows.get(workspace_id)
+    if not isinstance(row, dict):
+        return None
+    if 'defaultEnvironmentId' not in row:
+        directory = row.get('path')
+    else:
+        env_id = row['defaultEnvironmentId']
+        if not isinstance(env_id, str) or not env_id or 'path' in row or sum(
+                other.get('defaultEnvironmentId') == env_id for other in rows.values()) != 1:
+            return None
+        environment = tables.get('environments', {}).get(env_id)
+        resource = environment.get('resources') if isinstance(environment, dict) else None
+        if (not isinstance(resource, list) or len(resource) != 1 or
+                not isinstance(resource[0], dict) or resource[0].get('kind') != 'dir'):
+            return None
+        directory = resource[0].get('path')
+    return directory if isinstance(directory, str) and Path(directory).is_absolute() and '\0' not in directory else None
+
+
 class LocalLogin(HTTPRedirectHandler):
     """Permit only the official redirect to the same loopback DSH root."""
     def __init__(self, origin):
@@ -367,11 +390,12 @@ class Observer:
         for p in self.config['projects']:
             workspace = workspaces.get(p['workspaceId'])
             require(workspace and p['projectId'] in admitted)
-            require([workspace['path']] == p['roots'] and Path(workspace['path']).resolve() == Path(workspace['path']))
+            directory = registered_directory(registry, p['workspaceId'])
+            require(directory and [directory] == p['roots'] and Path(directory).resolve() == Path(directory))
             ids = set(workspace['sessionIds'])
             projects.append(dict(projectId=p['projectId'], workspaceId=p['workspaceId'],
-                                 primary=workspace['path'] == os.environ['worktree'],
-                                 title=workspace['title'], path=workspace['path'],
+                                 primary=directory == os.environ['worktree'],
+                                 title=workspace['title'], path=directory,
                                  ids=ids, archivedIds=ids & archived))
         require(len(projects) == len({p['workspaceId'] for p in projects}) == len({p['projectId'] for p in projects}))
         return projects
