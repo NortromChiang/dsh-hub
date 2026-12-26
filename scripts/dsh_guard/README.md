@@ -79,7 +79,7 @@ python3 -B "$guard/workflows_mac.py" audit
 3. 候选升级在独立工作树中更新对应版本与清单，变更内容须升版。将 `C` 指向带依赖的冻结源码，`MAC` 指向签名候选 App，`X` 指向 Linux 包内的 `app/node_modules/@deepseek-ai`。`verify.py --manifest` 从脚本所在仓库的 `release/latest/` 读取实包，仅改变清单路径不会改变取包位置。
 
    ```sh
-   python3 -B "$guard/verify.py" --target 0.3.0-rc.4 --source "$C" \
+   python3 -B "$guard/verify.py" --target 0.4.0-rc.1 --source "$C" \
      --mac "$MAC" --linux-modules "$X" --manifest "$release/manifest.json"
    python3 -B "$hub/scripts/check_hub.py" --candidate --mac --tests
    ```
@@ -90,13 +90,17 @@ python3 -B "$guard/workflows_mac.py" audit
 
 ### Mac 冷切与回退
 
-仅用于**已有且插件成员相同**的桌面安装。私有设置 `desktop.store` 必须和日常 profile 同卷。检查 `desktop.pnpm_cache` 和 `desktop.pnpm_store` 所指的离线缓存，未配置时默认使用工程的 `_tmp/dsh-runtime/f2/cache` 和用户 pnpm v11 存储。先保留受信任的上一版清单，设置 `previous` 为其绝对路径，`attempt` 为本次独有的简短标识。保留旧 profile 引用的归档和两个版本的清单直到回退窗口结束。
+常规流程适用于同一 Host 版本、插件成员相同的已有桌面安装。私有设置 `desktop.store` 必须和日常 profile 同卷。检查 `desktop.pnpm_cache` 和 `desktop.pnpm_store` 所指的离线缓存，未配置时默认使用工程的 `_tmp/dsh-runtime/f2/cache` 和用户 pnpm v11 存储。先保留受信任的上一版清单，设置 `previous` 为其绝对路径，`attempt` 为本次独有的简短标识。保留旧 profile 引用的归档和两个版本的清单直到回退窗口结束。
+
+本次从 0.3.0-rc.4 到 0.4.0-rc.1 的升级同时移除一个插件。仅这对已固定的版本、旧清单摘要和新成员集可以使用联动切换。将已验签的候选应用放到 `desktop.store` 下，与日常应用和 profile 同卷。将其完整路径记为 `paired`。以下每步及回退都在动作名前加 `--paired-app "$paired"`。该路径在切换后原位保管旧版，切勿覆盖。其余版本组合不能复用这条路径。
 
 1. `python3 -B "$guard/deploy.py" --previous "$previous" --attempt "$attempt" stage`。核对实际 `file:` 依赖、版本和摘要，将新包复制到私有按摘要分目录的缓存，离线安装并在签名隔离 Host 复验。日常应用保持运行。
 2. 使用相同前缀，分别执行 `backup` 和 `ready`。备份会话、工作区、配置及 SQLite，校验原始队列、回执和工作流。任何一项不一致都要重新核查，严禁强制跳过。
 3. 只有经授权且状态仍满足要求时，人工正常退出应用。再执行同一前缀的 `activate`。就绪凭证有效期十分钟。工具确认进程、数据库句柄和会话锁已释放后进行原子交换，核对原始会话前缀及允许追加的空关闭记录。验证失败时仅在应用仍关闭的条件下交换回原 profile。
 4. 人工重新打开桌面，运行同一前缀的 `audit`，再运行 `check_hub.py --mac`。核对新 Host、配置、日程、会话、数据库、工作流和插件内容。检查异常时保存现场，不反复重启。
 5. 要撤回已切换的插件，用同一组 `--previous` 和 `--attempt` 加 `--rollback`，从 `backup` 开始，依次重做 `ready`、经授权的正常退出、`activate`、人工重开及 `audit`。反向交换沿用最新偏好，不回写旧会话、日程或数据库。回退后按原版清单核验实装，单列其与新发布指针的差异。
+
+联动切换先检查两份应用的签名、版本及 ASAR 摘要，停机后成对交换应用与 profile。第二次交换或后续离线检查失败时，按相反顺序撤销已完成的交换。0.4 首次启动会迁移工作区。验收时逐字段核对项目目录、归属、会话及全局设置。回退时只转换当前工作区登记，并保留转换前原件。遇到多根目录、共享环境、未完成迁移或无法无损映射的字段时会停止，不能用旧数据库代替当前数据。
 
 ### 远端核对
 
