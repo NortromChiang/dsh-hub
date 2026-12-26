@@ -2,7 +2,7 @@
 
 一套运行在 Mac 上的 DeepSeek Harness 插件。桌面项目树连接两个本地工作区与六个已登记远端。插件独立维护版本，用一份清单固定可共同运行的安装包。
 
-**支持边界**　当前只验证 Apple silicon、macOS 27.0.1（26A434）、DSH 0.3.0-rc.4。其他 macOS 版本和架构未验证。Linux 是受管的 Web 执行端。工具版本见 [requirements/toolchain.json](requirements/toolchain.json)。
+**支持边界**　当前只验证 Apple silicon、macOS 27.0.1（26A434）、DSH 0.4.0-rc.1。其他 macOS 版本和架构未验证。Linux 是受管的 Web 执行端。工具版本见 [requirements/toolchain.json](requirements/toolchain.json)。
 
 ## 使用工作流
 
@@ -22,11 +22,11 @@
 
 | 源码工程 | Mac 桌面 | 远端 Web |
 | --- | --- | --- |
-| [项目树与 Guest](source/plugins/desktop-projects/) | Desktop 1.8.5 | Guest 1.8.4 |
-| [历史目录](source/plugins/history-catalog/) | 0.10.13 | 0.10.12 |
-| [用量账本](source/plugins/usage-ledger/) | 0.2.16 | 0.2.15 |
-| [Codingns4DSH](source/plugins/codingns4dsh/BUILD.md) | UX31 | UX31 |
-| [Workflows](source/plugins/workflows/) | 1.1.1 | 1.1.1 |
+| [项目树与 Guest](source/plugins/desktop-projects/) | Desktop 1.8.6 | Guest 1.8.5 |
+| [历史目录](source/plugins/history-catalog/) | 0.10.15 | 0.10.14 |
+| [用量账本](source/plugins/usage-ledger/) | 0.2.18 | 0.2.17 |
+| [Codingns4DSH](source/plugins/codingns4dsh/BUILD.md) | UX32 | UX32 |
+| [Workflows](source/plugins/workflows/) | 1.1.2 | 1.1.2 |
 
 共五个工程、六个插件身份、八个不同安装包。最后两项跨端共用同一份包。桌面和远端各安装五个。历史和用量按角色分别构建。
 

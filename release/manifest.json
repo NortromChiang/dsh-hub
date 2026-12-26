@@ -1,65 +1,60 @@
 {
-  "host": "0.3.0-rc.4",
+  "host": "0.4.0-rc.1",
   "profiles": {
     "linux": {
       "@jingyi0605/codingns4dsh": {
-        "file": "jingyi0605-codingns4dsh-0.2.3-beta.10.ux.31.tgz",
-        "sha256": "46e7c38ca02e7ec2eac854a9d80d9bd8589ec68d836346e34f5d85039e7b0a03",
-        "version": "0.2.3-beta.10.ux.31"
+        "file": "jingyi0605-codingns4dsh-0.2.3-beta.10.ux.32.tgz",
+        "sha256": "76ced51afdfeebc97df4d7c6ef24618403ab780e680951da9a4b7b0749871114",
+        "version": "0.2.3-beta.10.ux.32"
       },
       "@local/dsh-history-catalog": {
-        "file": "local-dsh-history-catalog-0.10.12.tgz",
-        "sha256": "7467fbd6560285eb7ef11fef7664c1b26175989f21770269a2a64e070809d32c",
-        "version": "0.10.12"
+        "file": "local-dsh-history-catalog-0.10.14.tgz",
+        "sha256": "6ea1c9ea51a9e5b474cfc33afc6c949b8dfd477c2f345b275585ad0b9b9ab688",
+        "version": "0.10.14"
       },
       "@local/dsh-project-guest": {
-        "file": "local-dsh-project-guest-1.8.4.tgz",
-        "sha256": "3d420af4797d777b8a08bbec3438986739cd48ed57320f5d82e65b6a2bfac8ee",
-        "version": "1.8.4"
+        "file": "local-dsh-project-guest-1.8.5.tgz",
+        "sha256": "7c016eceb378452d1e3f864716c2f90a4e4f20d76afbbd20e0f8949358058f64",
+        "version": "1.8.5"
       },
       "@local/dsh-usage-ledger": {
-        "file": "local-dsh-usage-ledger-0.2.15.tgz",
-        "sha256": "dc646f776d30ae7ea0a07b7527a17c5fbf9381b6e3fcb49f4fe597148c73e779",
-        "version": "0.2.15"
+        "file": "local-dsh-usage-ledger-0.2.17.tgz",
+        "sha256": "276dbe5aa137790973b91d73abee1b1331b31ee3ee93f2cf9d001f6611c8ddf6",
+        "version": "0.2.17"
       },
       "@local/dsh-workflows": {
-        "file": "local-dsh-workflows-1.1.1.tgz",
-        "sha256": "ca4f74e2e6a434ecccbd37e3c03259f9d70f467fd5512ab3dd4da6e5ffc6c6ca",
-        "version": "1.1.1"
+        "file": "local-dsh-workflows-1.1.2.tgz",
+        "sha256": "8c34d0cf3dcb4d5d33cc61e44232ad1e3db7e3c01d2da10cb4ff0940c070226d",
+        "version": "1.1.2"
       }
     },
     "mac": {
       "@jingyi0605/codingns4dsh": {
-        "file": "jingyi0605-codingns4dsh-0.2.3-beta.10.ux.31.tgz",
-        "sha256": "46e7c38ca02e7ec2eac854a9d80d9bd8589ec68d836346e34f5d85039e7b0a03",
-        "version": "0.2.3-beta.10.ux.31"
+        "file": "jingyi0605-codingns4dsh-0.2.3-beta.10.ux.32.tgz",
+        "sha256": "76ced51afdfeebc97df4d7c6ef24618403ab780e680951da9a4b7b0749871114",
+        "version": "0.2.3-beta.10.ux.32"
       },
       "@local/dsh-desktop-projects": {
-        "file": "local-dsh-desktop-projects-1.8.5.tgz",
-        "sha256": "0dba158add963c97b419389232edcf7e78662916223d10b785f14ea461724462",
-        "version": "1.8.5"
+        "file": "local-dsh-desktop-projects-1.8.6.tgz",
+        "sha256": "36adacc64b9fef1d82c8ccec2908dd58076530ffa81289623c4160fceaf014eb",
+        "version": "1.8.6"
       },
       "@local/dsh-history-catalog": {
-        "file": "local-dsh-history-catalog-0.10.13.tgz",
-        "sha256": "3c9c6f51782dfec4e55e6c9c695fcd951dbfe948da3bb04d8cd5bdc2e7df0fa0",
-        "version": "0.10.13"
-      },
-      "@local/dsh-mobile-stream": {
-        "file": "local-dsh-mobile-stream-0.3.4.tgz",
-        "sha256": "f17b9076d96e54ea785cccf1ff8cb920bf3412c3894f8345b04c63eb6869da5f",
-        "version": "0.3.4"
+        "file": "local-dsh-history-catalog-0.10.15.tgz",
+        "sha256": "498b456313ed236b1219f758cf4a0636059a8045d829855be2443b0df53db636",
+        "version": "0.10.15"
       },
       "@local/dsh-usage-ledger": {
-        "file": "local-dsh-usage-ledger-0.2.16.tgz",
-        "sha256": "6c4676ffec74ba7b763ecb3ecf680483c7823777234f82b650d07ee7dcaae306",
-        "version": "0.2.16"
+        "file": "local-dsh-usage-ledger-0.2.18.tgz",
+        "sha256": "6220b0ca14aa5ccc44b5565d4d058322c72090e6ae96cc5b9fb91fb7c63ddbf3",
+        "version": "0.2.18"
       },
       "@local/dsh-workflows": {
-        "file": "local-dsh-workflows-1.1.1.tgz",
-        "sha256": "ca4f74e2e6a434ecccbd37e3c03259f9d70f467fd5512ab3dd4da6e5ffc6c6ca",
-        "version": "1.1.1"
+        "file": "local-dsh-workflows-1.1.2.tgz",
+        "sha256": "8c34d0cf3dcb4d5d33cc61e44232ad1e3db7e3c01d2da10cb4ff0940c070226d",
+        "version": "1.1.2"
       }
     }
   },
-  "sourceCommit": "69b916e224055e16caf833461cacc5e2ca073d71"
+  "sourceCommit": "7e39a9013d6224b21b71c57659123d8a808a2663"
 }
