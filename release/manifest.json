@@ -13,9 +13,9 @@
         "version": "0.10.14"
       },
       "@local/dsh-project-guest": {
-        "file": "local-dsh-project-guest-1.8.5.tgz",
-        "sha256": "7c016eceb378452d1e3f864716c2f90a4e4f20d76afbbd20e0f8949358058f64",
-        "version": "1.8.5"
+        "file": "local-dsh-project-guest-1.8.6.tgz",
+        "sha256": "8d15f7c7069feb49992786912a6644332d57e29f00a066edebffa973e9131d34",
+        "version": "1.8.6"
       },
       "@local/dsh-usage-ledger": {
         "file": "local-dsh-usage-ledger-0.2.17.tgz",
@@ -23,9 +23,9 @@
         "version": "0.2.17"
       },
       "@local/dsh-workflows": {
-        "file": "local-dsh-workflows-1.1.2.tgz",
-        "sha256": "8c34d0cf3dcb4d5d33cc61e44232ad1e3db7e3c01d2da10cb4ff0940c070226d",
-        "version": "1.1.2"
+        "file": "local-dsh-workflows-1.1.3.tgz",
+        "sha256": "4ea3835673d73382ff2cf49815f14b4fdd412a4d77b25c7dc8bf53336fcd0f9c",
+        "version": "1.1.3"
       }
     },
     "mac": {
@@ -35,9 +35,9 @@
         "version": "0.2.3-beta.10.ux.32"
       },
       "@local/dsh-desktop-projects": {
-        "file": "local-dsh-desktop-projects-1.8.6.tgz",
-        "sha256": "36adacc64b9fef1d82c8ccec2908dd58076530ffa81289623c4160fceaf014eb",
-        "version": "1.8.6"
+        "file": "local-dsh-desktop-projects-1.8.7.tgz",
+        "sha256": "1030819774c5b4a5832f19a7bbd17f44287a7224f994dfa5b7f367b23bce7618",
+        "version": "1.8.7"
       },
       "@local/dsh-history-catalog": {
         "file": "local-dsh-history-catalog-0.10.15.tgz",
@@ -50,11 +50,11 @@
         "version": "0.2.18"
       },
       "@local/dsh-workflows": {
-        "file": "local-dsh-workflows-1.1.2.tgz",
-        "sha256": "8c34d0cf3dcb4d5d33cc61e44232ad1e3db7e3c01d2da10cb4ff0940c070226d",
-        "version": "1.1.2"
+        "file": "local-dsh-workflows-1.1.3.tgz",
+        "sha256": "4ea3835673d73382ff2cf49815f14b4fdd412a4d77b25c7dc8bf53336fcd0f9c",
+        "version": "1.1.3"
       }
     }
   },
-  "sourceCommit": "7e39a9013d6224b21b71c57659123d8a808a2663"
+  "sourceCommit": "ef6d7527e098ea81a697e2fcb83c7054251c0250"
 }
