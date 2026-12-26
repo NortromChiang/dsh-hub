@@ -4,6 +4,8 @@
 
 **支持边界**　当前只验证 Apple silicon、macOS 27.0.1（26A434）、DSH 0.4.0-rc.1。其他 macOS 版本和架构未验证。Linux 是受管的 Web 执行端。工具版本见 [requirements/toolchain.json](requirements/toolchain.json)。
 
+[0.4.0-rc.1 发布说明](release/notes/dsh-0.4.0-rc.1.md) · [会话打开耗时与实机验收报告](docs/verification/dsh-0.4.0-rc.1.md)
+
 ## 使用工作流
 
 在已登记项目的空白会话中，输入 `/wor` 并选中 `/workflow` 命令标签，确认“总师模式”或“调度模式”。在主输入框写目标与范围，直接发送。第一轮结束后，继续在同一主框提问或下达新目标。退出工作流会解除绑定，原有记录仍可查看。
