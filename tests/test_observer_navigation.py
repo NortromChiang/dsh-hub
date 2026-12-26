@@ -38,6 +38,60 @@ class Navigation(unittest.TestCase):
         del tables['environments']
         self.assertIsNone(lookup('b'))
 
+    def test_standby_matches_native_restoration_before_sidebar_filtering(self):
+        registry = {'global': {'workspaceIds': ['b', 'a'], 'archivedSessionIds': []},
+                    'tables': {'workspaces': {'a': {'sessionIds': ['draft', 'recent']},
+                                             'b': {'sessionIds': ['other']}}}}
+        projects = [{'workspaceId': 'a', 'path': '/a'}]
+        draft = dict(sessionId='draft', cwd='/a', updatedAt=1, blank=True, running=False)
+        recent = dict(sessionId='recent', cwd='/a', updatedAt=6, blank=False,
+                      projections={'values': {'sessionListMetadata': {'lastPromptAt': 2}}})
+        other = dict(sessionId='other', cwd='/b', updatedAt=4, blank=False)
+        idle = dict(queued=0, nextTurn=0, nextStep=0, questions=0, approvals=0, context=0,
+                    scheduled=0, scheduleNotices=0, linkedQueue=0, sourceMissing=[])
+        pulses = {'states': {'draft': idle}}
+        def allowed(rows=None):
+            return module.can_restore_blank(registry, projects, rows or [draft, recent, other], pulses)
+        self.assertTrue(allowed())  # last prompt belongs to b, last native update belongs to a
+        for time in (6, 7):  # on ties b is first in native order and is not registered
+            self.assertFalse(allowed([draft, recent, dict(other, updatedAt=time)]))
+        registry['global']['archivedSessionIds'] = ['recent']
+        self.assertTrue(allowed())  # archived sessions participate in workspace recency
+        registry['global']['archivedSessionIds'] = ['draft']
+        self.assertFalse(allowed())
+        registry['global']['archivedSessionIds'] = []
+        self.assertFalse(allowed([draft, recent]))
+        self.assertFalse(allowed([draft, recent, other, other]))
+        for key in ('running', 'pending', 'reply', 'queued', 'unsettled'):
+            self.assertFalse(allowed([dict(draft, **{key: True}), recent, other]))
+        self.assertFalse(allowed([dict(draft, cwd='/elsewhere'), recent, other]))
+        for key in ('context', 'queued', 'scheduled', 'approvals', 'questions', 'claimed', 'nextStep'):
+            pulses['states']['draft'] = dict(idle, **{key: 1})
+            self.assertFalse(allowed())
+        pulses['states']['draft'] = dict(idle, sourceMissing=['queue'])
+        self.assertFalse(allowed())
+        pulses['states']['draft'] = {}
+        self.assertFalse(allowed())
+        pulses['states']['draft'] = idle
+        registry['tables']['workspaces']['a']['sessionIds'].append('draft2')
+        self.assertFalse(allowed([draft, recent, other, dict(draft, sessionId='draft2')]))
+        pulses['states']['draft2'] = idle
+        self.assertTrue(allowed([draft, recent, other, dict(draft, sessionId='draft2')]))
+        registry['tables']['workspaces']['b']['sessionIds'] = []
+        self.assertFalse(allowed([draft, recent, dict(draft, sessionId='draft2')]))
+
+    def test_unsafe_standby_is_skipped_without_creating_a_browser_channel(self):
+        observer = module.Observer.__new__(module.Observer)
+        observer.memberships = lambda: [{'projectId': 'p', 'workspaceId': 'w'}]
+        observer.can_park = lambda: False
+        calls = []
+        observer.post = lambda path, payload: calls.append(path) or {'ok': True}
+        request = dict(action='frame', channel='test', projectId='p', workspaceId='w')
+        self.assertEqual(observer.query(dict(request, standby=True)), {'skipped': True})
+        self.assertEqual(calls, [])
+        self.assertEqual(observer.query(dict(request, reuse=True)), {})
+        self.assertEqual(calls, ['/api/dsh-project-guest'])
+
     def test_published_observer_matches_the_live_connector(self):
         self.assertEqual(file.read_bytes(), (root / 'source/plugins/desktop-projects/runtime-support/observer.py').read_bytes())
 
@@ -157,8 +211,8 @@ class Navigation(unittest.TestCase):
                 (folder / 'web.pid').write_text('123')
                 self.assertRaises(module.ConfigurationError, source.reader)
 
-    def test_navigation_does_not_queue_behind_full_tree_or_directory_reads(self):
-        release, started = threading.Event(), [threading.Event() for _ in range(3)]
+    def test_navigation_does_not_queue_behind_tree_history_or_standby_reads(self):
+        release, started = threading.Event(), [threading.Event() for _ in range(4)]
         output = io.StringIO()
         closed = []
         class Client:
@@ -169,28 +223,28 @@ class Navigation(unittest.TestCase):
             def reader(self):
                 return self
             def query(self, item):
-                if item['action'] != 'frame':
+                if item['action'] != 'frame' or item.get('standby'):
                     started[item['id']].set()
                     if not release.wait(2):
                         return {'late': True}
                 return {'action': item['action']}
         def commands():
             try:
-                for n, action in enumerate(['tree', 'history', 'history', 'frame']):
-                    yield json.dumps(dict(action=action, id=n))
-                    if n < 3:
+                for n, action in enumerate(['tree', 'history', 'history', 'frame', 'frame']):
+                    yield json.dumps(dict(action=action, id=n, standby=n == 3))
+                    if n < 4:
                         self.assertTrue(started[n].wait(1))
                 self.assertIn('"action":"frame"', output.getvalue())
                 self.assertNotIn('late', output.getvalue())
             finally:
                 release.set()
                 for _ in range(100):
-                    if output.getvalue().count('\n') == 5:
+                    if output.getvalue().count('\n') == 6:
                         break
                     threading.Event().wait(.01)
         with patch.object(module.sys, 'stdin', commands()), redirect_stdout(output):
             module.serve(Client(), 8234)
         self.assertEqual(closed,[True])
         rows = [json.loads(row) for row in output.getvalue().splitlines()[1:]]
-        self.assertEqual([3, 0, 1, 2], [rows[0]['id'], *sorted(r['id'] for r in rows[1:])])
+        self.assertEqual([4, 0, 1, 2, 3], [rows[0]['id'], *sorted(r['id'] for r in rows[1:])])
         self.assertTrue(all('action' in r['value'] for r in rows))

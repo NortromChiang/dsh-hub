@@ -325,9 +325,15 @@ export class RemoteProfile {
     if(data.action!=='frame')fail('invalid-request')
     const channel=randomUUID()
     const reuse=data.reuse===true
-    const result=await this.call(conn,{...selection,action:'frame',channel,reuse})
+    const standby=data.standby===true
+    if(standby&&reuse)fail('invalid-request')
+    const result=await this.call(conn,{...selection,action:'frame',channel,reuse,...(standby?{standby}:{})})
     if(!valid())fail('connection-changed')
     if(result.error)fail('guest-unavailable')
+    if(result.skipped===true){
+      if(!standby)fail('guest-unavailable')
+      return {skipped:true}
+    }
     const origin=conn.origin
     const src=reuse?'':await handoff(origin,result.launch,valid,this.tickets)
     return {origin,src,channel}

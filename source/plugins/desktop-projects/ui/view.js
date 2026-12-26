@@ -327,9 +327,19 @@
           }
           try{
             const started=performance.now()
-            const result=await call({action:'frame',...route(target.p),reuse:ready})
+            const result=await call({action:'frame',...route(target.p),reuse:ready,
+              ...(target.standby?{standby:true}:{})})
             if(disposed||seq!==v||broken)return
             if(!epochOK(target.p))return failed()
+            if(target.standby&&result.skipped===true){
+              // The native roster no longer has a safe blank. A real click
+              // during the check must still get its own normal handoff.
+              clearTimeout(timer)
+              booting=false
+              if(current.current!==target)void navigateGuest()
+              else if(frames.get().includes(target))frames.set(frames.get().filter(f=>f!==target))
+              return
+            }
             if(!/^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(result.origin)||!/^[\da-f-]{36}$/.test(result.channel))throw Error()
             request={...result,target,started}
             if(ready)routeGuest()

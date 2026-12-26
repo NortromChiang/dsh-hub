@@ -162,3 +162,43 @@ test('a parked page cannot navigate or acknowledge on its own and a different wo
   assert.equal(f.updates.length,0)
   f.close()
 })
+
+test('skipped standby never navigates and the last explicit click still opens normally',async()=>{
+  const f=host()
+  f.render()
+  await attach(f)
+  assert.equal(f.frames[0].data.standby,true)
+  f.render(blank)
+  f.render(active)
+  f.frames[0].resolve({skipped:true})
+  await settle()
+  assert.equal(f.frames.length,2)
+  assert.equal(f.frames[1].data.standby,undefined)
+  assert.deepEqual(f.urls,[])
+  f.frames[1].resolve({origin,channel,src})
+  await settle()
+  f.dispatch('dom-ready',origin+'/')
+  await settle()
+  assert.deepEqual(f.urls.slice(0,1),[src])
+  assert.ok(decodeURIComponent(f.urls[1]).includes(active.sessionId))
+  assert.equal(f.updates.length,0)
+  f.close()
+})
+
+test('only a fresh unattended handoff may receive a skipped response',async()=>{
+  const {RemoteProfile}=await import('../src/tree.mjs')
+  const p=project(1)
+  const profile=new RemoteProfile({},{host:p.host,profile:p.profile})
+  profile.state='ready'
+  profile.active={generation:p.generation,origin}
+  profile.entries=[p]
+  const requests=[]
+  profile.call=async(_conn,data)=>{requests.push(data);return {skipped:true}}
+  const args={action:'frame',generation:p.generation,workspaceId:p.workspaceId,projectId:p.projectId}
+  assert.deepEqual(await profile.dispatch({...args,standby:true}),{skipped:true})
+  assert.equal(requests[0].standby,true)
+  assert.equal(profile.tickets.size,0)
+  await assert.rejects(()=>profile.dispatch({...args,standby:true,reuse:true}))
+  await assert.rejects(()=>profile.dispatch(args))
+  assert.equal(profile.tickets.size,0)
+})

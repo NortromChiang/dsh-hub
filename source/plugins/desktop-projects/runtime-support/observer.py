@@ -76,6 +76,46 @@ def registered_directory(registry, workspace_id):
     return directory if isinstance(directory, str) and Path(directory).is_absolute() and '\0' not in directory else None
 
 
+def can_restore_blank(registry, projects, rows, pulses):
+    """DSH 0.4 picks the latest workspace before filtering its reusable blanks.
+
+    Desktop sorting uses lastPromptAt and omits archived or unregistered
+    sessions. Only authorize an unattended load from the full native roster.
+    """
+    order = registry['global']['workspaceIds']
+    workspaces = registry['tables']['workspaces']
+    sessions = {s['sessionId']: s for s in rows}
+    if not order or len(sessions) != len(rows) or len(set(order)) != len(order):
+        return False
+    latest, stamp = None, -1
+    for wid in order:
+        ids = workspaces[wid]['sessionIds']
+        # A missing row, or a workspace where DSH would fall back to its
+        # creation time, cannot justify opening a document in the background.
+        if not ids or any(type(sessions.get(sid, {}).get('updatedAt')) is not int for sid in ids):
+            return False
+        at = max(sessions[sid]['updatedAt'] for sid in ids)
+        if at > stamp:  # native order breaks ties
+            latest, stamp = wid, at
+    project = next((p for p in projects if p['workspaceId'] == latest), None)
+    if not project:
+        return False
+    archived = set(registry['global']['archivedSessionIds'])
+    blanks = [sessions[sid] for sid in workspaces[latest]['sessionIds']
+              if sid not in archived and sessions[sid]['blank'] is True and sessions[sid]['cwd'] == project['path']]
+    counters = ('context', 'scheduled', 'scheduleNotices', 'linkedQueue', 'nextTurn',
+                'nextStep', 'queued', 'questions', 'approvals')
+    for row in blanks:  # DSH may select any eligible member in the live session order.
+        sid = row['sessionId']
+        if row.get('running') is not False or any(row.get(k) for k in ('pending', 'reply', 'queued', 'unsettled')):
+            return False
+        state = pulses.get('states', {}).get(sid)
+        if (not state or state.get('sourceMissing') != [] or pulses.get('recovery', {}).get(sid)
+                or state.get('claimed') or any(type(state.get(k)) is not int or state[k] != 0 for k in counters)):
+            return False
+    return bool(blanks)
+
+
 class LocalLogin(HTTPRedirectHandler):
     """Permit only the official redirect to the same loopback DSH root."""
     def __init__(self, origin):
@@ -487,13 +527,14 @@ class Observer:
                         health[kind] = False
         return health
 
-    def memberships(self):
+    def memberships(self, registry=None):
         # A deployment or registration change ends this connection generation.
         require((self.runtime/'web.pid').read_text().strip() == self.pid)
         require(self.checked_config() == self.config)
         registered = self.post('/api/dsh-history-catalog', {'action':'projects'})['projects']
         admitted = {p['projectId'] for p in registered}
-        registry = read_json(self.root/'dsh-home/storages/workspace.json')
+        if registry is None:
+            registry = read_json(self.root/'dsh-home/storages/workspace.json')
         workspaces = registry['tables']['workspaces']
         archived = set(registry.get('global', {}).get('archivedSessionIds', []))
         projects = []
@@ -618,6 +659,18 @@ class Observer:
                     s['pulse'] = dict(kind=pulse['kind'], seq=pulse['seq'])
         return dict(projects=projects, providers=self.routes())
 
+    def can_park(self):
+        # Read again at handoff. A blank can become busy between publishing
+        # the tree and expanding a branch. Failure never blocks an explicit open.
+        try:
+            registry = read_json(self.root/'dsh-home/storages/workspace.json')
+            projects = self.memberships(registry)
+            rows = self.sessions()
+            pulses = self.post('/api/dsh-history-catalog', {'action': 'hub-pulses'}, timeout=3)
+            return can_restore_blank(registry, projects, rows, pulses)
+        except Exception:
+            return False
+
     def query(self, data):
         if data['action'] == 'tree':
             return self.snapshot()
@@ -675,6 +728,8 @@ class Observer:
                         entry.update(continuable=False, readonly=True)
             return page
         if data['action'] == 'frame':
+            if data.get('standby') is True and not self.can_park():
+                return {'skipped': True}
             fit = dict(origin='dsh-app://app', channel=data['channel'], projectId=project,
                        workspaceId=found['workspaceId'])
             try:
@@ -702,6 +757,7 @@ def _serve(observer, local_port):
     write_lock = threading.Lock()
     history = threading.BoundedSemaphore(2)
     heartbeat = threading.BoundedSemaphore(1)
+    standby = threading.BoundedSemaphore(1)
 
     def emit(obj):
         with write_lock:
@@ -727,9 +783,12 @@ def _serve(observer, local_port):
         request = json.loads(line)
         action = request.get('action')
         slot = heartbeat if action == 'tree' else history if action == 'history' else None
+        if action == 'frame' and request.get('standby') is True:
+            slot = standby
         if slot is not None:
             if not slot.acquire(blocking=False):
-                emit({'id':request['id'], 'value':{'error':'busy'}})
+                value = {'skipped':True} if slot is standby else {'error':'busy'}
+                emit({'id':request['id'], 'value':value})
                 continue
             threading.Thread(target=respond, args=(request,slot), daemon=True).start()
         else:
