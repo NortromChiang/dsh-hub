@@ -13,6 +13,7 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPCookieProcessor, ProxyHandler, HTTPRedirectHandler
 import uuid
+import weakref
 
 
 SESSION_ID = re.compile(r'session-[a-f0-9]{8}-[a-f0-9]{4}-[45][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}', re.I)
@@ -86,6 +87,102 @@ class LocalLogin(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+# DSH 0.4 explicitly separates browser logins and non-interactive API peers.
+# Keep the Mux socket open for the lifetime of the SSH reader. Neither the
+# launch credential nor a cookie is passed as an argument or written to disk.
+class ApiRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_LIFETIME = r"""
+const WS = require('./node_modules/ws')
+let socket
+const end = () => {
+  if (!socket) process.exit(0)
+  socket.close()
+  setTimeout(() => process.exit(0), 800).unref()
+}
+process.stdin.on('end', end)
+process.stdin.on('error', end)
+const line = require('node:readline').createInterface({input:process.stdin})
+line.once('line', raw => {
+  const {origin,cookie} = JSON.parse(raw)
+  if (!/^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(origin) || !cookie) process.exit(1)
+  socket = new WS('ws' + origin.slice(4) + '/api/remote.mux', {
+    origin, headers: {cookie}, handshakeTimeout: 8000, followRedirects: false
+  })
+  socket.once('error', () => process.exit(1))
+  socket.once('close', () => process.exit(0))
+  socket.once('open', () => process.stdout.write('ready\n'))
+})
+"""
+
+
+def disconnect_api(child):
+    import subprocess
+    try:
+        try:
+            child.stdin.close()
+        except BrokenPipeError:
+            pass
+        child.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+    finally:
+        child.stdout.close()
+
+
+def api_lifetime(origin, cookies):
+    import select
+    import subprocess
+    app = Path(os.environ['base'])/'runtime/app'
+    node = app.parent/'node-v24.22.3-linux-x64/bin/node'
+    require(app.resolve(strict=True) == app and node.resolve(strict=True) == node)
+    require((app/'node_modules/ws').resolve(strict=True) == app/'node_modules/ws')
+    require(all(p.stat().st_uid == os.getuid() and not (p.stat().st_mode & 0o022)
+                for p in (app, node, app/'node_modules/ws')))
+    data = Request(origin + '/api/remote.mux')
+    cookies.add_cookie_header(data)
+    cookie = data.get_header('Cookie')
+    require(cookie and '\n' not in cookie and '\r' not in cookie)
+    child = subprocess.Popen([node, '-e', _LIFETIME], cwd=app, env={'LANG':'C.UTF-8'},
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        child.stdin.write((json.dumps({'origin': origin, 'cookie': cookie})+'\n').encode())
+        child.stdin.flush()
+        require(select.select([child.stdout], [], [], 12)[0] and child.stdout.readline(6) == b'ready\n')
+        return child
+    except BaseException:
+        disconnect_api(child)
+        raise
+
+
+def connect_api(origin, launch, cookies):
+    from urllib.error import HTTPError
+    require(re.fullmatch(r'http://127\.0\.0\.1:\d{4,5}', origin) and 1024 <= int(origin.rsplit(':', 1)[1]) <= 65535)
+    require(re.fullmatch(re.escape(origin) + r'/[?]token=[A-Za-z0-9_-]+', launch))
+    entry = origin + '/connect?' + urlsplit(launch).query + '&interactions=none'
+    opener = build_opener(ProxyHandler({}), ApiRedirect(), HTTPCookieProcessor(cookies))
+    try:
+        response = opener.open(Request(entry, headers={'Origin':origin}), timeout=12)
+    except HTTPError as response:
+        with response:
+            ok = response.code == 302 and response.headers.get_all('Location') == ['./api/remote.mux']
+        if not ok:
+            raise ConfigurationError('Unexpected API handoff') from None
+    else:
+        response.close()
+        raise ConfigurationError('Missing API handoff')
+    return api_lifetime(origin, cookies)
+
+
 class Observer:
     def __init__(self, profile):
         self.stage = os.environ['stage']
@@ -112,7 +209,14 @@ class Observer:
         require(sum(p['roots'] == [os.environ['worktree']] for p in cfg['projects']) == 1)
         return cfg
 
+    def close(self):
+        release = getattr(self, '_release_api', None)
+        if release is not None:
+            self._release_api = None
+            release()
+
     def login(self, capture_batches=False):
+        self.close()
         pid = (self.runtime/'web.pid').read_text().strip()
         require(pid.isdecimal() and int(pid) > 1)
         self.pid = pid
@@ -126,21 +230,27 @@ class Observer:
         self.launch = links[-1]
         self.cookies = CookieJar()
         self.client = self.opener()
-        with self.client.open(self.launch, timeout=12) as response:
-            require(response.status == 200 and response.url == self.origin + '/')
-            if capture_batches:
-                parser = ClientBatches()
-                try:
-                    parser.feed(response.read(1024 * 1024).decode('utf-8', errors='replace'))
-                except (OSError, ValueError):
-                    return []
-                return parser.paths
+        peer = connect_api(self.origin, self.launch, self.cookies)
+        self._release_api = weakref.finalize(self.cookies, disconnect_api, peer)
+        try:
+            with self.client.open(self.origin + '/', timeout=12) as response:
+                require(response.status == 200 and response.url == self.origin + '/')
+                if capture_batches:
+                    parser = ClientBatches()
+                    try:
+                        parser.feed(response.read(1024 * 1024).decode('utf-8', errors='replace'))
+                    except (OSError, ValueError):
+                        return []
+                    return parser.paths
+        except BaseException:
+            self.close()
+            raise
 
     def opener(self):
         return build_opener(ProxyHandler({}), LocalLogin(self.origin), HTTPCookieProcessor(self.cookies))
 
     def reader(self):
-        # One in-memory browser login per SSH generation. Each worker owns
+        # One non-interactive API peer per SSH generation. Each worker owns
         # its opener and probe state. The Host still checks every HTTP request.
         other = Observer(self.profile)
         require(other.origin == self.origin and other.config == self.config and
@@ -579,6 +689,13 @@ class Observer:
 
 
 def serve(observer, local_port):
+    try:
+        _serve(observer, local_port)
+    finally:
+        observer.close()
+
+
+def _serve(observer, local_port):
     """A private SSH stdio protocol, not an HTTP server or an arbitrary RPC proxy."""
     batches = observer.login(capture_batches=True)
     print(json.dumps({'port':local_port, 'batches':batches}), flush=True)
