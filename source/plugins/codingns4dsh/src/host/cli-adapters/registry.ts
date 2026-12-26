@@ -1,3 +1,4 @@
+import { SELECTION_EVIDENCE } from '../../shared/contracts/cli-adapter.js'
 import { hasNativeStepNoticeInput } from './native-step-input.js'
 import { CodexAccountPreflightError } from './codex-account.js'
 import { normalize } from 'node:path'
@@ -534,8 +535,8 @@ export class CodingNsCliAdapterRegistry {
         ? { credentialRefs: config.credentialRefs }
         : sameAdapter && previous?.credentialRefs !== undefined ? { credentialRefs: previous.credentialRefs } : {}),
     }
-    if (config.modelId?.trim() || config.effortId?.trim()) this.selectionOrigins.set(sessionId, '任务设置')
-    else if (!previousSelection?.modelId) this.selectionOrigins.set(sessionId, rememberedSelection?.modelId ? '订阅默认偏好' : '宿主默认')
+    if (config.modelId?.trim() || config.effortId?.trim()) this.selectionOrigins.set(sessionId, SELECTION_EVIDENCE.task)
+    else if (!previousSelection?.modelId) this.selectionOrigins.set(sessionId, rememberedSelection?.modelId ? SELECTION_EVIDENCE.subscription : SELECTION_EVIDENCE.host)
     this.sessions.set(sessionId, normalized)
     this.sessionStore?.upsert(sessionId, normalized)
     if (options.rememberPreference === false && options.inheritSelection === false) this.scopedSelections.add(sessionId)
@@ -729,13 +730,13 @@ export class CodingNsCliAdapterRegistry {
   private readonly selectionOrigins = new Map<string, string>()
   private readonly usageSelections = new Map<string, { adapterId: string; model: string; effort: string }>()
   private noteUsageSelection(sessionId: string, adapterId: string, model?: string, effort?: string): void {
-    this.usageSelections.set(sessionId, { adapterId, model: model || '未记录', effort: effort || '默认' })
+    this.usageSelections.set(sessionId, { adapterId, model: model || SELECTION_EVIDENCE.missing, effort: effort || SELECTION_EVIDENCE.defaultEffort })
   }
 
   selectionDetails(sessionId: string) {
     const config = this.getSession(sessionId)
-    const origin = this.crossRoute(sessionId) ? '交接设置'
-      : this.selectionOrigins.get(sessionId) ?? (this.sessionStore?.get(sessionId) || this.sessions.has(sessionId) ? '任务设置' : '宿主默认')
+    const origin = this.crossRoute(sessionId) ? SELECTION_EVIDENCE.handoff
+      : this.selectionOrigins.get(sessionId) ?? (this.sessionStore?.get(sessionId) || this.sessions.has(sessionId) ? SELECTION_EVIDENCE.task : SELECTION_EVIDENCE.host)
     return {
       origin, adapterId: config.adapterId, model: config.modelId, effort: config.effortId,
       last: this.usageSelections.get(sessionId),

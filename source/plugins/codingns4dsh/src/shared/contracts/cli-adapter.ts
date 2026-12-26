@@ -5,6 +5,12 @@ import type { AntigravityOrchestratorSelection } from './antigravity-orchestrato
 /** Codingns4DSH 当前可接入的外部 Agent 标识。内部字段沿用 cli 命名以保持协议兼容。 */
 export type CodingNsCliAdapterId = string
 
+/** Preserve historical selection evidence on the wire across mixed Host versions. */
+export const SELECTION_EVIDENCE = {
+  missing: '未记录', defaultEffort: '默认', handoff: '交接设置', task: '任务设置',
+  subscription: '订阅默认偏好', host: '宿主默认',
+} as const
+
 /** 外部 Agent 的运行态；缺省表示旧版适配器未声明运行态。 */
 export type CodingNsCliRuntimeState = 'ready' | 'installed' | 'missing'
 

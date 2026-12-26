@@ -23,6 +23,7 @@ import {
 } from './service-tier.js'
 import { DshButton, DshInput, DshModal, DshRiskConfirmation, rankModelByName, resolveControlIcon, resolveCloseFillIcon, resolveDataIcon } from '../dsh-capabilities/client/primitives-adapter.js'
 import { composerSlotSelector } from '../dsh-capabilities/client/composer-slot-selectors.js'
+import { SELECTION_EVIDENCE } from '../shared/contracts/cli-adapter.js'
 import { HandoffSlot, slotId } from './handoff.js'
 import type { HandoffState } from './handoff.js'
 import { providerIconUrl } from './provider-icons.js'
@@ -552,6 +553,7 @@ function AgentSlot(props: CliSlotProps): ReactElement {
   }
   if (locked && sessionId && ['codex', 'antigravity', 'dsh'].includes(selection.adapterId)) {
     return createElement(HandoffSlot, {
+      t,
       key: sessionId, id: sessionId, label: current.name, adapter: selection.adapterId, running: Boolean(session?.running),
       changed: (state: HandoffState) => {
         if (state.epoch < 1) return
@@ -1384,17 +1386,21 @@ function ModelSlot(props: CliSlotProps & { readonly subscriptionOnly?: boolean }
     }, pane === 'root' && !loading && createElement('div', {
       key: 'selection-summary', 'data-selection-summary': '', style: { fontSize: uiFontSize(12), lineHeight: 1.55, padding: '5px 10px 9px', overflowWrap: 'anywhere', borderBottom: '1px solid #8883' },
     },
-      createElement('div', null, '下次 · ', selection.adapterId, ' · ', modelLabel, ' · ', effortLabel),
+      createElement('div', null, t('selection.next'), ' · ', selection.adapterId, ' · ', modelLabel, ' · ', effortLabel),
       createElement('div', { style: { opacity: 0.78 } },
-        detail?.origin ?? '当前选择', ' · ',
-        ({ 'full-access': '完全访问', 'full-access-confirm': '完全访问，执行前确认', 'read-only': '只读', 'workspace-write': '工作区写入' } as Record<string,string>)[detail?.access ?? ''] ?? detail?.access ?? '按主框权限',
+        detail?.origin === SELECTION_EVIDENCE.handoff ? t('selection.handoff')
+          : detail?.origin === SELECTION_EVIDENCE.task ? t('selection.task')
+          : detail?.origin === SELECTION_EVIDENCE.subscription ? t('selection.subscription')
+          : detail?.origin === SELECTION_EVIDENCE.host ? t('selection.host')
+          : detail?.origin ?? t('selection.current'), ' · ',
+        ({ 'full-access': t('selection.full'), 'full-access-confirm': t('selection.confirm'), 'read-only': t('selection.read'), 'workspace-write': t('selection.write') } as Record<string,string>)[detail?.access ?? ''] ?? detail?.access ?? t('selection.inherit'),
       ),
-      detail?.last && createElement('div', { style: { opacity: 0.78 } }, '最近有用量的请求 · ', detail.last.adapterId, ' · ', detail.last.model, ' · ', detail.last.effort === '默认' ? '默认（可能沿用原会话）' : detail.last.effort),
-      detail?.last && (detail.last.adapterId !== selection.adapterId || (model?.id && detail.last.model !== '未记录' && detail.last.model !== model.id) || (selection.effortId && detail.last.effort !== '默认' && detail.last.effort !== selection.effortId))
-        && createElement('div', { style: { fontWeight: 550 } }, '本次选择与上次请求不同'),
+      detail?.last && createElement('div', { style: { opacity: 0.78 } }, t('selection.recent'), ' · ', detail.last.adapterId, ' · ', detail.last.model === SELECTION_EVIDENCE.missing ? t('selection.missing') : detail.last.model, ' · ', detail.last.effort === SELECTION_EVIDENCE.defaultEffort ? t('selection.default') : detail.last.effort),
+      detail?.last && (detail.last.adapterId !== selection.adapterId || (model?.id && detail.last.model !== SELECTION_EVIDENCE.missing && detail.last.model !== model.id) || (selection.effortId && detail.last.effort !== SELECTION_EVIDENCE.defaultEffort && detail.last.effort !== selection.effortId))
+        && createElement('div', { style: { fontWeight: 550 } }, t('selection.changed')),
       (modelUnavailable || (storedEffort && storedEffort !== 'default' && storedEffort !== effortValue))
-        && createElement('div', { role: 'alert' }, '原模型或强度不可用，请重新核对'),
-      createElement('div', { style: { opacity: 0.72 } }, '修改选择也可能影响同订阅新任务的默认偏好。'),
+        && createElement('div', { role: 'alert' }, t('selection.unavailable')),
+      createElement('div', { style: { opacity: 0.72 } }, t('selection.remember')),
     ), ...menu, ...(nativeRefresh
       ? [createElement('div', { key: 'updating', role: 'status', style: modelLoadingMenuStyle }, t('cli.refreshingModels'))]
       : canRecover && catalog?.fallback && !loading

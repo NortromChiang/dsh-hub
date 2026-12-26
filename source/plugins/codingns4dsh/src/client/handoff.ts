@@ -1,4 +1,5 @@
 import { createElement as h, useEffect, useRef, useState } from 'react'
+import type { CodingNsTranslator } from './locale.js'
 import type { CSSProperties, ReactElement } from 'react'
 import { useDismissOnOutsidePointer } from './popup-dismiss.js'
 import { dshPopupSurfaceStyle, dshThemeColor as color } from './theme.js'
@@ -65,13 +66,14 @@ function lockSending(root: HTMLElement): () => void {
 }
 
 interface Props {
+  t:CodingNsTranslator
   id:string
   label:string
   adapter:string
   running:boolean
   changed:(state:HandoffState)=>void
 }
-export function HandoffSlot({id,label,adapter,running,changed}:Props):ReactElement {
+export function HandoffSlot({t,id,label,adapter,running,changed}:Props):ReactElement {
   const ref=useRef<HTMLDivElement|null>(null)
   const seq=useRef(0)
   const writing=useRef(false)
@@ -89,7 +91,7 @@ export function HandoffSlot({id,label,adapter,running,changed}:Props):ReactEleme
   const locked=Boolean(transition||state?.pending||waiting||busy)
   const selected=state?.targets?.find(t=>t.adapterId===target)
   const current=selected?.models?.find(m=>m.id===model)
-  const showNotice=notice||(!state?'此会话暂时无法交接，请检查原订阅和工作区。':'')
+  const showNotice=notice?t(notice):(!state?t('handoff.offline'):'')
   useDismissOnOutsidePointer(ref,open,()=>setOpen(false))
   useEffect(()=>{
     if(locked&&ref.current)return lockSending(ref.current)
@@ -114,7 +116,7 @@ export function HandoffSlot({id,label,adapter,running,changed}:Props):ReactEleme
       const result=await post(id,'cross-state',{models})
       if(n===seq.current)apply(result)
     }catch{
-      if(seq.current===n)setNotice('连接暂不可用，重新连接后核对执行者。')
+      if(seq.current===n)setNotice('handoff.connection')
     }
   }
   useEffect(()=>{
@@ -147,49 +149,49 @@ export function HandoffSlot({id,label,adapter,running,changed}:Props):ReactEleme
       if(!next.transition)setOpen(false)
     }catch{
       setWaiting(true)
-      setNotice('交接结果待核对，草稿已保留。')
+      setNotice('handoff.uncertain')
     }finally{writing.current=false;setBusy(false)}
   }
   const name=state?names[state.owner]:label
   const icon=providerIconUrl(state?slotId(state.owner):adapter)
-  const mode=transition?transition.status==='blocked'?'等待核对':transition.status==='checking'?'核对中':'本轮后切换':state?.pending||waiting?'待核对':name
+  const mode=transition?transition.status==='blocked'?t('handoff.blocked'):transition.status==='checking'?t('handoff.checking'):t('handoff.after'):state?.pending||waiting?t('handoff.pending'):name
   return h('div',{ref,style:{position:'relative',minWidth:0},'data-codingns-agent':state?slotId(state.owner):adapter,
     'data-handoff-state':transition?.status??(state?.pending||waiting?'pending':'idle'),'data-handoff-epoch':state?.epoch},
-    h('button',{type:'button',className:'codingns4dsh-agent-trigger','data-handoff-open':'','aria-label':'切换订阅，当前为 '+name,'aria-expanded':open,
+    h('button',{type:'button',className:'codingns4dsh-agent-trigger','data-handoff-open':'','aria-label':t('handoff.current', { name }),'aria-expanded':open,
       onClick:()=>{if(!open){setTarget(undefined);setModel('');setEffort('')}setOpen(!open)},
-      title:transition?name+' → '+names[transition.target]:name+' · 切换订阅',style:{...action,...row,whiteSpace:'nowrap',height:30,color:locked?color.accent:color.labelPrimary}},
+      title:transition?name+' → '+names[transition.target]:t('handoff.trigger', { name }),style:{...action,...row,whiteSpace:'nowrap',height:30,color:locked?color.accent:color.labelPrimary}},
       icon&&h('img',{src:icon,alt:'',style:{width:19,height:19,objectFit:'contain'}}),
       h('span',{className:locked?'':'codingns4dsh-agent-label'},mode),h('span',{style:muted,'aria-hidden':true},'⌄')),
-    open&&h('div',{role:'dialog','aria-label':'切换主任务订阅',style:menu},
-      h('div',{style:row},h('strong',null,transition?'交接主任务':'切换主任务订阅'),
-        h('button',{type:'button',style:action,'aria-label':'关闭交接',onClick:()=>setOpen(false)},'×')),
+    open&&h('div',{role:'dialog','aria-label':t('handoff.switch'),style:menu},
+      h('div',{style:row},h('strong',null,transition?t('handoff.handoff'):t('handoff.switch')),
+        h('button',{type:'button',style:action,'aria-label':t('handoff.close'),onClick:()=>setOpen(false)},'×')),
       h('div',{style:muted},name,state?' · '+state.model:''),
       transition?h('div',null,
         h('strong',null,'→ ',names[transition.target]),h('div',{style:muted},transition.model),
-        h('p',{role:'status',style:muted},transition.reason || (transition.status==='blocked'?'原会话状态未确认，请核对回执和订阅。':
-          state?.running?'本轮结束后切换。手动停止后，需等工具完全停下。':'正在确认上一轮和工具已停止。草稿不会自动发送。')),
+        h('p',{role:'status',style:muted},transition.reason || (transition.status==='blocked'?t('handoff.unknown'):
+          state?.running?t('handoff.running'):t('handoff.waiting'))),
         h('div',{style:row},
-          h('button',{type:'button','data-handoff-cancel':'',onClick:()=>void change(true),disabled:busy,style:action},'撤销交接'),
-          transition.canStop&&h('button',{type:'button','data-handoff-stop':'',onClick:()=>void change(true,true),disabled:busy,style:primary},'停止本轮并交接'))):
-      state?.pending?h('div',{style:muted,role:'status'},state.pendingReason||'上一轮回执待核对，暂不能交接。'):
+          h('button',{type:'button','data-handoff-cancel':'',onClick:()=>void change(true),disabled:busy,style:action},t('handoff.cancel')),
+          transition.canStop&&h('button',{type:'button','data-handoff-stop':'',onClick:()=>void change(true,true),disabled:busy,style:primary},t('handoff.stop')))):
+      state?.pending?h('div',{style:muted,role:'status'},state.pendingReason||t('handoff.receipt')):
       state?.targets&&h('div',{style:{display:'grid',gap:10}},
-        h('div',{style:row},...state.targets.map(t=>{
-          const active=t.adapterId===state.owner
-          const disabled=active||!t.canTakeOver||!t.models?.length||busy
-          return h('button',{key:t.adapterId,type:'button','data-handoff-target':t.adapterId,disabled,'aria-pressed':target===t.adapterId,
-            style:{...action,padding:'7px 6px',border:'1px solid transparent',borderColor:target===t.adapterId?color.accent:'transparent',
-              color:target===t.adapterId?color.accent:disabled?color.labelTertiary:'inherit',cursor:disabled?'default':'pointer'},
-            onClick:()=>choose(t.adapterId),title:active?'正在使用':t.signInRequired?'请先登录':disabled?'当前不可用':names[t.adapterId]},names[t.adapterId])
+        h('div',{style:row},...state.targets.map(candidate=>{
+          const active=candidate.adapterId===state.owner
+          const disabled=active||!candidate.canTakeOver||!candidate.models?.length||busy
+          return h('button',{key:candidate.adapterId,type:'button','data-handoff-target':candidate.adapterId,disabled,'aria-pressed':target===candidate.adapterId,
+            style:{...action,padding:'7px 6px',border:'1px solid transparent',borderColor:target===candidate.adapterId?color.accent:'transparent',
+              color:target===candidate.adapterId?color.accent:disabled?color.labelTertiary:'inherit',cursor:disabled?'default':'pointer'},
+            onClick:()=>choose(candidate.adapterId),title:active?t('handoff.active'):candidate.signInRequired?t('handoff.signIn'):disabled?t('handoff.unavailable'):names[candidate.adapterId]},names[candidate.adapterId])
         })),
-        state.targets.some(t=>t.signInRequired)&&h('div',{style:muted},'使用 DeepSeek 前请先登录账号。'),
-        selected&&h('select',{style:field,'aria-label':'接手模型','data-handoff-model':'',value:model,onChange:(e:{currentTarget:HTMLSelectElement})=>{setModel(e.currentTarget.value);setEffort('')}},
+        state.targets.some(t=>t.signInRequired)&&h('div',{style:muted},t('handoff.login')),
+        selected&&h('select',{style:field,'aria-label':t('handoff.model'),'data-handoff-model':'',value:model,onChange:(e:{currentTarget:HTMLSelectElement})=>{setModel(e.currentTarget.value);setEffort('')}},
           ...selected.models?.map(m=>h('option',{key:m.id,value:m.id},m.label))??[]),
-        current?.efforts?.length?h('select',{style:field,'aria-label':'思考强度',value:effort,onChange:(e:{currentTarget:HTMLSelectElement})=>setEffort(e.currentTarget.value)},
-          h('option',{value:''},'默认思考强度'),...current.efforts.map(v=>h('option',{key:v,value:v},v))):null,
-        h('div',{style:muted},'交接时同步可见主对话。侧聊保留在侧栏，切换后由你发送下一条消息。'),
-        h('div',{style:row},h('button',{type:'button',style:action,onClick:()=>void read(true)},'刷新'),
+        current?.efforts?.length?h('select',{style:field,'aria-label':t('handoff.effort'),value:effort,onChange:(e:{currentTarget:HTMLSelectElement})=>setEffort(e.currentTarget.value)},
+          h('option',{value:''},t('handoff.defaultEffort')),...current.efforts.map(v=>h('option',{key:v,value:v},v))):null,
+        h('div',{style:muted},t('handoff.scope')),
+        h('div',{style:row},h('button',{type:'button',style:action,onClick:()=>void read(true)},t('handoff.refresh')),
           h('button',{type:'button','data-handoff-submit':'',style:{...primary,opacity:!current||locked?0.5:1},disabled:!current||locked,
-            onClick:()=>void change()},state.running?'本轮后切换':'确认切换'))),
-      showNotice&&h('div',{role:'status',style:muted},showNotice,h('button',{type:'button',style:action,onClick:()=>void read(true)},'重试')),
-      state&&!state.targets&&!transition&&!state.pending&&!showNotice&&h('div',{style:muted},'正在读取订阅…')))
+            onClick:()=>void change()},state.running?t('handoff.after'):t('handoff.confirm')))),
+      showNotice&&h('div',{role:'status',style:muted},showNotice,h('button',{type:'button',style:action,onClick:()=>void read(true)},t('handoff.retry'))),
+      state&&!state.targets&&!transition&&!state.pending&&!showNotice&&h('div',{style:muted},t('handoff.loading'))))
 }
