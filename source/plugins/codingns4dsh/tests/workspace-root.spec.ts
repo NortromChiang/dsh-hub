@@ -57,3 +57,26 @@ test('Registry 缺失、get 抛错或路径非字符串时返回不可用', () =
   }), 'ws'), null)
   assert.deepEqual(listWorkspaceRoots({ get() { throw new Error('without inject') } }), [])
 })
+
+test('DSH 0.4 root follows only a matching environment and never a stale fallback', () => {
+  const row = { id: 'a', defaultEnvironmentId: 'e' }
+  const dir = { kind: 'dir', path: '/project' }
+  const env = { id: 'e', resources: [dir] }
+  const registry = {
+    get: () => row,
+    list: () => [{ id: 'a', path: '/stale' }],
+    environments: { get: (key: string) => key === 'e' ? env : undefined },
+  }
+  const ctx = context(registry)
+  assert.equal(resolveWorkspaceRoot(ctx, 'a'), '/project')
+  assert.equal(resolveWorkspaceRoot(ctx, 'b'), null)
+  env.id = 'wrong'
+  assert.equal(resolveWorkspaceRoot(ctx, 'a'), null)
+  env.id = 'e'
+  for (const resources of [[], [dir, dir], [{ ...dir, path: './project' }], [{ ...dir, kind: 'file' }]]) {
+    env.resources = resources
+    assert.equal(resolveWorkspaceRoot(ctx, 'a'), null)
+  }
+  env.resources = [dir]
+  assert.deepEqual(listWorkspaceRoots(context({ ...registry, list: () => [row] })), ['/project'])
+})

@@ -37,7 +37,8 @@ test('the Host-only selector validates native membership and leaves toolbar defa
   const context = new Context()
   const id = 'session-00000000-0000-4000-8000-000000000001'
   const path = '/managed/project'
-  const workspace = { path, sessionIds: [id] }
+  const workspace = { id: 'approved', defaultEnvironmentId: 'env', sessionIds: [id] }
+  const environment = { id: 'env', resources: [{ kind: 'dir', path }] }
   const archivedSessionIds: string[] = []
   const nativeDefault = { provider: 'native', model: 'toolbar-model' }
   let selection = nativeDefault
@@ -50,7 +51,8 @@ test('the Host-only selector validates native membership and leaves toolbar defa
   context.provide('agentDefaultModel', { currentSelection: () => nativeDefault,
     saveSelection: () => assert.fail('Owner selection must never change the native default'),
   })
-  context.provide('workspaceRegistry', { get: (workspaceId: string) => workspaceId === 'approved' ? workspace : undefined, archivedSessionIds })
+  context.provide('workspaceRegistry', { environments: { get: (key: string) => key === 'env' ? environment : undefined },
+    get: (workspaceId: string) => workspaceId === 'approved' ? workspace : undefined, archivedSessionIds })
   context.provide('sessionController', { agents: {
     resolveAgent: async (sessionId: string) => { assert.equal(sessionId, id); return { agent } },
     serializeImageAdmission: async (current: typeof agent, task: () => unknown) => {
@@ -86,6 +88,9 @@ test('the Host-only selector validates native membership and leaves toolbar defa
     archivedSessionIds.push(id)
     await assert.rejects(service.select(choice), { code: 'CODINGNS_CLI_INVALID_SESSION' })
     archivedSessionIds.pop()
+    beforeAdmission = () => { environment.resources[0]!.path = '/changed' }
+    await assert.rejects(service.select(choice), { code: 'CODINGNS_CLI_INVALID_SESSION' })
+    environment.resources[0]!.path = path
     beforeAdmission = () => { workspace.sessionIds = [] }
     await assert.rejects(service.select(choice), { code: 'CODINGNS_CLI_INVALID_SESSION' })
     assert.deepEqual(selection, nativeDefault)

@@ -1,3 +1,4 @@
+import { readWorkspacePath } from '../workspace-root.js'
 import { boundExecutionRoot } from '../execution-root.js'
 import { isNativeApprovalMode, isSubscriptionNativeApprovalAdapter, resolveNativeApprovalPermission, resolveSubscriptionNativeApprovalPermission } from '../../shared/native-approval-modes.js'
 import { ZcodeSubagentService } from './zcode-subagent-service.js'
@@ -653,7 +654,10 @@ export function createCliAdaptersFeature(options: {
               authorize?.()
               const locations = asRecord(readOptionalContextService(dshContext, 'workspaceRegistry'))
               const workspace = typeof locations?.get === 'function' ? asRecord(locations.get(workspaceId)) : null
-              if (workspace?.path !== workspacePath || !Array.isArray(workspace.sessionIds) || !workspace.sessionIds.includes(sessionId) ||
+              const root = workspace && 'defaultEnvironmentId' in workspace
+                ? readWorkspacePath(locations, workspace) : workspace?.path
+              if (!workspace || (workspace.id !== undefined && workspace.id !== workspaceId) ||
+                root !== workspacePath || !Array.isArray(workspace.sessionIds) || !workspace.sessionIds.includes(sessionId) ||
                 !Array.isArray(locations?.archivedSessionIds) || locations.archivedSessionIds.includes(sessionId) ||
                 registry.isHistoryProtected(sessionId)) throw refused()
             }

@@ -1,3 +1,4 @@
+import { readWorkspacePath } from '../workspace-root.js'
 import type { FeatureModule } from '../../shared/contracts/feature.js'
 import type { CodingNsHostServices } from './types.js'
 import { homedir, hostname } from 'node:os'
@@ -776,7 +777,7 @@ export function ensureLocalWorkspaceSummaries(
     if (!isRecordValue(item)) return []
     const workspaceId = textValue(item.id) ?? textValue(item.workspaceId) ?? textValue(item.key)
     if (workspaceId === undefined || known.has(workspaceId)) return []
-    const path = textValue(item.path) ?? textValue(item.cwd) ?? workspaceId
+    const path = readWorkspacePath(registry, item) ?? workspaceId
     return [{
       key: `${local.hostId}:${workspaceId}`,
       hostId: local.hostId,

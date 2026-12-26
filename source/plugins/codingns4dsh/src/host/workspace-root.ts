@@ -3,7 +3,8 @@
  *
  * PeerHost Git runs on the target Host without a terminal session, so it cannot
  * use the terminal-filled `workspaceRoots` cache. Lookup must work from the live
- * registry: DSH entities expose `id` + `path` getter; follow views use
+ * registry. DSH 0.4 resolves defaultEnvironmentId through environments; older
+ * entities expose an id and a path getter. Follow views use
  * `workspaceId` / `key` and `cwd`.
  */
 
@@ -24,9 +25,10 @@ export function resolveWorkspaceRoot(ctx: WorkspaceRootContext, workspaceId: str
   if (id === '') return null
   const registry = readWorkspaceRegistry(ctx)
   if (registry === undefined) return null
-  const fromGet = readPath(callRegistryGet(registry, id))
-  if (fromGet !== null) return fromGet
-  return readPath(findListedWorkspace(registry, id))
+  const row = callRegistryGet(registry, id) ?? findListedWorkspace(registry, id)
+  const actual = workspaceEntryId(row)
+  if (actual !== undefined && actual !== id) return null
+  return readWorkspacePath(registry, row)
 }
 
 export function listWorkspaceRoots(ctx: WorkspaceRootContext): readonly string[] {
@@ -37,7 +39,7 @@ export function listWorkspaceRoots(ctx: WorkspaceRootContext): readonly string[]
     if (!Array.isArray(listed)) return []
     const roots: string[] = []
     for (const entry of listed) {
-      const path = readPath(entry)
+      const path = readWorkspacePath(registry, entry)
       if (path !== null) roots.push(path)
     }
     return roots
@@ -86,9 +88,26 @@ function workspaceEntryId(value: unknown): string | undefined {
   return undefined
 }
 
-function readPath(value: unknown): string | null {
+/** Re-read the directory on each check. Never fall back to a stale path for a
+ * workspace which names an environment. Hub-owned operations bind one root. */
+export function readWorkspacePath(registry: unknown, value: unknown): string | null {
   if (value === null || value === undefined || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
+  if ('defaultEnvironmentId' in record) {
+    try {
+      const key = record.defaultEnvironmentId
+      if (typeof key !== 'string' || key === '' || !workspaceEntryId(value)) return null
+      const { environments } = registry as { environments?: { get(id: string): {
+        id: string; resources: Array<{ kind: string; path: string }>
+      } | undefined } }
+      const environment = environments?.get(key)
+      if (environment?.id !== key || !Array.isArray(environment.resources) || environment.resources.length !== 1) return null
+      const [root] = environment.resources
+      if (root?.kind !== 'dir' || typeof root.path !== 'string' || !root.path.startsWith('/') || root.path.includes('\0')) return null
+      if ('path' in record && record.path !== root.path) return null
+      return root.path
+    } catch { return null }
+  }
   for (const key of WORKSPACE_PATH_KEYS) {
     const candidate = record[key]
     if (typeof candidate === 'string' && candidate.trim() !== '') return candidate.trim()

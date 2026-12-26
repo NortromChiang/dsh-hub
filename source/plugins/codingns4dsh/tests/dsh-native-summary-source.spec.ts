@@ -36,3 +36,14 @@ test('缺少稳定 DSH 服务时 source 明确降级而不是伪造空成功', a
   assert.match(source.reason ?? '', /未提供/u)
   assert.deepEqual(await source.load(), [])
 })
+
+test('workspace summary resolves the new DSH environment on each refresh', async () => {
+  const dir = { kind: 'dir', path: '/one' }
+  const source = createDshNativeSummarySource({ get: () => ({
+    list: () => [{ id: 'w', defaultEnvironmentId: 'e' }],
+    environments: { get: (id: string) => ({ id, resources: [dir] }) },
+  }) } as never, undefined)
+  assert.equal((await source.load())[0]?.path, '/one')
+  dir.path = '/two'
+  assert.equal((await source.load())[0]?.path, '/two')
+})

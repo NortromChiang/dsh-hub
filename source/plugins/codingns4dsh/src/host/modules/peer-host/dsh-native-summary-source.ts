@@ -1,3 +1,4 @@
+import { readWorkspacePath } from '../../workspace-root.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AggregateWorkspaceSource, PeerHostWorkspaceSessionSummarySource } from './peer-host-aggregate-service.js'
 
@@ -19,18 +20,18 @@ export function createDshNativeSummarySource(ctx: Context | undefined, sessions:
     available: true,
     async load(signal) {
       const sessionsValue = sessionList === undefined ? sessions?.list() ?? [] : await sessionList(signal)
-      return buildSummary(readList(workspaceRegistry), sessionsValue)
+      return buildSummary(workspaceRegistry, sessionsValue)
     },
   }
 }
 
-function buildSummary(workspaces: readonly unknown[], sessions: readonly unknown[]): readonly AggregateWorkspaceSource[] {
+function buildSummary(registry: Record<string, unknown> | undefined, sessions: readonly unknown[]): readonly AggregateWorkspaceSource[] {
   const entries = new Map<string, { name: string; path: string; sessions: unknown[] }>()
-  for (const raw of workspaces) {
+  for (const raw of readList(registry)) {
     const value = asRecord(raw)
     const id = readText(value, ['id', 'workspaceId', 'key'])
     if (id === null) continue
-    entries.set(id, { name: readText(value, ['displayName', 'name', 'title']) ?? id, path: readText(value, ['path', 'cwd']) ?? id, sessions: [] })
+    entries.set(id, { name: readText(value, ['displayName', 'name', 'title']) ?? id, path: readWorkspacePath(registry, value) ?? id, sessions: [] })
   }
   for (const raw of sessions) {
     const value = asRecord(raw)
