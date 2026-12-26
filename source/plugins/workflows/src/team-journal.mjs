@@ -80,7 +80,8 @@ export function teamJournal(db,tx){
         const known=find(creation)
         if(known){
           const old=read(known)
-          check(old.owner===run.owner&&old.text===run.text&&old.mode===run.mode,'请求标识已使用')
+          check(old.owner===run.owner&&old.text===run.text&&old.mode===run.mode&&
+            old.outbox[0]?.activationKey===run.outbox[0]?.activationKey,'请求标识已使用')
           return old
         }
         check(!get("SELECT 1 FROM collab_runs WHERE owner=? AND phase NOT IN ('cancelled','completed')",run.owner),'本会话已有运行')

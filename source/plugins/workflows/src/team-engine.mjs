@@ -69,21 +69,34 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
     spec.stamp=stamp
     return spec
   }
+  const activations=new Map()
   async function activate(p){
     const session=p.sessionId,creation=digest([workspaceId,session,idOf(p)])
-    const prompt=text(p.text,'任务说明',64000)
-    const known=book.find(creation)
-    if(known){
-      const r=book.read(known)
-      check(r.text===prompt&&r.owner===session&&digest(r.outbox[0].attachments||[])===digest(content(p.attachments)),
-        '重复请求的内容不一致')
+    const prompt=text(p.text,'任务说明',64000),attachments=content(p.attachments)
+    const known=book.find(creation),r=known&&book.read(known),flight=activations.get(session)
+    const old=r||flight?null:active(session)
+    const mode=explicitMode(prompt,p.mode||r?.mode||flight?.mode||old?.run.mode||'architect')
+    // The live stop point can change after a user decision. Bind retries to
+    // the original request, including concurrent retries during preflight.
+    const key=digest([prompt,attachments,mode,p.stopAfter||''])
+    if(r){
+      const first=r.outbox[0]
+      check(r.owner===session&&(first.activationKey?first.activationKey===key:
+        r.text===prompt&&r.mode===mode&&digest(first.attachments||[])===digest(attachments)),'重复请求的内容不一致')
       return summary(r)
     }
-    const old=active(session)
+    if(flight){
+      check(flight.creation===creation&&flight.key===key,'重复请求的内容不一致')
+      return flight.result
+    }
     check(!old||(old.binding.kind==='owner'&&terminal(old.run)),'当前会话已有协作任务，请直接对话')
-    const mode=explicitMode(prompt,p.mode||old?.run.mode||'architect')
+    const result=start(session,creation,prompt,attachments,mode,old?.run,p.stopAfter,key)
+    activations.set(session,{creation,key,mode,result})
+    try{return await result}finally{activations.delete(session)}
+  }
+  async function start(session,creation,prompt,attachments,mode,prior,stopAfter,key){
     const selection=await driver.selection({workspaceId,sessionId:session})
-    const r=make(session,selection,mode,prompt,old?.run,p.stopAfter)
+    const r=make(session,selection,mode,prompt,prior,stopAfter)
     const previous=await driver.latest(session)
     const checks=await Promise.all([selection,...r.overrides.map(k=>r.roles[k])].map(checked))
     for(const result of checks)check(result.ok,result.code||'所选模型或档位不可用')
@@ -91,7 +104,8 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
     check(same(selection,driver.currentSelection(workspaceId,session)),'主控模型已变化')
     if(!previous.requestId)await driver.nameOwner(session,r.skills.coordinators[mode].title+' · '+
       (r.plan?.split('/').slice(-2).join('/')||prompt.replace(/^\/workflow\s*/iu,'').slice(0,36)))
-    const first=makeDelivery(r,{kind:'owner',sessionId:session,prompt:r.text,binding:selection,attachments:content(p.attachments)})
+    const first=makeDelivery(r,{kind:'owner',sessionId:session,prompt:r.text,binding:selection,attachments})
+    first.activationKey=key
     first.previousRequestId=previous.requestId??null
     const result=book.create(r,creation)
     clock.schedule()

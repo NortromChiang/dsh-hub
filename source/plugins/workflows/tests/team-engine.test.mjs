@@ -1166,3 +1166,37 @@ test('a read-only dispatcher cannot approve technical decisions or silently remo
   assert.equal(h.scope('main').readOnly,true)
   assert.equal((await h.run()).dispatches.length,0)
 })
+
+test('concurrent activation retries cannot substitute attachments, role or stop point',async t=>{
+  const h=fixture(t)
+  let titles=0
+  h.driver.nameOwner=async()=>{titles++}
+  const request={requestId:'stable',text:'按计划处理',mode:'architect',stopAfter:'A',
+    attachments:[{type:'file',receiptId:'A'}]}
+  const activate=(extra={})=>h.rpc('activate',{...request,...extra})
+  const changed=[{attachments:[{type:'file',receiptId:'B'}]},{mode:'dispatcher'},{stopAfter:'B'}]
+  const [first,replay,competing,...others]=await Promise.allSettled([activate(),activate(),
+    activate({requestId:'other',text:'另一份任务'}),...changed.map(activate)])
+  assert.equal(first.status,'fulfilled')
+  assert.equal(replay.value.id,first.value.id)
+  assert.equal(competing.status,'rejected')
+  assert.deepEqual(others.map(x=>x.status),changed.map(()=>'rejected'))
+  assert.equal(titles,1)
+  await h.recover()
+  assert.equal((await activate()).id,first.value.id)
+  for(const change of changed)await assert.rejects(activate(change),/重复请求/u)
+  await h.step()
+  assert.equal(h.sends.length,1)
+  assert.deepEqual(h.sends[0].attachments,request.attachments)
+  assert.equal((await h.run()).stopAfter,'A')
+})
+
+test('failed activation releases the request so its original payload can be retried',async t=>{
+  const h=fixture(t)
+  let attempts=0
+  h.driver.nameOwner=async()=>{if(attempts++===0)throw Error('title unavailable')}
+  await assert.rejects(h.start(),/title unavailable/u)
+  await h.start()
+  await h.step()
+  assert.equal(h.sends.length,1)
+})
