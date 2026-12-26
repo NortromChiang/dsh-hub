@@ -129,7 +129,7 @@ test('Client 构建产物包含模块卡片、设置面板和 Host RPC 调用', 
     'settings.section', 'id: "codingns"', 'label: "Codingns4DSH"', 'Codingns4DSH 功能模块',
     'details', 'summary', 'role: "switch"', 'aria-label', 'aria-disabled', 'pointerEvents',
     'disabled: disabled || busy', 'aria-modal', '添加中…', '添加中转服务器', 'https://channel.codingns.com:1443',
-    '局域网访问', '入口加载时会补齐', '中转访问服务', '绑定 Host',
+    '局域网访问', '中转访问服务', '绑定 Host',
     'settings/get', 'settings/set', '远程设置读取失败',
     'settings.subscribe(listener)', 'settings.getSnapshot()',
     'crypto', 'randomUUID',
@@ -209,7 +209,8 @@ test('Client 构建产物声明 Cordis 服务依赖', async () => {
   }
   const injectDeclaration = clientSourceText.match(/export const inject = \[([^\]]+)\]/u)?.[1] ?? ''
   assert.doesNotMatch(injectDeclaration, /remote\.terminal/u)
-  assert.match(clientSourceText, /const terminalRemote =/u)
+  assert.match(clientSourceText, /subscriptionOnly: true/u)
+  assert.match(clientSourceText, /registry\.registerMany\(\[cliAdaptersFeature\]\)/u)
 })
 
 test('Client 入口兼容 DSH 0.1.7 ConfigForm，不把旧 settingsScope 作为硬依赖', async () => {
@@ -259,10 +260,10 @@ test('Client 构建产物提供自有 webTerminals 与 Sidebar 终端', async ()
   assert.match(source, /codingnsTerminal/u)
 })
 
-test('Client 终端 Remote 通过显式嵌套注入读取，避免 Cordis 代理越权访问', async () => {
+test('订阅版不接管原生终端，不经根或注入代理读取未声明的终端 Remote', async () => {
   const source = await readFile(clientSource, 'utf8')
-  assert.match(source, /settingsCtx\.inject\(\['remote\.codingnsTerminal'\]/u)
-  assert.match(source, /terminalCtx\.get\('remote\.codingnsTerminal'\)/u)
+  assert.doesNotMatch(source, /remote\.(?:codingnsTerminal|terminal)\b/u)
+  assert.doesNotMatch(source, /\bterminalRemote\b/u)
   assert.doesNotMatch(source, /ctx\.get\('remote\.codingnsTerminal'\)/u)
   assert.doesNotMatch(source, /settingsCtx\.remote\.codingnsTerminal/u)
 })
