@@ -45,35 +45,47 @@ export function createSessionPromptAdapter(value: unknown): SessionPromptAdapter
       const prompt = (ctx.get?.('systemPrompt') ?? ctx.systemPrompt) as PromptService | undefined
       const original = prompt?.assemble
       if (typeof original !== 'function' || prompt === undefined) return () => undefined
+      let disposed = false
       const transformedByWaterfall = new WeakMap<object, boolean>()
       const disposeWaterfall = ctx.on?.('system-prompt/assemble', async (_assembly: unknown, context: any, next: () => Promise<SessionPromptAssembly>) => {
         const assembly = await next()
+        if (disposed) return assembly
         const scope = sessionPromptScope(context?.agent, context?.signal)
         if (scope.sessionId === '' || scope.subagent || !Array.isArray(assembly?.sections)) return assembly
         const hasTools = Array.isArray(assembly.tools)
         const input = hasTools ? assembly : { ...assembly, tools: [] }
         const transformed = await transform(input, scope)
+        if (disposed) return assembly
         if (context !== null && typeof context === 'object') transformedByWaterfall.set(context, hasTools)
         return transformed
       }, { global: true, prepend: true })
       const wrapped = async function (this: unknown, context?: any): Promise<SessionPromptAssembly> {
         const assembly = await original.call(this, context)
+        if (disposed) return assembly
         const scope = sessionPromptScope(context?.agent, context?.signal)
         const hasWaterfallResult = context !== null && typeof context === 'object' && transformedByWaterfall.has(context)
         const waterfallHadTools = hasWaterfallResult ? transformedByWaterfall.get(context) === true : false
         if (hasWaterfallResult) transformedByWaterfall.delete(context)
         if (waterfallHadTools || scope.sessionId === '' || scope.subagent || !Array.isArray(assembly?.sections) || !Array.isArray(assembly.tools)) return assembly
         const transformed = await transform({ ...assembly, sections: [], tools: assembly.tools }, scope)
-        return { ...assembly, tools: transformed.tools ?? [] }
+        return disposed ? assembly : { ...assembly, tools: transformed.tools ?? [] }
       }
+      let installed = false
       try {
         prompt.assemble = wrapped
+        installed = true
       } catch {
-        return typeof disposeWaterfall === 'function' ? disposeWaterfall as () => void : () => undefined
+        // A read-only service can still use the waterfall alone.
       }
       return () => {
-        prompt.assemble = original
-        if (typeof disposeWaterfall === 'function') disposeWaterfall()
+        if (disposed) return
+        disposed = true
+        try {
+          // A later plugin may retain our wrapper as its delegate.
+          if (installed && prompt.assemble === wrapped) prompt.assemble = original
+        } finally {
+          if (typeof disposeWaterfall === 'function') disposeWaterfall()
+        }
       }
     },
   }

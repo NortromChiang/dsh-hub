@@ -449,3 +449,27 @@ test('real DSH assembly accepts translated copies, enforces complete sections, a
   const unchanged = await prompts.assemble({ agent, scope: agent } as never)
   assert.equal(unchanged.tools[0].description, original)
 })
+
+test('disposing an older prompt adapter leaves later owners intact and inert hooks transparent', async () => {
+  let removed = 0
+  let translations = 0
+  const prompt = { async assemble(_context: unknown) { return { sections: [], tools: [] } } }
+  const dispose = createSessionPromptAdapter({
+    systemPrompt: prompt,
+    on() { return () => { removed++ } },
+  }).install(async assembly => { translations++; return assembly })
+  const previous = prompt.assemble
+  const later = async (context: unknown) => ({ ...await previous(context), later: true })
+  prompt.assemble = later
+  const context = { agent: { id: 'test' } }
+  await later(context)
+  assert.equal(translations, 1)
+  const inFlight = later(context)
+  dispose()
+  dispose()
+  assert.equal(prompt.assemble, later)
+  assert.equal(removed, 1)
+  assert.equal((await inFlight).later, true)
+  await later(context)
+  assert.equal(translations, 1)
+})
