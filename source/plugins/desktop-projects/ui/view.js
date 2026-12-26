@@ -4,7 +4,43 @@
     const browserWorkspace=p=>'dsh-project-tree/'+p.host+'/'+p.profile
     const warmTicket=/^http:\/\/127\.0\.0\.1:\d{4,5}\/open\/[a-f0-9-]{36}$/
     const recentRemoteKey='dsh-project-tree.recent-remote-profile'
+    const priorRemoteKey=recentRemoteKey+'.previous'
+    function rememberRemote(p){
+      try{
+        const recent=localStorage.getItem(recentRemoteKey)
+        if(recent===p.profile)return
+        if(recent)localStorage.setItem(priorRemoteKey,recent)
+        localStorage.setItem(recentRemoteKey,p.profile)
+      }catch{}
+    }
     let prepareRemote=()=>{}
+    // Park at most two unselected native documents. Loading the Web shell can
+    // restore its most recent blank. Never ask it to create a draft to warm up.
+    function prepareDocument(p){
+      if(local(p)||!epochOK(p))return false
+      const slots=frames.get().slice()
+      if(slots.some(f=>frameId(f.p)===frameId(p)))return true
+      // A stale document may still own a draft. Only explicit navigation
+      // can replace that generation or reveal a different workspace.
+      if(slots.some(f=>f.p.host===p.host&&f.p.profile===p.profile))return false
+      const candidates=catalog.get().filter(w=>frameId(w)===frameId(p)&&w.status==='ready')
+      const latest=candidates.flatMap(w=>w.sessions.map(s=>({w,s})))
+        .sort((a,b)=>normalTime(b.s.updatedAt)-normalTime(a.s.updatedAt))[0]?.w
+      if(!latest?.sessions.some(s=>s.blank&&!s.archived&&!s.running&&!s.pending&&!s.reply&&!s.queued&&
+        !s.facts?.claimed&&!s.facts?.queued&&!s.facts?.questions&&!s.facts?.approvals))return false
+      const reserved=slots.filter(f=>f.standby)
+      if(reserved.length>=2)slots.splice(slots.indexOf(reserved[0]),1)
+      slots.push({p,nav:crypto.randomUUID(),standby:true})
+      frames.set(slots)
+      return true
+    }
+    const confirmedViews=new Map()
+    function alreadyOpen(ctx,p,s){
+      const target=selection.get()
+      return !!(target&&inPanel(ctx)&&realSessionId(s.sessionId)&&s.sessionId===target.s.sessionId&&
+        !s.selectedEvent&&!s.locator&&!s.archived&&projectKey(p)===projectKey(target.p)&&
+        frameId(p)===frameId(target.p)&&epochOK(p)&&confirmedViews.get(target.nav)?.(s.sessionId))
+    }
 
     // A remote chat lives in a separate document. Mirror only the three numeric
     // DSH typography settings, scoped to the embedded project, never its own window.
@@ -80,11 +116,14 @@
       const lifetime=new AbortController()
       const attempted=new Map()
       let pending,timer,busy=false,started=false
+      const prepared=new Set()
+      let recent=[]
+      try{recent=[localStorage.getItem(recentRemoteKey),localStorage.getItem(priorRemoteKey)].filter(Boolean)}catch{}
       function run(){
         if(busy||!pending||lifetime.signal.aborted)return
         const p=pending
         pending=null
-        if(!epochOK(p)||attempted.get(p.profile)===p.generation)return
+        if(!epochOK(p)||attempted.get(p.profile)===p.generation||frames.get().some(f=>frameId(f.p)===frameId(p)))return
         attempted.set(p.profile,p.generation)
         busy=true
         void warmProjectAssets(p,lifetime.signal).catch(()=>{}).finally(()=>{busy=false;run()})
@@ -97,14 +136,17 @@
         timer=setTimeout(run,delay)
       }
       function initial(projects){
-        if(started)return
-        let recent
-        try{recent=localStorage.getItem(recentRemoteKey)}catch{}
         const ready=projects.filter(p=>!local(p)&&p.primary&&p.status==='ready')
-        const p=ready.find(p=>p.profile===recent)||(!projects.some(p=>p.profile===recent&&p.status==='connecting')&&ready[0])
-        if(!p)return
-        started=true
-        schedule(p,0)
+        if(!recent.length){
+          if(!started&&ready.length){started=true;schedule(ready[0],0)}
+          return
+        }
+        for(const profile of recent){
+          const p=ready.find(p=>p.profile===profile)
+          if(!p||prepared.has(profile))continue
+          prepared.add(profile)
+          if(!prepareDocument(p))schedule(p,0)
+        }
       }
       function close(){lifetime.abort();clearTimeout(timer);pending=null}
       return {schedule,initial,close}
@@ -181,6 +223,11 @@
     }
     function navigate(ctx,p,s){
       if(p.status!=='ready')return
+      if(!local(p)&&alreadyOpen(ctx,p,s)){
+        problem.set('')
+        confirmVisit(p,s)
+        return
+      }
       const next=resolveFrame(p,s)
       const valid=()=>selection.get()===next
       problem.set('')
@@ -191,7 +238,7 @@
           if(selection.get()?.nav===next.nav)problem.set('工作区暂不可用，请刷新后重试。')
         })
       }else{
-        try{localStorage.setItem(recentRemoteKey,p.profile)}catch{}
+        rememberRemote(p)
         // Reordering keyed webviews detaches the previous Electron guest. Keep
         // the mount order stable when going from one remote back to another.
         const slots=frames.get().slice()
@@ -217,6 +264,15 @@
       const {p}=intent
       const bridge=window.dshDesktop.browser
       const key=frameId(p)
+      useEffect(()=>{
+        if(!intent.standby)return
+        const retire=()=>{
+          if(frames.get().includes(intent))frames.set(frames.get().filter(f=>f!==intent))
+        }
+        const timer=setTimeout(retire,300000)
+        const off=catalog.subscribe(()=>{if(!epochOK(p))retire()})
+        return ()=>{clearTimeout(timer);off()}
+      },[intent.nav])
       // Mount the native guest once per active profile, outside the keyed main slot.
       // Layout switches hide it without unloading its native drafts or attachment state.
       useLayoutEffect(()=>{
@@ -237,32 +293,55 @@
       },[active,key])
       useEffect(()=>{
         let stopFonts,disposed=false,reservation,web,attached=false,ready=false,request,seq=0,timer
+        let booting=false,broken=false
+        const forget=()=>{if(request)confirmedViews.delete(request.target.nav)}
         const mount=container.current.querySelector('.dt-mount')
         const timeout=()=>{
           clearTimeout(timer)
-          timer=setTimeout(()=>{if(!disposed)setStatus('无法打开指定会话，请重试。')},55000)
+          timer=setTimeout(()=>{if(!disposed){broken=true;forget();setStatus('无法打开指定会话，请重试。')}},55000)
         }
         const release=()=>{if(reservation){bridge.release(reservation.lease).catch(()=>{});reservation=null}}
-        const failed=()=>{clearTimeout(timer);if(!disposed)setStatus('连接中断或工作区不匹配，请重试。')}
+        const failed=()=>{
+          if(disposed)return
+          broken=true
+          forget()
+          clearTimeout(timer)
+          setStatus('连接中断或工作区不匹配，请重试。')
+        }
         const navigateGuest=async()=>{
-          if(disposed||!attached||!current.current)return
+          if(disposed||!current.current)return
+          if(broken){if(!current.current.standby)again(n=>n+1);return}
+          if(!attached||booting)return
           const target=current.current,v=++seq
           if(!epochOK(target.p))return failed()
-          setStatus('正在打开会话…');timeout()
+          forget()
+          timeout()
+          // During the launch redirect all clicks join one login. Once the
+          // document is ready only the last intent may consume its channel.
+          if(!ready)booting=true
+          else if(request?.target.standby&&projectKey(request.target.p)===projectKey(target.p)&&
+              performance.now()-request.started<30000){
+            request.target=target
+            try{routeGuest()}catch{failed()}
+            return
+          }
           try{
+            const started=performance.now()
             const result=await call({action:'frame',...route(target.p),reuse:ready})
-            if(disposed||seq!==v||current.current!==target||!epochOK(target.p))return
+            if(disposed||seq!==v||broken)return
+            if(!epochOK(target.p))return failed()
             if(!/^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(result.origin)||!/^[\da-f-]{36}$/.test(result.channel))throw Error()
-            request={...result,target}
+            request={...result,target,started}
             if(ready)routeGuest()
             else{
               if(!/^http:\/\/127\.0\.0\.1:\d{4,5}\/open\/[\da-f-]+$/.test(result.src))throw Error()
               await web.loadURL(result.src)
             }
-          }catch{if(v===seq)failed()}
+          }catch{if(v===seq&&(!ready||target===current.current))failed()}
         }
         function routeGuest(){
-          if(!request||disposed||request.target!==current.current||!epochOK(request.target.p))return
+          if(!request||disposed||broken||request.target!==current.current||!epochOK(request.target.p))return
+          if(request.target.standby){clearTimeout(timer);return}
           const url=new URL(web.getURL())
           if(url.origin!==request.origin||url.pathname!=='/'||url.search)return failed()
           const {sessionId,entryKey}=request.target.s
@@ -272,12 +351,13 @@
           value.replyIdentity=true
           value.followMain=true
           const dest=request.origin+'/#dsh-tree/'+request.channel+'/'+encodeURIComponent(JSON.stringify(value))
-          void web.loadURL(dest).catch(()=>{if(request?.target===current.current)failed()})
+          const sent=request
+          void web.loadURL(dest).catch(()=>{if(request===sent&&sent.target===current.current)failed()})
         }
         // Only the guest plugin talks to its own workspace controller. No script injection.
         let lastLink
         function observe(){
-          if(!request||disposed||!ready)return
+          if(!request||disposed||broken||!ready||request.target.standby)return
           const url=new URL(web.getURL())
           if(url.origin!==request.origin)return failed()
           if(request.target!==current.current)return
@@ -298,6 +378,13 @@
             if(!id&&request.visited!==undefined)return
             if((id&&!realSessionId(id))||(request.target.s.sessionId&&request.target.s.sessionId!==id))return failed()
             clearTimeout(timer);setStatus('')
+            if(id){
+              const openedRequest=request
+              confirmedViews.set(request.target.nav,sessionId=>{
+                if(disposed||broken||request!==openedRequest||current.current!==request.target||sessionId!==id)return false
+                try{return web.getURL()===request.origin+'/'+opened+'/'+id}catch{return false}
+              })
+            }
             if(selection.get()?.nav!==request.target.nav||!inPanel(ctx)||!epochOK(request.target.p)||request.visited===id)return
             request.visited=id
             if(id)observeSession(request.target,id)
@@ -305,6 +392,7 @@
           }else if(url.hash==='#dsh-failed/'+request.channel)failed()
         }
         timeout()
+        send.current=navigateGuest
         void (async()=>{
           const value=await bridge.acquire(browserWorkspace(p))
           reservation=value
@@ -317,13 +405,14 @@
             if(!ready&&request){
               const currentUrl=new URL(web.getURL())
               if(currentUrl.origin===request.origin&&currentUrl.pathname==='/'&&!currentUrl.search){
-                ready=true
+                ready=true;booting=false
                 stopFonts=syncGuestFonts(web,()=>{
                   if(disposed||!request||!epochOK(request.target.p))return false
                   const current=new URL(web.getURL())
                   return current.origin===request.origin&&current.pathname==='/'&&!current.search
                 })
-                routeGuest()
+                if(request.target===current.current)routeGuest()
+                else void navigateGuest()
               }
             }
           })
@@ -331,22 +420,23 @@
           web.addEventListener('did-navigate',()=>{if(ready)observe()})
           web.addEventListener('did-fail-load',e=>{if(e.isMainFrame&&e.errorCode!==-3)failed()})
           web.addEventListener('render-process-gone',failed)
-          send.current=navigateGuest
           mount.append(web)
         })().catch(failed)
-        return ()=>{disposed=true;clearTimeout(timer);seq++;send.current=null;stopFonts?.();web?.remove();release()}
+        return ()=>{disposed=true;forget();clearTimeout(timer);seq++;send.current=null;stopFonts?.();web?.remove();release()}
       },[key,retry])
       useLayoutEffect(()=>{
         current.current=intent
-        setStatus('正在打开会话…')
+        if(!intent.standby)setStatus('正在打开会话…')
         void send.current?.()
       },[intent.nav])
       const online=epochOK(p)
       const message=online?status:'远端连接已中断。恢复后请重新选择会话。'
-      return h('div',{className:'dt-guest',ref:container,'data-tree-profile':p.profile,'aria-hidden':!active,
-          style:{visibility:'hidden',display:active?'block':'none'}},
-        h('div',{className:'dt-mount',style:{visibility:message?'hidden':'inherit'}}),
-        message?h('div',{className:'dt-load',role:'status'},message,
+      return h('div',{className:'dt-guest',ref:container,'data-tree-profile':p.profile,'aria-hidden':!active,inert:!active,
+          style:intent.standby?
+            {left:'-2px',top:'-2px',width:'1px',height:'1px',opacity:0,pointerEvents:'none'}:
+            {visibility:'hidden',display:active?'block':'none'}},
+        h('div',{className:'dt-mount',style:{visibility:message&&!intent.standby?'hidden':'inherit'}}),
+        message?h('div',{className:'dt-load',role:'status','data-opening':message==='正在打开会话…'},message,
           online&&message.includes('重试')?button('重新连接',()=>{setStatus('正在连接…');again(n=>n+1)}):null):null)
     }
     function GuestLayer({ctx,usePanelInfo}){
