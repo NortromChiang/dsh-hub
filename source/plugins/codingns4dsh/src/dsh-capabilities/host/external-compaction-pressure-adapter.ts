@@ -61,7 +61,7 @@ export function createExternalCompactionPressureAdapter(context: unknown): Exter
         }
         return next()
       }
-      const stops = ['agent/pre-step', 'agent/request', 'agent/request-error'].map(name =>
+      const stops = ['agent/pre-step', 'agent/request', 'agent/request-error', 'agent/request-finish'].map(name =>
         ctx.on(name, before, { global: true, prepend: true }))
       return async () => {
         if (!active) return

@@ -75,6 +75,8 @@ export function createDshCapabilityRegistry(
       detect: supportsExternalCompactionPressure, create: createExternalCompactionPressureAdapter })
     add({ id: 'session-external-compaction-pressure-rc2', capability: 'session.external-compaction-pressure', supportedDsh: '>=0.3.0-rc.2 <=0.3.0-rc.4', runtime, priority: 10, status: 'supported', introducedIn: '0.3.0-rc.2',
       detect: supportsExternalCompactionPressure, create: createExternalCompactionPressureAdapter })
+    add({ id: 'session-external-compaction-pressure-040rc1', capability: 'session.external-compaction-pressure', supportedDsh: '>=0.4.0-rc.1 <=0.4.0-rc.1', runtime, priority: 10, status: 'supported', introducedIn: '0.4.0-rc.1',
+      detect: supportsExternalCompactionPressure, create: createExternalCompactionPressureAdapter })
     for (const [capability, id] of [['plugin.update.inspect', 'plugin-manager-inspect-021'], ['plugin.update.apply', 'plugin-manager-install-021']] as const) {
       add({ id, capability, supportedDsh: '>=0.2.1-rc.2', runtime, priority: 10, status: 'supported', introducedIn: '0.2.1-rc.2',
         detect: supportsPluginUpdateManager, create: createPluginUpdateManager })

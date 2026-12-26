@@ -39,9 +39,9 @@ const castContext = (ctx: Context) => ctx as unknown as {
 test('automatic compaction guard is scoped to the tested Host version and requires lifecycle hooks', () => {
   assert.equal(supportsExternalCompactionPressure({}), false)
   const ctx = { get() {}, on() {} }
-  for (const version of ['0.2.2-alpha.1', '0.2.2-alpha.2', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4', '0.2.3-alpha.5', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5']) {
+  for (const version of ['0.2.2-alpha.1', '0.2.2-alpha.2', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4', '0.2.3-alpha.5', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-alpha.3', '0.4.0-rc.1', '0.4.0-rc.2']) {
     const capability = createDshCapabilityRegistry(version, 'host', ctx).getProfile(ctx).capabilities.get('session.external-compaction-pressure')
-    assert.equal(capability?.status, ['0.2.2-alpha.1', '0.2.3-alpha.5', '0.3.0-rc.1', '0.3.0-rc.5'].includes(version) ? 'unavailable' : 'ready', version)
+    assert.equal(capability?.status, ['0.2.2-alpha.1', '0.2.3-alpha.5', '0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-alpha.3', '0.4.0-rc.2'].includes(version) ? 'unavailable' : 'ready', version)
   }
 })
 
@@ -66,6 +66,7 @@ test('root and isolated preset services skip only automatic external compaction 
   try {
     assert.equal(await waterfall('agent/pre-step', () => root.compactIfNeeded(agent, 'pressure', signal)), null)
     assert.equal(await waterfall('agent/request-error', () => preset.compactIfNeeded(agent, 'context-overflow', signal)), null)
+    assert.equal(await waterfall('agent/request-finish', () => preset.compactIfNeeded(agent, 'context-overflow', signal)), null)
     assert.deepEqual(root.calls, [])
     assert.deepEqual(preset.calls, [])
 
@@ -139,7 +140,7 @@ function resolveRuntimePackage(baseDir: string, name: string): string {
 // The agent event dispatcher, journal, token meter and compaction middleware are
 // the npm runtime's. Inputs and summary failure are synthetic and use no provider.
 test('External CLI 292-step regression through the shipped compaction listeners', { skip: runtime === undefined }, async () => {
-  assert.ok(runtimeVersion === '0.2.3-alpha.3' || runtimeVersion === '0.2.3-alpha.4' || (runtimeVersion === '0.3.0-rc.2' || runtimeVersion === '0.3.0-rc.3' || runtimeVersion === '0.3.0-rc.4'), `unexpected runtime version: ${String(runtimeVersion)}`)
+  assert.ok(runtimeVersion === '0.2.3-alpha.3' || runtimeVersion === '0.2.3-alpha.4' || (runtimeVersion === '0.3.0-rc.2' || runtimeVersion === '0.3.0-rc.3' || runtimeVersion === '0.3.0-rc.4' || runtimeVersion === '0.4.0-rc.1'), `unexpected runtime version: ${String(runtimeVersion)}`)
   const [cordis, agents, sessions, projections, meter, compact, llm] = await Promise.all([
     'cordis', 'dsh-agent', 'dsh-session', 'dsh-session-projection', 'dsh-token-meter', 'dsh-compaction-basic', 'dsh-llm',
   ].map(name => import(pathToFileURL(resolveRuntimePackage(runtime!, name)).href)))
@@ -150,7 +151,7 @@ test('External CLI 292-step regression through the shipped compaction listeners'
   let pruneCalls = 0
   let enabled = true
   const route = (provider: string) => ({ provider, model: 'fixture' })
-  const dataService = (runtimeVersion === '0.3.0-rc.2' || runtimeVersion === '0.3.0-rc.3' || runtimeVersion === '0.3.0-rc.4')
+  const dataService = (runtimeVersion === '0.3.0-rc.2' || runtimeVersion === '0.3.0-rc.3' || runtimeVersion === '0.3.0-rc.4' || runtimeVersion === '0.4.0-rc.1')
     ? new (await import(pathToFileURL(resolveRuntimePackage(runtime!, 'dsh-session-data')).href)).SessionDataService(ctx)
     : undefined
   if (dataService) {
@@ -203,9 +204,13 @@ test('External CLI 292-step regression through the shipped compaction listeners'
     downstream.push('request')
     return route(provider)
   })
-  const error = (provider: string, step: number, code = llm.CONTEXT_WINDOW_EXCEEDED_CODE) => events.waterfall('agent/request-error', {
-    turn: 0, step, provider, signal, failure: { message: 'fixture request failed', code },
-  }, async () => { downstream.push(code); return undefined })
+  const error = (provider: string, step: number, code = llm.CONTEXT_WINDOW_EXCEEDED_CODE) => {
+    const failure = { message: 'fixture request failed', code }
+    const finish = runtimeVersion === '0.4.0-rc.1'
+    return events.waterfall(finish ? 'agent/request-finish' : 'agent/request-error', {
+      turn: 0, step, provider, signal, ...(finish ? { reason: { kind: 'error', failure } } : { failure }),
+    }, async () => { downstream.push(code); return undefined })
+  }
   const runtimeAdapter = createDshCapabilityRegistry(runtimeVersion, 'host', ctx).getProfile(ctx)
     .capabilities.get('session.external-compaction-pressure')?.value as ReturnType<typeof createExternalCompactionPressureAdapter> | undefined
   assert.ok(runtimeAdapter, 'the shipped host must actually select this capability')
@@ -219,6 +224,14 @@ test('External CLI 292-step regression through the shipped compaction listeners'
     for (let step = 1; step <= 292; step++) {
       const message = llm.createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Pi transcript '.repeat(64) }] })
       session.append('user/message', message, { surfaceOp: 'append' })
+      // 0.4 protects unacknowledged user input even under overflow. Exercise a
+      // completed exchange before the next pressure check can compact it.
+      if (runtimeVersion === '0.4.0-rc.1' && (step === 1 || step === 292)) {
+        const reply = llm.createAssistantMessage({ source: route(external), content: [{ type: 'text', text: 'Answer' }] })
+        session.append('step/start', { turn: 0, step })
+        session.append('assistant/message', { turn: 0, step, message: reply, stream: [] }, { surfaceOp: 'append' })
+        session.append('step/end', { turn: 0, step })
+      }
       assert.equal((await preStep(external, step)).kind, 'enter')
       assert.deepEqual(await request(external, step), route(external))
       assert.equal(await error(external, step), undefined, 'preserve the request failure, without manufacturing a retry')

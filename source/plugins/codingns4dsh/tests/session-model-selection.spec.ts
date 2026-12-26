@@ -220,7 +220,7 @@ const version = available ? JSON.parse(readFileSync(join(controllerPackage, 'pac
 
 // DSH 0.3 separates the writable data from Session and registers the
 // projection service against sessionData before AgentLoop is installed.
-const splitSession = version === '0.3.0-rc.1' || version === '0.3.0-rc.4'
+const splitSession = version === '0.3.0-rc.1' || version === '0.3.0-rc.4' || version === '0.4.0-rc.1'
 const supportedRuntime = available && (version === DSH_TESTED_VERSION || splitSession)
 const runtimeModule = (name: string) => import(pathToFileURL(join(runtime, name, 'lib/index.js')).href)
 
@@ -235,6 +235,8 @@ async function nativeModelFixture(id: string, fallback: SessionModelSelection) {
   new AgentRegistry(ctx)
   const emptyPersona = { get: () => '' }
   new SystemPrompt(ctx, { includeHarnessIdentity: false, includeRuntimeContext: false,
+    ...(version === '0.4.0-rc.1' ? { toolOrder: { get: () => null }, includeHarnessIdentity: { get: () => false },
+      includeRuntimeContext: { get: () => false } } : {}),
     ...(splitSession ? { personaPrefix: emptyPersona, personaSuffix: emptyPersona } : {}) })
   for (const name of ['sessions', 'llm', 'tools']) ctx.provide(name, {})
   const loop = ctx.plugin(AgentLoop, { ...(!splitSession && { agents: [] }), maxParallelToolCalls: 1 })
@@ -273,6 +275,7 @@ test('fresh Grok image prompt passes real DSH admission without changing the nat
     },
   }
   const context = {
+    effect: fixture.ctx.effect.bind(fixture.ctx),
     typert: { lookups: { configure() {} }, contexts: { configureHost() {} } },
     sessionProjections: { stateOf: () => ({ pending: null }) },
     agentDefaultModel: { currentSelection: () => defaultSelection, saveSelection: () => assert.fail('Must not change the global default') },
