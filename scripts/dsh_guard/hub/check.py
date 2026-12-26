@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 HUB = HERE.parents[2]
 PROJECT = HUB
-TMP = PROJECT / '_tmp'
+TMP = HUB.parent / '_tmp'
 TESTS = HERE / 'tests'
 MAC_APP = Path('/Applications/DeepSeek Harness.app')
 CURRENT = HUB / 'release'
@@ -116,8 +116,11 @@ def run_tests(cmd, env):
 
 def run_node(role, names, node, env):
     specs = [TESTS / (name + '.test.mjs') for name in names]
-    specs.append(HUB / 'source/plugins/desktop-projects/test/edit.test.mjs')
-    specs.append(HUB / 'source/plugins/desktop-projects/test/guest-selection.test.mjs')
+    desktop = HUB / 'source/plugins/desktop-projects/test'
+    required = {'edit', 'guest-selection', 'navigation', 'workspace'}
+    files = sorted(desktop.glob('*.test.mjs'))
+    require({name+'.test.mjs' for name in required} <= {f.name for f in files}, 'Missing project tree tests')
+    specs.extend(files)
     output = run_tests([node, '--test', '--test-reporter=tap', '--test-concurrency=3', *specs],
                        {**env, 'DSH_GUARD_ROLE': role})
     stats = {k: int(v) for k, v in re.findall(

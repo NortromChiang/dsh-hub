@@ -55,7 +55,8 @@ def test(with_mac):
                    DSH_CODINGNS_MODULES=local['node_modules'],DSH_WORKFLOW_CONTRACT=str(ROOT))
     for suite,pat in [('tests','test*.py'),('scripts/dsh_guard','test_*.py'),('scripts/dsh_f1','test*.py')]:
         run(sys.executable,'-B','-m','unittest','discover','-s',suite,'-p',pat)
-    run('node','--test',*sorted((ROOT/'tests').glob('*.test.mjs')))
+    run('node','--test',*sorted((ROOT/'tests').glob('*.test.mjs')),
+        *sorted((ROOT/'source/plugins/desktop-projects/test').glob('*.test.mjs')))
     if with_mac:
         run('node','--test',*sorted((ROOT/'source/plugins/workflows/tests').glob('*.test.mjs')),env=env)
         for role in ('mac','linux'):
