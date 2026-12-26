@@ -68,12 +68,13 @@ python3 -B "$guard/workflows_mac.py" audit
 ## 新版验收顺序
 
 1. 记录 Mac、两个本地工作区、六个远端的实际版本、运行路径、架构和 CLI 构建号。核验官方来源、更新通道、签名、团队标识、安装包摘要、Linux npm 完整性和锁文件。核对已登记的长连接开关，仅传递白名单字段，禁止复制进程的完整环境。
-2. 在独立候选目录重建。冻结 Codingns4DSH 源码与配套依赖，补齐故障复现测试。只重建当前基线时可以使用以下命令。先把 `modules` 指向已校验的 Codingns 依赖目录，`sandbox` 指向配套沙箱依赖目录。
+2. 在独立候选目录重建。冻结 Codingns4DSH 源码与配套依赖，补齐故障复现测试。只重建当前基线时可以使用以下命令。用私有配置读取已校验的 Codingns 依赖目录，并将 `sandbox` 指向配套沙箱依赖目录。
 
    ```sh
+   coding_modules="$(PYTHONPATH="$hub/scripts" python3 -B -c 'from hub_config import load; print(load()["desktop"]["node_modules"])')"
    out="$(mktemp -d "$TMPDIR/dsh-rebuild-XXXXXXXX")"
    python3 -B "$hub/scripts/build.py" "$out/packages" \
-     --node-modules "$modules" --sandbox-dir "$sandbox" --verify
+     --node-modules "$coding_modules" --sandbox-dir "$sandbox" --verify
    ```
 
 3. 候选升级在独立工作树中更新对应版本与清单，变更内容须升版。将 `C` 指向带依赖的冻结源码，`MAC` 指向签名候选 App，`X` 指向 Linux 包内的 `app/node_modules/@deepseek-ai`。`verify.py --manifest` 从脚本所在仓库的 `release/latest/` 读取实包，仅改变清单路径不会改变取包位置。
@@ -115,8 +116,9 @@ python3 -B "$guard/fleet.py" "$release/manifest.json" 1 2 3 4 5 6 --source "$C"
 Mac 与 Web 各用对应的历史和用量包。项目树仅属于 Mac，guest 仅属于远端。每个环境核对包名、版本、SHA-256、实际加载状态与授权工作区。同 Host 下的多个工作区分别核对。回执回放分别选择两个角色，真实 CLI 检查由 `check.py --fleet` 调用 [cli-probe.mjs](cli-probe.mjs)，验证订阅归属、当前与归档历史、正文、续聊预检、错误账号拒绝以及 AGY ACP。无样本、未确认和其他来源单列。
 
 ```sh
+coding_modules="$(PYTHONPATH="$hub/scripts" python3 -B -c 'from hub_config import load; print(load()["desktop"]["node_modules"])')"
 for role in mac linux; do
-  DSH_GUARD_ROLE="$role" node --test "$guard/receipt-replay.mjs"
+  DSH_CODINGNS_MODULES="$coding_modules" DSH_GUARD_ROLE="$role" node --test "$guard/receipt-replay.mjs"
 done
 python3 -B "$guard/search_fleet.py" --offline
 python3 -B "$guard/search_fleet.py" --require-branch 1 2 3 4 5 6
