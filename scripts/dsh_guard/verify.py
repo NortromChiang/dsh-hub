@@ -73,32 +73,37 @@ def regression(source, mac, linux, version):
     check('TeamIdentifier=NAN929V4UM' in cert.stderr and 'Identifier=com.deepseek.dsh' in cert.stderr,'Mac identity')
     for runtime,exe,extra in [(mac_modules,str(signed),{'ELECTRON_RUN_AS_NODE':'1'}),(linux,'node',{})]:
         js="""const fs=require('node:fs'),path=require('node:path')
-for(const unit of ['dsh','dsh-compaction-basic','dsh-session','dsh-client-ui-commands','dsh-client-ui-input-trigger','dsh-client-ui-sidebar-right','dsh-client-ui-plan','dsh-session-store','dsh-attachment']){
+const split = process.argv[2]==='0.4.0-rc.1'
+const trigger = split ? 'dsh-client-input-trigger' : 'dsh-client-ui-input-trigger'
+for(const unit of new Set(['dsh','dsh-compaction-basic','dsh-session','dsh-client-ui-commands',trigger,'dsh-client-ui-input-trigger','dsh-client-ui-sidebar-right','dsh-client-ui-plan','dsh-session-store','dsh-attachment'])){
  const dir=path.join(process.argv[1],unit)
  if(JSON.parse(fs.readFileSync(path.join(dir,'package.json'))).version!==process.argv[2]) throw Error('Host version drift '+unit)
 }
 for(const [unit,source,terms] of [
  ['dsh-client-ui-conversation','client',['slash/input-consume-token','slash/input-begin-command','conversation.input','data-conversation-session']],
  ['dsh-client-ui-sidebar-right','client',['active(){','isExpanded(){','replaceTab','openResource(','this.mounted','kind:chosen.kind,contentId:address']],
- ['dsh-client-ui-input-trigger','client',['const WORD_CHAR=','function boundaryOk(','const detectTrigger=']],
+ [trigger,'client',['const WORD_CHAR=','function boundaryOk(','const detectTrigger=']],
  ['dsh-client-ui-plan','client',['conversation.plan-review.actions','sidebar.right.pane.tab','/plan off']],
  ['dsh-session-store','index',['validateSessionLog']],['dsh-plan-mode','index',['plan/mode','exit_plan_mode']],
  ['dsh-attachment','index',['admitPromptContent']],['dsh-compaction-basic','index',['compactPressure','compactIfNeeded']]]){
  const code=fs.readFileSync(path.join(process.argv[1],unit,'lib',source+'.js'),'utf8')
  for(const term of terms) if(!code.includes(term))throw Error('Contract changed '+unit+' '+term)
- if(unit==='dsh-client-ui-input-trigger'){
+ if(unit===trigger){
    const snippet=code.slice(code.indexOf('const WORD_CHAR='),code.indexOf('const detectTrigger='))
    const owns=require('node:vm').runInNewContext(snippet+';boundaryOk',{}, {timeout:1000})
    for(const prefix of ['','正文','X','5','_','。','，','(', ' ','🌟','𠮷']){
      const native=!/[\\p{L}\\p{N}_]/u.test(prefix.charAt(prefix.length-1))
      if(owns(prefix+'/plan',prefix.length,'/')!==native)throw Error('Host changed slash ownership')
    }
+   if(split)for(const prefix of ['https:', 'https:/', 'folder', '/']){
+     if(owns(prefix+'/plan',prefix.length,'/'))throw Error('Host changed slash exclusions')
+   }
  }
 }"""
         run([exe,'-e',js,str(runtime),version],source,{**env,**extra})
     run(['node','node_modules/typescript/bin/tsc','-p','tsconfig.json'],source,env)
     base=['--import','./tests/register-css-loader.mjs','--test','--test-reporter=tap','--test-concurrency=3']
-    suites='native-session-bridge external-compaction-pressure native-compaction-regressions session-compaction cli-native-compaction dsh-capability-registry dsh-capability-adapters cli-adapters-codex-lifecycle cli-adapters-codex-permissions cli-auto-compaction-display a0-subscription-hardening antigravity-plan-isolation plan-readonly-entry cli-adapters-antigravity-permissions session-title-optimization history-binding cli-adapters-antigravity-image subscription-model-catalog client-model-catalog-scope'.split()
+    suites='native-session-bridge external-compaction-pressure native-compaction-regressions session-compaction cli-native-compaction dsh-capability-registry dsh-capability-adapters cli-adapters-codex-lifecycle cli-adapters-codex-permissions cli-auto-compaction-display a0-subscription-hardening antigravity-plan-isolation plan-readonly-entry cli-adapters-antigravity-permissions session-title-optimization history-binding cli-adapters-antigravity-image subscription-model-catalog client-model-catalog-scope session-model-selection'.split()
     specs=[f'tests/{x}.spec.ts' for x in suites]
     # The Linux-only directory test is run on the installed Linux entry by the fleet probe.
     summary={'linuxRuntime':run(['node',*base,*specs],source,{**env,'CODINGNS_STAGE0_RUNTIME_DIR':str(linux)},int(sys.platform!='linux'))}
