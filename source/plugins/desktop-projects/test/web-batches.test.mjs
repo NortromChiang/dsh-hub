@@ -142,3 +142,64 @@ test('a stale or occupied port cannot become a replacement for an existing origi
   assert.equal(first.origin,next.origin)
   next.close()
 })
+
+test('only a lost current upgrade can request a new Peer, independent of HTTP traffic',async t=>{
+  const {connect,createServer}=await import('node:net')
+  const peers=[]
+  let reply='HTTP/1.1 101 Switching Protocols\r\n\r\n'
+  const server=createServer(socket=>{
+    peers.push(socket)
+    socket.on('error',()=>socket.destroy())
+    socket.once('data',()=>{
+      socket.write(reply.slice(0,9))
+      setImmediate(()=>socket.write(reply.slice(9)))
+    })
+  })
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  const endpoint=await bootEndpoint(server.address().port,0,null,()=>true)
+  t.after(()=>{endpoint.close();for(const socket of peers)socket.destroy();server.close()})
+  const attach=async()=>{
+    const socket=connect(endpoint.port,'127.0.0.1')
+    let data=''
+    socket.write('fixture')
+    for await(const chunk of socket.iterator({destroyOnReturn:false})){
+      data+=chunk
+      if(data.endsWith('\r\n\r\n'))break
+    }
+    assert.equal(data,reply)
+    const peer=peers.at(-1)
+    return async()=>{
+      const closed=once(socket,'close')
+      socket.resume()
+      peer.end()
+      await closed
+      await new Promise(r=>setImmediate(r))
+    }
+  }
+  endpoint.activate('first')
+  assert.equal(endpoint.owns('other'),false)
+  assert.equal(endpoint.owns('first'),true)
+  const previous=await attach(),current=await attach()
+  reply='HTTP/1.1 200 OK\r\n\r\n'
+  await (await attach())()
+  await previous()
+  assert.equal(endpoint.lost,undefined)
+  await current()
+  const loss=endpoint.lost
+  assert.match(loss,/^[a-f0-9-]{36}$/)
+  await (await attach())()
+  assert.equal(endpoint.lost,loss)
+  reply='HTTP/1.1 101 Switching Protocols\r\n\r\n'
+  const next=await attach()
+  assert.equal(endpoint.lost,undefined)
+  endpoint.activate('second')
+  assert.equal(endpoint.owns('first'),false)
+  await next()
+  assert.equal(endpoint.lost,undefined)
+  await (await attach())()
+  assert.match(endpoint.lost,/^[a-f0-9-]{36}$/)
+  assert.notEqual(endpoint.lost,loss)
+  endpoint.close()
+  assert.equal(endpoint.owns('second'),false)
+})

@@ -81,7 +81,7 @@ test('only a confirmed session in the current document can skip navigation',()=>
   assert.equal(u.alreadyOpen(ctx,p,active),false)
 })
 
-function host(){
+function host(overrides={}){
   let intent,url='about:blank',i=0
   const p=project(1),memo=[],layouts=[],effects=[],updates=[],timers=new Set()
   const acquire=Promise.withResolvers(),frames=[],urls=[]
@@ -97,8 +97,8 @@ function host(){
     })
   }
   const bridge={acquire:()=>acquire.promise,release:async()=>{}}
-  const ui=runInNewContext(code+'\n;({HostView,selection,catalog,alreadyOpen})',{
-    crypto,URL,performance,window:{dshDesktop:{browser:bridge}},
+  const ui=runInNewContext(code+'\n;if(globalThis.testRenew){post=testRenew;hiddenTicket=testLease};({HostView,selection,catalog,alreadyOpen})',{
+    crypto,URL,performance,AbortController,AbortSignal,window:{dshDesktop:{browser:bridge}},
     document:{createElement:()=>web,body:{style:{getPropertyValue:()=>''}}},
     MutationObserver:class{observe(){}disconnect(){}},
     h:()=>null,button:()=>null,confirmVisit:()=>updates.push('visit'),
@@ -109,7 +109,7 @@ function host(){
       return [ref.value,v=>{ref.value=typeof v==='function'?v(ref.value):v}]
     },
     useRef(){const j=i++;return memo[j]??={current:j===0?region:null}},
-    require:()=>({useLayoutEffect:hook(layouts),useEffect:hook(effects)})})
+    ...overrides,require:()=>({useLayoutEffect:hook(layouts),useEffect:hook(effects)})})
   ui.catalog.set([p])
   const render=(s,changes={})=>{
     i=0
@@ -384,4 +384,113 @@ test('only the exact Host response can establish a temporary operator',async t=>
     assert.equal(tickets.size,0)
   }
   assert.equal(count,6)
+})
+
+test('a renewal is bound to one lost socket, never navigates or opens a second DSH page',async t=>{
+  const {RemoteProfile}=await import('../src/tree.mjs')
+  const {get}=await import('node:http')
+  const {origin,cookie}=await operatorHost(t,(_req,res)=>{
+    res.writeHead(302,{Location:'./api/remote.mux','Set-Cookie':cookie}).end()
+  })
+  const p=project(1),profile=new RemoteProfile({},{host:p.host,profile:p.profile})
+  const endpoint={origin,owns:id=>id===channel}
+  profile.active={generation:p.generation,origin,endpoint}
+  profile.state='ready'
+  profile.entries=[p]
+  const calls=[]
+  profile.call=async(_conn,data)=>{
+    calls.push(data)
+    return {launch:'token=fixture',standby:'lists-v1'}
+  }
+  const args={action:'frame',generation:p.generation,workspaceId:p.workspaceId,projectId:p.projectId,standby:true,renew:channel}
+  const skipped=async args=>assert.deepEqual(await profile.dispatch(args),{skipped:true})
+  const visit=url=>new Promise((resolve,reject)=>get(url,res=>{res.resume();resolve(res)}).on('error',reject))
+  try{
+    await skipped(args)
+    endpoint.lost=crypto.randomUUID()
+    assert.equal(profile.snapshot()[0].operatorLoss,endpoint.lost)
+    await skipped({...args,renew:crypto.randomUUID()})
+    await skipped({...args,standby:false})
+    await assert.rejects(()=>profile.dispatch({...args,generation:'old'}))
+    assert.equal(calls.length,0)
+    const [ticket,concurrent]=await Promise.all([profile.dispatch(args),profile.dispatch(args)])
+    assert.deepEqual(concurrent,{skipped:true})
+    assert.deepEqual(Object.keys(ticket),['src'])
+    assert.ok(!JSON.stringify(ticket).includes('token='))
+    const reply=await visit(ticket.src)
+    assert.equal(reply.statusCode,200)
+    assert.equal(reply.headers.location,undefined)
+    assert.equal(reply.headers['cache-control'],'no-store')
+    assert.deepEqual(reply.headers['set-cookie'],[cookie])
+    await skipped(args)
+    assert.equal(calls.length,1)
+    assert.notEqual(calls[0].channel,channel)
+    assert.equal(calls[0].standby,true)
+    endpoint.lost=crypto.randomUUID()
+    const stale=await profile.dispatch(args)
+    endpoint.lost=undefined
+    assert.equal((await visit(stale.src)).statusCode,404)
+    assert.equal(profile.snapshot()[0].operatorLoss,undefined)
+  }finally{for(const dispose of profile.tickets)dispose()}
+})
+
+async function recoveryFixture(){
+  const renewals=[],leases=[]
+  const gate=Promise.withResolvers()
+  const f=host({
+    testRenew:async(path,request)=>{renewals.push([path,request]);return {src:primer}},
+    testLease:(_p,ticket,signal,partition)=>{leases.push({ticket,signal,partition});return gate.promise}
+  })
+  f.render()
+  await attach(f)
+  f.frames[0].resolve({origin,channel,src})
+  await settle()
+  f.dispatch('dom-ready',origin+'/#dsh-parked/'+channel)
+  return {f,gate,leases,renewals}
+}
+
+test('background renewal keeps the original partition and only the latest pending click',async()=>{
+  const {f,gate,leases,renewals}=await recoveryFixture()
+  const loss={...f.p,operatorLoss:'lost-1'}
+  f.ui.catalog.set([loss])
+  f.ui.catalog.set([loss])
+  f.render(blank)
+  f.render(active)
+  await settle()
+  assert.equal(renewals.length,1)
+  assert.equal(renewals[0][1].renew,channel)
+  assert.equal(leases.length,1)
+  assert.equal(leases[0].partition,'test')
+  assert.equal(leases[0].ticket,primer)
+  assert.deepEqual(f.urls,[src])
+  gate.resolve(true)
+  await settle()
+  assert.equal(f.urls.length,2)
+  assert.ok(decodeURIComponent(f.urls[1]).includes(active.sessionId))
+  f.ui.catalog.set([loss])
+  assert.equal(renewals.length,1)
+  assert.equal(f.updates.length,0)
+  f.close()
+  assert.ok(leases[0].signal.aborted)
+})
+
+test('a loss before the next poll can re-pair an existing session, never create, import or replay a visit',async()=>{
+  for(const target of [active,{}, {entryKey:'private'},blank]){
+    const {f,gate,renewals}=await recoveryFixture()
+    f.render(target)
+    if(target===blank)f.dispatch('did-navigate-in-page',origin+'/#dsh-open/'+channel+'/'+blank.sessionId)
+    for(let i=0;i<2;i++)f.dispatch('did-navigate-in-page',origin+'/#dsh-failed/'+channel)
+    gate.resolve(true)
+    await settle()
+    assert.equal(renewals.length,target===active?1:0)
+    assert.equal(f.frames.length,target===active?2:1)
+    if(target===active){
+      assert.equal(f.frames[1].data.reuse,true)
+      assert.equal(f.frames[1].data.standby,undefined)
+      f.frames[1].resolve({origin,channel:crypto.randomUUID(),src:''})
+      await settle()
+      assert.ok(decodeURIComponent(f.urls.at(-1)).includes(active.sessionId))
+    }
+    f.close()
+  }
 })

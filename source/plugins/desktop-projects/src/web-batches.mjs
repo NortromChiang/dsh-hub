@@ -117,14 +117,29 @@ export async function verifiedScripts(dir,port,paths,proofs,signal){
   }catch{} // Missing, mismatched or unavailable assets use the normal Web launch.
 }
 
-// The local listener has two disjoint phases. Before the first browser
-// redirect, it serves only exact static GETs with Connection: close. From
-// the redirect onward it is a byte pipe to the original live SSH forward.
-// No HTTP parser ever processes a DSH login, API, upload, or WebSocket.
+// Learn only the fixed HTTP/1.1 switching-protocols status at the start
+// of a response. No request data, headers, frames or bodies are retained.
+// The Host invalidates its temporary Peer when the Mux socket goes away.
+const switching=Buffer.from('HTTP/1.1 101 ')
+function watchUpgrade(peer,accepted){
+  let offset=0
+  const observe=chunk=>{
+    const length=Math.min(chunk.length,switching.length-offset)
+    if(!chunk.subarray(0,length).equals(switching.subarray(offset,offset+length)))
+      return peer.off('data',observe)
+    offset+=length
+    if(offset===switching.length){peer.off('data',observe);accepted()}
+  }
+  peer.on('data',observe)
+}
+
+// Before login, serve only verified static GETs with Connection: close.
+// After activation, pipe bytes to the original SSH forward. The static
+// HTTP server never receives a DSH login, API request, upload or WebSocket.
 export async function bootEndpoint(port,requested,scripts,valid){
   const validPort=n=>Number.isInteger(n)&&n>=1024&&n<=65535
   if(!validPort(port)||requested!==0&&(!validPort(requested)||requested===port))throw Error('Invalid forward')
-  let live=!scripts,closed=false,authority
+  let live=!scripts,closed=false,authority,owner,mux,lost
   const sockets=new Set()
   const local=httpServer({requestTimeout:2500,headersTimeout:2500},(req,res)=>{
     res.setHeader('Connection','close')
@@ -153,6 +168,18 @@ export async function bootEndpoint(port,requested,scripts,valid){
       side.on('error',stop)
       side.once('close',()=>{if(!side.readableEnded)stop()})
     }
+    const started=owner
+    if(started)watchUpgrade(peer,()=>{
+      if(closed||!valid()||started!==owner)return
+      mux=peer
+      lost=undefined
+      peer.once('close',()=>{
+        if(!closed&&valid()&&owner===started&&mux===peer){
+          mux=undefined
+          lost=randomUUID()
+        }
+      })
+    })
     socket.pipe(peer)
     peer.pipe(socket)
   })
@@ -160,6 +187,7 @@ export async function bootEndpoint(port,requested,scripts,valid){
   function close(){
     closed=true
     scripts=null
+    owner=mux=lost=undefined
     drain()
     server.close()
   }
@@ -171,8 +199,14 @@ export async function bootEndpoint(port,requested,scripts,valid){
   return {
     port:bound,origin:'http://'+authority,close,
     get priming(){return !live},
-    activate(){
+    get lost(){return lost},
+    owns(channel){return !!channel&&channel===owner&&!closed&&valid()},
+    activate(channel){
       if(closed||!valid())return false
+      // A fresh full document supersedes the previous operator. Pairing
+      // another session in an existing document never calls activate.
+      owner=channel
+      mux=lost=undefined
       if(!live){live=true;scripts=null;drain()}
       return true
     }

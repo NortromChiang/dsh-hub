@@ -50,7 +50,7 @@ export function validationWorkspace({host,profile,projectId,workspaceId,path,pri
 // the observer's read-only connection. DSH verifies the launch credential,
 // sets the authority-bound HttpOnly cookie and owns its single Mux socket.
 // Do not pass a token, cookie, connection object or error body through IPC.
-function connectOperator(origin,launch,standby,valid,res){
+function connectOperator(origin,launch,standby,valid,res,renew=false){
   const name='dsh-auth-'+createHash('sha256').update(new URL(origin).host).digest('base64url')
   const stop=()=>{if(!res.destroyed&&!res.headersSent)res.writeHead(503,{Connection:'close'}).end()}
   const req=get(origin+'/connect?'+launch+'&interactions=answer',{
@@ -64,6 +64,14 @@ function connectOperator(origin,launch,standby,valid,res){
        !/^dsh-auth-[A-Za-z0-9_-]{43}=[^;\s]+; Max-Age=\d+; Path=\/; Expires=[^;]+; HttpOnly; SameSite=Strict$/.test(cookies[0]))return stop()
     // The two listeners are bound to the same loopback host. Relay the
     // original Host cookie unmodified into the private, in-memory partition.
+    if(renew){
+      // A short-lived sibling in the same approved partition receives only
+      // the new signed cookie. It must not create another DSH client/socket.
+      res.writeHead(200,{'Set-Cookie':cookies,Connection:'close','Content-Type':'text/html',
+        'Content-Security-Policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'"})
+        .end('<!doctype html><title>DSH</title>')
+      return
+    }
     res.writeHead(303,{'Set-Cookie':cookies,Location:origin+'/#dsh-standby/'+standby,Connection:'close'}).end()
   })
   req.on('error',stop)
@@ -75,7 +83,7 @@ export async function handoff(origin, launch, valid, tickets, ttl=20_000, standb
   if(!dest||Number(dest[1])<1024||Number(dest[1])>65535||!/^token=[a-zA-Z0-9_-]+$/.test(launch))fail('invalid-navigation')
   if(standby!==undefined&&!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(standby))fail('invalid-navigation')
   return browserTicket(valid,tickets,ttl,res=>{
-    if(endpoint&&!endpoint.activate())return res.writeHead(404).end()
+    if(endpoint&&!endpoint.activate(standby))return res.writeHead(404).end()
     if(standby)return connectOperator(origin,launch,standby,valid,res)
     res.writeHead(302,{Location:origin+'/?'+launch,Connection:'close'}).end()
   })
@@ -273,7 +281,10 @@ export class RemoteProfile {
     this.drop(this.active)
   }
   snapshot(){
-    if(this.state==='ready')return this.entries
+    if(this.state==='ready'){
+      const loss=this.active?.endpoint?.lost
+      return loss?this.entries.map(p=>({...p,operatorLoss:loss})):this.entries
+    }
     if(!this.entries.length)return [{...this.spec,primary:true,title:this.spec.host,
       status:this.state,providers:{codex:false,agy:false},sessions:[],bindings:[]}]
     return this.entries.map(p=>({...p,status:this.state,providers:{codex:false,agy:false},
@@ -287,7 +298,7 @@ export class RemoteProfile {
       if(this.active!==conn)fail('connection-changed')
       conn.scripts=null
       if(this.browserPort===this.port)return
-      if(!scripts&&!this.browserPort){this.browserPort=this.port;return}
+      if(!standby&&!this.browserPort){this.browserPort=this.port;return}
       let endpoint
       try{
         endpoint=await bootEndpoint(this.port,this.browserPort||0,scripts,()=>this.active===conn)
@@ -383,6 +394,20 @@ export class RemoteProfile {
     const reuse=data.reuse===true
     const standby=data.standby===true
     if(standby&&(reuse||!match.primary||data.workspaceId!==match.workspaceId))fail('invalid-request')
+    // After a confirmed WebSocket loss the native client will retry its
+    // stream. Renew at most once per loss, for that exact live partition.
+    // There is no navigation, stored launch secret or replay of user input.
+    if(data.renew!==undefined){
+      const {endpoint}=conn,loss=endpoint?.lost
+      const owns=()=>valid()&&endpoint?.owns(data.renew)&&loss&&endpoint.lost===loss
+      if(!standby||!owns()||conn.renewed===loss)return {skipped:true}
+      conn.renewed=loss
+      const result=await this.call(conn,{...selection,action:'frame',channel,reuse:false,standby:true,syncLists:true})
+      if(!owns()||result?.standby!=='lists-v1'||!/^token=[a-zA-Z0-9_-]+$/.test(result.launch))return {skipped:true}
+      const src=await browserTicket(owns,this.tickets,12_000,res=>
+        connectOperator(endpoint.origin,result.launch,data.renew,owns,res,true))
+      return {src}
+    }
     const result=await this.call(conn,{...selection,action:'frame',channel,reuse,...(standby?{standby,syncLists:true}:{})})
     if(!valid())fail('connection-changed')
     if(result.error)fail('guest-unavailable')

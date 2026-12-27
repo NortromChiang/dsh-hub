@@ -81,30 +81,41 @@
     async function warmProjectAssets(p,lifetime){
       const signal=AbortSignal.any([lifetime,AbortSignal.timeout(12000)])
       const request=await post('/api/dsh-desktop-projects',{action:'warm',...route(p)},signal)
-      if(!warmTicket.test(request.src)||!epochOK(p)||signal.aborted)return
+      return hiddenTicket(p,request.src,signal)
+    }
+
+    async function hiddenTicket(p,src,signal,partition){
+      if(!warmTicket.test(src)||!epochOK(p)||signal.aborted)return false
       const bridge=window.dshDesktop.browser
       const lease=await bridge.acquire(browserWorkspace(p))
-      const web=projectWebview(lease)
+      let web
       try{
-        if(!epochOK(p)||signal.aborted)return
+        if(!epochOK(p)||signal.aborted||partition&&partition!==lease.partition)return false
+        web=projectWebview(lease)
         web.setAttribute('aria-hidden','true')
         web.setAttribute('tabindex','-1')
         web.style.cssText='position:fixed;left:-2px;top:-2px;width:1px;height:1px;opacity:0;pointer-events:none'
-        await new Promise(resolve=>{
-          const done=()=>{signal.removeEventListener('abort',done);resolve()}
+        return await new Promise(resolve=>{
+          const done=ok=>{signal.removeEventListener('abort',done);resolve(ok===true)}
           signal.addEventListener('abort',done,{once:true})
-          web.addEventListener('did-navigate-in-page',event=>{
-            if(event.url===request.src+'#ready'||event.url===request.src+'#failed')done()
+          if(!partition)web.addEventListener('did-navigate-in-page',event=>{
+            if(event.url===src+'#ready'||event.url===src+'#failed')done()
+          })
+          if(partition)web.addEventListener('did-navigate',event=>{
+            if(event.url===src)done(event.httpResponseCode===200)
+          })
+          web.addEventListener('did-fail-load',event=>{
+            if(event.isMainFrame&&event.errorCode!==-3)done()
           })
           web.addEventListener('render-process-gone',done,{once:true})
           web.addEventListener('dom-ready',()=>{
             if(!epochOK(p)||signal.aborted)return done()
-            void web.loadURL(request.src).catch(done)
+            void web.loadURL(src).catch(done)
           },{once:true})
           document.body.append(web)
         })
       }finally{
-        web.remove()
+        web?.remove()
         await bridge.release(lease.lease).catch(()=>{})
       }
     }
@@ -309,6 +320,25 @@
           web.addEventListener('did-navigate-in-page',changed)
           try{void web.loadURL(src).catch(finish)}catch{finish()}
         })
+        const lifetime=new AbortController()
+        let operator,renewing,lastLoss
+        function renew(){
+          if(renewing)return renewing
+          if(!operator||!reservation?.partition||!epochOK(p)||broken||disposed)return Promise.resolve(false)
+          const partition=reservation.partition
+          const signal=AbortSignal.any([lifetime.signal,AbortSignal.timeout(12000)])
+          renewing=post('/api/dsh-desktop-projects',{action:'frame',...route(p),standby:true,renew:operator},signal)
+            .then(result=>hiddenTicket(p,result.src,signal,partition))
+            .catch(()=>false).finally(()=>{renewing=null})
+          return renewing
+        }
+        const off=catalog.subscribe(()=>{
+          if(!operator||disposed||broken||!ready||!epochOK(p))return
+          const loss=catalog.get().find(q=>frameId(q)===key)?.operatorLoss
+          if(!loss||loss===lastLoss)return
+          lastLoss=loss
+          void renew()
+        })
         const forget=()=>{if(request)confirmedViews.delete(request.target.nav)}
         const mount=container.current.querySelector('.dt-mount')
         const timeout=(standby=current.current?.standby)=>{
@@ -335,6 +365,11 @@
           if(disposed||!current.current)return
           if(broken){if(!current.current.standby)again(n=>n+1);return}
           if(!attached||booting)return
+          if(renewing){
+            const latest=current.current
+            await renewing
+            if(disposed||broken||latest!==current.current)return
+          }
           const target=first||current.current,v=++seq
           if(!epochOK(target.p))return failed()
           forget()
@@ -365,6 +400,7 @@
             }
             if(!/^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(result.origin)||!/^[\da-f-]{36}$/.test(result.channel))throw Error()
             request={...result,target,started}
+            if(target.standby)operator=request.channel
             if(ready)routeGuest()
             else{
               if(!/^http:\/\/127\.0\.0\.1:\d{4,5}\/open\/[\da-f-]+$/.test(result.src))throw Error()
@@ -428,7 +464,20 @@
             request.visited=id
             if(id)observeSession(request.target,id)
             else if(request.target.s.entryKey)confirmVisit(request.target.p,request.target.s)
-          }else if(url.hash==='#dsh-failed/'+request.channel)failed()
+          }else if(url.pathname==='/'&&!url.search&&url.hash==='#dsh-failed/'+request.channel){
+            // A click can beat the next roster poll after a Mux loss. Join
+            // renewal only for a still-unconfirmed existing session. A
+            // creation, import, sent turn or confirmed visit is never replayed.
+            const pending=request
+            if(!operator||!realSessionId(pending.target.s.sessionId)||pending.visited!==undefined)return failed()
+            if(pending.recovering)return
+            pending.recovering=true
+            void renew().then(ok=>{
+              if(disposed||broken||pending!==request||pending.target!==current.current)return
+              if(ok&&epochOK(p))void navigateGuest()
+              else failed()
+            })
+          }
         }
         function documentReady(){
           if(priming||ready||!request||disposed||broken)return
@@ -471,7 +520,7 @@
           web.addEventListener('render-process-gone',failed)
           mount.append(web)
         })().catch(failed)
-        return ()=>{disposed=true;priming?.();forget();clearTimeout(timer);seq++;send.current=null;stopFonts?.();web?.remove();release()}
+        return ()=>{disposed=true;lifetime.abort();off();priming?.();forget();clearTimeout(timer);seq++;send.current=null;stopFonts?.();web?.remove();release()}
       },[key,retry])
       useLayoutEffect(()=>{
         current.current=intent
