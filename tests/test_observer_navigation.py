@@ -329,3 +329,26 @@ class Navigation(unittest.TestCase):
         rows = [json.loads(row) for row in output.getvalue().splitlines()[1:]]
         self.assertEqual([4, 0, 1, 2, 3], [rows[0]['id'], *sorted(r['id'] for r in rows[1:])])
         self.assertTrue(all('action' in r['value'] for r in rows))
+
+    def test_login_shell_carries_one_observer_below_the_remote_argument_limit(self):
+        import shlex
+        import subprocess
+        import types
+        # Neither the private project map nor a production SSH command is needed.
+        fake = types.SimpleNamespace(Remote=None, names=[], desktop={}, checked=self.assertTrue)
+        spec = importlib.util.spec_from_file_location('fixture_connector', file.with_name('connect.py'))
+        connector = importlib.util.module_from_spec(spec)
+        with patch.dict(module.sys.modules, {'dsh_remote': fake}), patch.object(module.sys, 'path', module.sys.path.copy()):
+            spec.loader.exec_module(connector)
+        for stage in [1, 2]:
+            host = types.SimpleNamespace(stage=stage, port=8010, dest='fixture', ssh=['ssh'], preamble='set -eu\n')
+            with patch.object(connector.os, 'execvp') as start:
+                connector.launch(host, 'r' + str(stage), False)
+            _, argv = start.call_args.args
+            self.assertLess(len(argv[-1].encode()), 112 * 1024)
+            program = shlex.split(argv[-1])
+            self.assertEqual(program[:2], ['bash', '-c'])
+            self.assertEqual(len(program), 3)
+            self.assertEqual(program[2].count('class Observer:'), 1)
+            self.assertEqual(program[2].count('"$observer_code"'), 2)
+            subprocess.run(['bash', '-n', '-c', program[2]], check=True)

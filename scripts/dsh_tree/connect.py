@@ -128,16 +128,19 @@ def launch(r, profile, allow_start, requested_port=0):
         probe.bind(('127.0.0.1', requested_port))
         local_port = probe.getsockname()[1]
     source = (here/'observer.py').read_text()
-    preflight = source+'\n'+inspect.getsource(ensure_service)
+    # Quote the program once. Sending two complete copies can exceed the
+    # per-argument exec limit of the remote login shell after SSH quoting.
+    preflight = '\n'+inspect.getsource(ensure_service)
     preflight += ('\ntry:\n    ensure_service(Observer('+repr(profile)+'),'+repr(bool(allow_start))+','
                   +repr(startup(r, profile))+')\nexcept (ConfigurationError, OSError):\n    sys.exit(23)\n')
-    init = 'python3 -B -c '+shlex.quote(preflight)
-    watch = 'exec python3 -B -u -c '+shlex.quote(source+'\nserve(Observer('+repr(profile)+'),'+str(local_port)+')')
+    init = 'python3 -B -c "$observer_code"'+shlex.quote(preflight)
+    watch = 'exec python3 -B -u -c "$observer_code"'+shlex.quote('\nserve(Observer('+repr(profile)+'),'+str(local_port)+')')
     where = 'runtime'
     script = r.preamble + f'''
 cd "$base"
 runtime="$base/{where}"
 test -O "$runtime" && test "$(realpath "$runtime")" = "$runtime"
+observer_code={shlex.quote(source)}
 {init}
 for i in $(seq 1 100); do
     if test -s "$runtime/web.pid"; then
