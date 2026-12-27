@@ -254,8 +254,27 @@ test('a stale or untrusted readiness signal never forwards the pending session',
   }
 })
 
-test('a cold standby ticket has a one-time redirect tag without exposing credentials in IPC',async()=>{
+const loopback='127.0.0.1'
+async function operatorHost(t,serve){
+  const {createServer}=await import('node:http')
+  const {once}=await import('node:events')
+  const server=createServer(serve)
+  server.listen(0,loopback)
+  await once(server,'listening')
+  t.after(()=>{server.close();server.closeAllConnections()})
+  const host=loopback+':'+server.address().port
+  const {createHash}=await import('node:crypto')
+  const name='dsh-auth-'+createHash('sha256').update(host).digest('base64url')
+  return {origin:'http://'+host,cookie:name+'=sample; Max-Age=60; Path=/; Expires=Mon, 28 Dec 2026 01:01:01 GMT; HttpOnly; SameSite=Strict'}
+}
+
+test('a cold standby ticket opens one answering operator in the private WebView',async t=>{
   const {RemoteProfile}=await import('../src/tree.mjs')
+  const requests=[]
+  const {origin,cookie}=await operatorHost(t,(req,res)=>{
+    requests.push([req.url,req.headers.origin,req.headers.cookie])
+    res.writeHead(302,{Location:'./api/remote.mux','Set-Cookie':cookie}).end()
+  })
   const p=project(1),profile=new RemoteProfile({},{host:p.host,profile:p.profile})
   profile.state='ready'
   profile.active={generation:p.generation,origin}
@@ -271,6 +290,7 @@ test('a cold standby ticket has a one-time redirect tag without exposing credent
   p.primary=true
   const ticket=await profile.dispatch(args)
   try{
+    assert.deepEqual(Object.keys(ticket).sort(),['channel','origin','src'])
     assert.equal(JSON.stringify(ticket).includes('token='),false)
     assert.ok(!ticket.src.includes('#'))
     const {get}=await import('node:http')
@@ -278,9 +298,40 @@ test('a cold standby ticket has a one-time redirect tag without exposing credent
       get(ticket.src,{headers:{'Sec-Fetch-Mode':mode}},r=>{r.resume();resolve(r)}).on('error',reject)
     })
     assert.equal((await request('cors')).statusCode,404)
+    assert.equal(requests.length,0)
     const response=await request('navigate')
-    assert.equal(response.statusCode,302)
-    assert.equal(response.headers.location,origin+'/?token=fixture#dsh-standby/'+ticket.channel)
+    assert.equal(response.statusCode,303)
+    assert.equal(response.headers.location,origin+'/#dsh-standby/'+ticket.channel)
+    assert.equal(response.headers['cache-control'],'no-store')
+    assert.deepEqual(response.headers['set-cookie'],[cookie])
+    assert.deepEqual(requests,[['/connect?token=fixture&interactions=answer',origin,undefined]])
     assert.equal(profile.tickets.size,0)
   }finally{for(const close of profile.tickets)close()}
+})
+
+test('only the exact Host response can establish a temporary operator',async t=>{
+  const {handoff}=await import('../src/tree.mjs')
+  let mode,valid=true,count=0
+  const {origin,cookie}=await operatorHost(t,(req,res)=>{
+    count++
+    if(mode==='changed')valid=false
+    res.writeHead(mode==='denied'?401:302,{
+      Location:mode==='foreign'?'https://example.invalid/':'./api/remote.mux',
+      'Set-Cookie':mode==='attribute'?cookie.replace('; HttpOnly',''):mode==='duplicate'?[cookie,cookie]:
+        mode==='scope'?cookie.replace(/^dsh-auth-[^=]+/,'dsh-auth-'+'a'.repeat(43)):cookie
+    }).end()
+  })
+  const {get}=await import('node:http')
+  for(mode of ['denied','foreign','attribute','scope','duplicate','changed']){
+    const tickets=new Set()
+    const ticket=await handoff(origin,'token=fixture',()=>valid,tickets,5000,channel)
+    const response=await new Promise((resolve,reject)=>{
+      get(ticket,r=>{r.resume();resolve(r)}).on('error',reject)
+    })
+    assert.equal(response.statusCode,503)
+    assert.equal(response.headers['set-cookie'],undefined)
+    assert.equal(response.headers.location,undefined)
+    assert.equal(tickets.size,0)
+  }
+  assert.equal(count,6)
 })

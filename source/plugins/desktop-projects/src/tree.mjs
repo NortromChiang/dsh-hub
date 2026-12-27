@@ -3,7 +3,7 @@ import {storedDirectory} from './workspace.mjs'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer, get } from 'node:http'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
@@ -45,17 +45,37 @@ export function validationWorkspace({host,profile,projectId,workspaceId,path,pri
     path.endsWith('/.local/state/'+spec.state+'/'+kind+'-workspace'))
 }
 
-/**
- * DSH desktop's native browser accepts loopback HTTP, not a Path on dsh-app.
- * A single navigation ticket allows exactly one standard DSH launch redirect.
- * Application code never receives a remote login URL in a JSON response.
- */
+// An embedded operator is a separate, temporary, answering Peer, never
+// the observer's read-only connection. DSH verifies the launch credential,
+// sets the authority-bound HttpOnly cookie and owns its single Mux socket.
+// Do not pass a token, cookie, connection object or error body through IPC.
+function connectOperator(origin,launch,standby,valid,res){
+  const name='dsh-auth-'+createHash('sha256').update(new URL(origin).host).digest('base64url')
+  const stop=()=>{if(!res.destroyed&&!res.headersSent)res.writeHead(503,{Connection:'close'}).end()}
+  const req=get(origin+'/connect?'+launch+'&interactions=answer',{
+    headers:{Origin:origin},agent:false,signal:AbortSignal.timeout(8000)
+  },reply=>{
+    reply.on('error',stop)
+    reply.resume()
+    const cookies=reply.headers['set-cookie']
+    if(!valid()||res.destroyed||reply.statusCode!==302||reply.headers.location!=='./api/remote.mux'||
+       cookies?.length!==1||!cookies[0].startsWith(name+'=')||
+       !/^dsh-auth-[A-Za-z0-9_-]{43}=[^;\s]+; Max-Age=\d+; Path=\/; Expires=[^;]+; HttpOnly; SameSite=Strict$/.test(cookies[0]))return stop()
+    // The two listeners are bound to the same loopback host. Relay the
+    // original Host cookie unmodified into the private, in-memory partition.
+    res.writeHead(303,{'Set-Cookie':cookies,Location:origin+'/#dsh-standby/'+standby,Connection:'close'}).end()
+  })
+  req.on('error',stop)
+  res.once('close',()=>req.destroy())
+}
+
 export async function handoff(origin, launch, valid, tickets, ttl=20_000, standby) {
-  if (!/^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(origin) || !/^token=[a-zA-Z0-9_-]+$/.test(launch)) fail('invalid-navigation')
+  const dest=typeof origin==='string'&&/^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})$/.exec(origin)
+  if(!dest||Number(dest[1])<1024||Number(dest[1])>65535||!/^token=[a-zA-Z0-9_-]+$/.test(launch))fail('invalid-navigation')
   if(standby!==undefined&&!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(standby))fail('invalid-navigation')
-  const fragment=standby?'#dsh-standby/'+standby:''
   return browserTicket(valid,tickets,ttl,res=>{
-    res.writeHead(302,{Location:origin+'/?'+launch+fragment,Connection:'close'}).end()
+    if(standby)return connectOperator(origin,launch,standby,valid,res)
+    res.writeHead(302,{Location:origin+'/?'+launch,Connection:'close'}).end()
   })
 }
 
