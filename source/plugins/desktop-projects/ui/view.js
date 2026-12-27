@@ -286,7 +286,29 @@
       },[active,key])
       useEffect(()=>{
         let stopFonts,disposed=false,reservation,web,attached=false,ready=false,request,seq=0,timer
-        let booting=false,broken=false
+        let booting=false,broken=false,priming
+        // This page contains only link rel=preload. It runs in the same
+        // in-memory guest partition before the one-time login redirect.
+        const prime=src=>new Promise(resolve=>{
+          const finish=()=>{
+            clearTimeout(limit)
+            web.removeEventListener('did-navigate-in-page',changed)
+            priming=undefined
+            resolve()
+          }
+          const changed=()=>{
+            if(disposed||broken)return finish()
+            try{
+              const url=web.getURL()
+              if(url===src+'#ready'||url===src+'#failed')finish()
+            }catch{finish()}
+          }
+          // Occluded windows can delay a group of load callbacks.
+          const limit=setTimeout(finish,6000)
+          priming=finish
+          web.addEventListener('did-navigate-in-page',changed)
+          try{void web.loadURL(src).catch(finish)}catch{finish()}
+        })
         const forget=()=>{if(request)confirmedViews.delete(request.target.nav)}
         const mount=container.current.querySelector('.dt-mount')
         const timeout=(standby=current.current?.standby)=>{
@@ -346,6 +368,10 @@
             if(ready)routeGuest()
             else{
               if(!/^http:\/\/127\.0\.0\.1:\d{4,5}\/open\/[\da-f-]+$/.test(result.src))throw Error()
+              if(target.standby&&warmTicket.test(result.prime)){
+                await prime(result.prime)
+                if(disposed||broken||v!==seq||!epochOK(target.p))return
+              }
               await web.loadURL(result.src)
             }
           }catch{if(v===seq&&(!ready||target===current.current))failed()}
@@ -368,7 +394,7 @@
         // Only the guest plugin talks to its own workspace controller. No script injection.
         let lastLink
         function observe(){
-          if(!request||disposed||broken)return
+          if(priming||!request||disposed||broken)return
           if(!ready){if(request.target.standby)documentReady();return}
           if(request.target.standby)return
           const url=new URL(web.getURL())
@@ -405,8 +431,9 @@
           }else if(url.hash==='#dsh-failed/'+request.channel)failed()
         }
         function documentReady(){
-          if(ready||!request||disposed||broken)return
+          if(priming||ready||!request||disposed||broken)return
           const currentUrl=new URL(web.getURL())
+          if(request.prime&&currentUrl.href.split('#')[0]===request.prime)return
           if(currentUrl.origin!==request.origin||currentUrl.pathname!=='/'||currentUrl.search)return failed()
           if(request.target.standby){
             if(currentUrl.hash==='#dsh-standby/'+request.channel)return
@@ -436,11 +463,15 @@
           })
           web.addEventListener('did-navigate-in-page',observe)
           web.addEventListener('did-navigate',()=>{if(ready)observe()})
-          web.addEventListener('did-fail-load',e=>{if(e.isMainFrame&&e.errorCode!==-3)failed()})
+          web.addEventListener('did-fail-load',e=>{
+            if(!e.isMainFrame||e.errorCode===-3)return
+            if(priming)priming()
+            else failed()
+          })
           web.addEventListener('render-process-gone',failed)
           mount.append(web)
         })().catch(failed)
-        return ()=>{disposed=true;forget();clearTimeout(timer);seq++;send.current=null;stopFonts?.();web?.remove();release()}
+        return ()=>{disposed=true;priming?.();forget();clearTimeout(timer);seq++;send.current=null;stopFonts?.();web?.remove();release()}
       },[key,retry])
       useLayoutEffect(()=>{
         current.current=intent
@@ -453,7 +484,8 @@
           style:intent.standby?
             {left:'-2px',top:'-2px',width:'1px',height:'1px',opacity:0,pointerEvents:'none'}:
             {visibility:'hidden',display:active?'block':'none'}},
-        h('div',{className:'dt-mount',style:{visibility:message&&!intent.standby?'hidden':'inherit'}}),
+        h('div',{className:'dt-mount',inert:!!message,'aria-hidden':!!message,
+          style:message&&!intent.standby?{opacity:0,pointerEvents:'none'}:{}}),
         message?h('div',{className:'dt-load',role:'status','data-opening':message==='正在打开会话…'},message,
           online&&message.includes('重试')?button('重新连接',()=>{setStatus('正在连接…');again(n=>n+1)}):null):null)
     }

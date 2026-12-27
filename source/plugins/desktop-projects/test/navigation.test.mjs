@@ -120,9 +120,9 @@ function host(){
     ui.HostView({ctx,intent,active:false})
     for(const job of [...layouts.splice(0),...effects.splice(0)])job()
   }
-  const dispatch=(type,where)=>{url=where;web.dispatchEvent(new Event(type))}
+  const dispatch=(type,where,props)=>{url=where;web.dispatchEvent(Object.assign(new Event(type),props))}
   const close=()=>{for(const ref of memo)ref.clean?.();assert.equal(timers.size,0)}
-  return {ui,frames,urls,render,dispatch,close,acquire,updates,p}
+  return {ui,frames,urls,render,dispatch,close,acquire,updates,p,timers}
 }
 const settle=()=>new Promise(r=>setImmediate(r))
 const origin='http://127.0.0.1:12345',channel=crypto.randomUUID(),src=origin+'/open/'+crypto.randomUUID()
@@ -133,6 +133,56 @@ async function attach(f){
   assert.equal(f.frames.length,1)
   assert.equal(f.frames[0].data.reuse,false)
 }
+
+const primer='http://127.0.0.1:12346/open/'+crypto.randomUUID()
+async function primeFixture(){
+  const f=host()
+  f.render()
+  await attach(f)
+  f.frames[0].resolve({origin,channel,src,prime:primer})
+  await settle()
+  assert.deepEqual(f.urls,[primer])
+  f.dispatch('dom-ready',primer)
+  return f
+}
+for(const event of ['ready','failed','timeout','network']){
+  test('static primer '+event+' cannot consume or duplicate the latest foreground navigation',async()=>{
+    const f=await primeFixture()
+    f.render(blank)
+    f.dispatch('did-navigate-in-page',primer+'#unknown')
+    f.render(active)
+    assert.deepEqual(f.urls,[primer])
+    assert.equal(f.frames.length,1)
+    assert.equal(f.updates.length,0)
+    if(event==='network')f.dispatch('did-fail-load',primer,{isMainFrame:true,errorCode:-2})
+    else if(event==='timeout')[...f.timers].at(-1)()
+    else f.dispatch('did-navigate-in-page',primer+'#'+event)
+    await settle()
+    f.dispatch('dom-ready',primer+'#ready')
+    f.dispatch('did-navigate-in-page',primer+'#ready')
+    f.dispatch('dom-ready',origin+'/#dsh-standby/'+channel)
+    assert.deepEqual(f.urls,[primer,src])
+    f.dispatch('did-navigate-in-page',origin+'/#dsh-parked/'+channel)
+    assert.equal(f.urls.length,3)
+    assert.ok(decodeURIComponent(f.urls[2]).includes(active.sessionId))
+    assert.equal(f.updates.length,0)
+    f.dispatch('did-navigate-in-page',origin+'/#dsh-open/'+channel+'/'+active.sessionId)
+    assert.equal(f.updates.length,1)
+    f.close()
+  })
+}
+test('disposing or changing generation during static preload cannot redeem a launch',async()=>{
+  for(const disposed of [true,false]){
+    const f=await primeFixture()
+    if(disposed)f.close()
+    else f.ui.catalog.set([{...f.p,generation:'replacement'}])
+    f.dispatch('did-navigate-in-page',primer+'#ready')
+    await settle()
+    assert.deepEqual(f.urls,[primer])
+    assert.equal(f.updates.length,0)
+    if(!disposed)f.close()
+  }
+})
 
 test('rapid cold navigation joins the original login and visits only the last mounted target',async()=>{
   const f=host()

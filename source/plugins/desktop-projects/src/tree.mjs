@@ -1,4 +1,5 @@
 import {storedDirectory} from './workspace.mjs'
+import {bootEndpoint,clientBatch,verifiedScripts} from './web-batches.mjs'
 /** Project tree coordinator. The renderer selects identities, never hosts, ports, commands or RPC names. */
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -69,17 +70,16 @@ function connectOperator(origin,launch,standby,valid,res){
   res.once('close',()=>req.destroy())
 }
 
-export async function handoff(origin, launch, valid, tickets, ttl=20_000, standby) {
+export async function handoff(origin, launch, valid, tickets, ttl=20_000, standby, endpoint) {
   const dest=typeof origin==='string'&&/^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})$/.exec(origin)
   if(!dest||Number(dest[1])<1024||Number(dest[1])>65535||!/^token=[a-zA-Z0-9_-]+$/.test(launch))fail('invalid-navigation')
   if(standby!==undefined&&!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(standby))fail('invalid-navigation')
   return browserTicket(valid,tickets,ttl,res=>{
+    if(endpoint&&!endpoint.activate())return res.writeHead(404).end()
     if(standby)return connectOperator(origin,launch,standby,valid,res)
     res.writeHead(302,{Location:origin+'/?'+launch,Connection:'close'}).end()
   })
 }
-
-const clientBatch = /^\/plugins\/\?\?(?:[@a-zA-Z0-9/._-]+\/client\.js,)*[@a-zA-Z0-9/._-]+\/client\.js&rev=[a-f0-9]{8,64}$/
 
 export function warmup(origin,batches,valid,tickets){
   if (!/^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(origin) || !Array.isArray(batches) || !batches.length ||
@@ -202,6 +202,11 @@ export class RemoteProfile {
         clearTimeout(conn.timeout)
         conn.origin='http://127.0.0.1:'+data.port
         conn.batches=data.batches
+        if(this.settings.repo&&data.proofs?.length){
+          conn.controller=new AbortController()
+          conn.scripts=verifiedScripts(join(this.settings.repo,'_tmp','dsh-web-batches-v1'),
+            data.port,data.batches,data.proofs,conn.controller.signal)
+        }
         void this.sync(conn)
         return
       }
@@ -244,6 +249,8 @@ export class RemoteProfile {
   drop(conn,state='offline') {
     if(!conn || this.active!==conn)return
     this.active=null
+    conn.controller?.abort()
+    conn.endpoint?.close()
     this.state=state
     clearTimeout(conn.timer)
     clearTimeout(conn.timeout)
@@ -271,6 +278,33 @@ export class RemoteProfile {
       status:this.state,providers:{codex:false,agy:false},sessions:[],bindings:[]}]
     return this.entries.map(p=>({...p,status:this.state,providers:{codex:false,agy:false},
       sessions:p.sessions.map(s=>({...s,running:null,pending:null}))}))
+  }
+  async browserEndpoint(conn,standby){
+    // Keep the first chosen browser origin for this profile, including
+    // reconnects. A click arriving during priming joins the same endpoint.
+    if(!conn.opening)conn.opening=(async()=>{
+      const scripts=standby?await conn.scripts:undefined
+      if(this.active!==conn)fail('connection-changed')
+      conn.scripts=null
+      if(this.browserPort===this.port)return
+      if(!scripts&&!this.browserPort){this.browserPort=this.port;return}
+      let endpoint
+      try{
+        endpoint=await bootEndpoint(this.port,this.browserPort||0,scripts,()=>this.active===conn)
+      }catch{
+        if(this.active!==conn)fail('connection-changed')
+        // Before first use the SSH origin is a safe fallback. Never
+        // rebind an existing browser workspace to a different origin.
+        if(!this.browserPort){this.browserPort=this.port;return}
+        this.drop(conn,'conflict')
+        fail('connection-changed')
+      }
+      if(this.active!==conn){endpoint.close();fail('connection-changed')}
+      this.browserPort=endpoint.port
+      conn.endpoint=endpoint
+      return endpoint
+    })()
+    return conn.opening
   }
   async dispatch(data){
     const conn=this.active
@@ -356,9 +390,12 @@ export class RemoteProfile {
       if(!standby)fail('guest-unavailable')
       return {skipped:true}
     }
-    const origin=conn.origin
-    const src=reuse?'':await handoff(origin,result.launch,valid,this.tickets,20_000,standby?channel:undefined)
-    return {origin,src,channel}
+    const endpoint=await this.browserEndpoint(conn,standby)
+    if(!valid())fail('connection-changed')
+    const origin=endpoint?.origin||conn.origin
+    const prime=standby&&endpoint?.priming?await warmup(origin,conn.batches,valid,this.tickets):null
+    const src=reuse?'':await handoff(origin,result.launch,valid,this.tickets,20_000,standby?channel:undefined,endpoint)
+    return {origin,src,channel,...(prime?{prime}:{})}
   }
 }
 
