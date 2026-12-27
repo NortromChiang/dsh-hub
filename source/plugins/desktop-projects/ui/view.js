@@ -1,7 +1,10 @@
     const catalog=observable([]),selection=observable(null),frames=observable([]),problem=observable('')
     const frameId=p=>JSON.stringify([p.host,p.profile,p.generation])
     const epochOK=p=>catalog.get().some(f=>projectKey(f)===projectKey(p)&&f.generation===p.generation&&f.status==='ready')
-    const browserWorkspace=p=>'dsh-project-tree/'+p.host+'/'+p.profile
+    // Start with an empty in-memory selection, including after a UI reload.
+    // Reuse the same partition on reconnect to preserve foreground drafts.
+    let instance
+    const browserWorkspace=p=>'dsh-project-tree/'+p.host+'/'+p.profile+'/'+(instance??=crypto.randomUUID())
     const warmTicket=/^http:\/\/127\.0\.0\.1:\d{4,5}\/open\/[a-f0-9-]{36}$/
     const recentRemoteKey='dsh-project-tree.recent-remote-profile'
     const priorRemoteKey=recentRemoteKey+'.previous'
@@ -14,22 +17,16 @@
       }catch{}
     }
     let prepareRemote=()=>{}
-    // Park at most two unselected native documents. Loading the Web shell can
-    // restore its most recent blank. Never ask it to create a draft to warm up.
+    // A guarded document subscribes to the Host without opening a session.
+    // Never evict a mounted foreground draft or treat a second workspace as
+    // a second Host. The supported fleet has six independent profiles.
+    const standbyLimit=6
     function prepareDocument(p){
-      if(local(p)||!epochOK(p))return false
+      if(local(p)||!p.primary||!epochOK(p))return false
       const slots=frames.get().slice()
       if(slots.some(f=>frameId(f.p)===frameId(p)))return true
-      // A stale document may still own a draft. Only explicit navigation
-      // can replace that generation or reveal a different workspace.
-      if(slots.some(f=>f.p.host===p.host&&f.p.profile===p.profile))return false
-      const candidates=catalog.get().filter(w=>frameId(w)===frameId(p)&&w.status==='ready')
-      const latest=candidates.flatMap(w=>w.sessions.map(s=>({w,s})))
-        .sort((a,b)=>normalTime(b.s.updatedAt)-normalTime(a.s.updatedAt))[0]?.w
-      if(!latest?.sessions.some(s=>s.blank&&!s.archived&&!s.running&&!s.pending&&!s.reply&&!s.queued&&
-        !s.facts?.claimed&&!s.facts?.queued&&!s.facts?.questions&&!s.facts?.approvals))return false
-      const reserved=slots.filter(f=>f.standby)
-      if(reserved.length>=2)slots.splice(slots.indexOf(reserved[0]),1)
+      if(slots.some(f=>f.p.host===p.host&&f.p.profile===p.profile)||
+          slots.filter(f=>f.standby).length>=standbyLimit)return false
       slots.push({p,nav:crypto.randomUUID(),standby:true})
       frames.set(slots)
       return true
@@ -115,8 +112,8 @@
     function remoteWarmup(){
       const lifetime=new AbortController()
       const attempted=new Map()
-      let pending,timer,busy=false,started=false
-      const prepared=new Set()
+      let pending,timer,busy=false
+      const prepared=new Map()
       let recent=[]
       try{recent=[localStorage.getItem(recentRemoteKey),localStorage.getItem(priorRemoteKey)].filter(Boolean)}catch{}
       function run(){
@@ -136,16 +133,12 @@
         timer=setTimeout(run,delay)
       }
       function initial(projects){
-        const ready=projects.filter(p=>!local(p)&&p.primary&&p.status==='ready')
-        if(!recent.length){
-          if(!started&&ready.length){started=true;schedule(ready[0],0)}
-          return
-        }
-        for(const profile of recent){
-          const p=ready.find(p=>p.profile===profile)
-          if(!p||prepared.has(profile))continue
-          prepared.add(profile)
-          if(!prepareDocument(p))schedule(p,0)
+        const rank=p=>recent.indexOf(p.profile)<0?recent.length:recent.indexOf(p.profile)
+        const ready=projects.filter(p=>!local(p)&&p.primary&&p.status==='ready').sort((a,b)=>rank(a)-rank(b))
+        for(const key of prepared.keys())if(!ready.some(p=>p.profile===key))prepared.delete(key)
+        for(const p of ready){
+          if(prepared.get(p.profile)===p.generation)continue
+          if(prepareDocument(p))prepared.set(p.profile,p.generation)
         }
       }
       function close(){lifetime.abort();clearTimeout(timer);pending=null}
@@ -269,9 +262,9 @@
         const retire=()=>{
           if(frames.get().includes(intent))frames.set(frames.get().filter(f=>f!==intent))
         }
-        const timer=setTimeout(retire,300000)
-        const off=catalog.subscribe(()=>{if(!epochOK(p))retire()})
-        return ()=>{clearTimeout(timer);off()}
+        const check=()=>{if(!epochOK(p))retire()}
+        check()
+        return catalog.subscribe(check)
       },[intent.nav])
       // Mount the native guest once per active profile, outside the keyed main slot.
       // Layout switches hide it without unloading its native drafts or attachment state.
@@ -296,26 +289,34 @@
         let booting=false,broken=false
         const forget=()=>{if(request)confirmedViews.delete(request.target.nav)}
         const mount=container.current.querySelector('.dt-mount')
-        const timeout=()=>{
+        const timeout=(standby=current.current?.standby)=>{
           clearTimeout(timer)
-          timer=setTimeout(()=>{if(!disposed){broken=true;forget();setStatus('无法打开指定会话，请重试。')}},55000)
+          timer=setTimeout(()=>failed('无法打开指定会话，请重试。'),standby?25000:55000)
         }
         const release=()=>{if(reservation){bridge.release(reservation.lease).catch(()=>{});reservation=null}}
-        const failed=()=>{
-          if(disposed)return
+        const failed=message=>{
+          if(disposed||broken)return
           broken=true
           forget()
           clearTimeout(timer)
-          setStatus('连接中断或工作区不匹配，请重试。')
+          if(intent.standby&&(!ready||current.current?.standby)&&epochOK(p)){
+            // A failed pre-login never consumes a foreground navigation.
+            // Retry a transient failure twice, but do not loop on an outage.
+            if(!current.current?.standby){again(n=>n+1);return}
+            if(retry<2)timer=setTimeout(()=>{
+              if(!disposed&&current.current?.standby&&epochOK(p))again(n=>n+1)
+            },3000*2**retry)
+          }
+          setStatus(typeof message==='string'?message:'连接中断或工作区不匹配，请重试。')
         }
-        const navigateGuest=async()=>{
+        const navigateGuest=async(first)=>{
           if(disposed||!current.current)return
           if(broken){if(!current.current.standby)again(n=>n+1);return}
           if(!attached||booting)return
-          const target=current.current,v=++seq
+          const target=first||current.current,v=++seq
           if(!epochOK(target.p))return failed()
           forget()
-          timeout()
+          timeout(target.standby)
           // During the launch redirect all clicks join one login. Once the
           // document is ready only the last intent may consume its channel.
           if(!ready)booting=true
@@ -332,8 +333,8 @@
             if(disposed||seq!==v||broken)return
             if(!epochOK(target.p))return failed()
             if(target.standby&&result.skipped===true){
-              // The native roster no longer has a safe blank. A real click
-              // during the check must still get its own normal handoff.
+              // Older Guest or unavailable guard. Only an explicit click
+              // can fall back to an ordinary browser navigation.
               clearTimeout(timer)
               booting=false
               if(current.current!==target)void navigateGuest()
@@ -367,7 +368,9 @@
         // Only the guest plugin talks to its own workspace controller. No script injection.
         let lastLink
         function observe(){
-          if(!request||disposed||broken||!ready||request.target.standby)return
+          if(!request||disposed||broken)return
+          if(!ready){if(request.target.standby)documentReady();return}
+          if(request.target.standby)return
           const url=new URL(web.getURL())
           if(url.origin!==request.origin)return failed()
           if(request.target!==current.current)return
@@ -401,6 +404,23 @@
             else if(request.target.s.entryKey)confirmVisit(request.target.p,request.target.s)
           }else if(url.hash==='#dsh-failed/'+request.channel)failed()
         }
+        function documentReady(){
+          if(ready||!request||disposed||broken)return
+          const currentUrl=new URL(web.getURL())
+          if(currentUrl.origin!==request.origin||currentUrl.pathname!=='/'||currentUrl.search)return failed()
+          if(request.target.standby){
+            if(currentUrl.hash==='#dsh-standby/'+request.channel)return
+            if(currentUrl.hash!=='#dsh-parked/'+request.channel)return failed()
+          }
+          ready=true;booting=false
+          stopFonts=syncGuestFonts(web,()=>{
+            if(disposed||!request||!epochOK(request.target.p))return false
+            const current=new URL(web.getURL())
+            return current.origin===request.origin&&current.pathname==='/'&&!current.search
+          })
+          if(request.target===current.current)routeGuest()
+          else void navigateGuest()
+        }
         timeout()
         send.current=navigateGuest
         void (async()=>{
@@ -411,20 +431,8 @@
           web.setAttribute('aria-label',p.host+' 远端会话')
           web.addEventListener('dom-ready',()=>{
             if(disposed)return
-            if(!attached){attached=true;void navigateGuest();return}
-            if(!ready&&request){
-              const currentUrl=new URL(web.getURL())
-              if(currentUrl.origin===request.origin&&currentUrl.pathname==='/'&&!currentUrl.search){
-                ready=true;booting=false
-                stopFonts=syncGuestFonts(web,()=>{
-                  if(disposed||!request||!epochOK(request.target.p))return false
-                  const current=new URL(web.getURL())
-                  return current.origin===request.origin&&current.pathname==='/'&&!current.search
-                })
-                if(request.target===current.current)routeGuest()
-                else void navigateGuest()
-              }
-            }
+            if(!attached){attached=true;void navigateGuest(intent.standby?intent:undefined);return}
+            documentReady()
           })
           web.addEventListener('did-navigate-in-page',observe)
           web.addEventListener('did-navigate',()=>{if(ready)observe()})

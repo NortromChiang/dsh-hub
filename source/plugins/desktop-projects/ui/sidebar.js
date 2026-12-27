@@ -414,9 +414,6 @@
       }
       useEffect(()=>{
         if(!open||!ready||!p.projectId)return
-        // Only expanding the project or restoring the last active profile
-        // prepares a native document. Hover still fetches static assets only.
-        prepareDocument(p)
         const controller=new AbortController()
         const signal=controller.signal
         set('loading')
@@ -1314,9 +1311,19 @@
           disposers.push(ctx.slots.inject(name,()=>ctx.slots.register({name,...options,inject:()=>({ctx})},component)))
         }
         register('sidebar.footer.action',{id:'dsh-mac-quota',order:-45},MacQuota)
+        // The Host starts SSH immediately. Sample only its cached snapshots
+        // during startup so a ready profile does not wait a full polling cycle.
+        const startupUntil=performance.now()+8000
+        let localUpdate=0,signals=null
+        const readSignals=async()=>{
+          if(performance.now()<localUpdate)return signals
+          signals=await post(endpoint,{action:'hub-pulses'},AbortSignal.timeout(2500)).catch(()=>null)
+          localUpdate=performance.now()+2500
+          return signals
+        }
         const poll=async()=>{
           try{
-            const [result,localEvents]=await Promise.all([call({action:'tree'}),post(endpoint,{action:'hub-pulses'},AbortSignal.timeout(2500)).catch(()=>null)])
+            const [result,localEvents]=await Promise.all([call({action:'tree'}),readSignals()])
             if(stopped||!Array.isArray(result.projects))return
             const changes=result.projects
             for(const p of changes){
@@ -1354,7 +1361,8 @@
             if(!registered)console.error('project tree registration',error.message)
             if(registered&&!stopped)catalog.set(catalog.get().map(p=>local(p)?p:{...p,status:'offline',sessions:p.sessions.map(s=>({...s,running:null,pending:null}))}))
           }
-          if(!stopped)timer=setTimeout(poll,registered?3000:8000)
+          const starting=performance.now()<startupUntil&&catalog.get().some(p=>!local(p)&&p.status==='connecting')
+          if(!stopped)timer=setTimeout(poll,starting?200:registered?3000:8000)
         }
         void poll()
         return ()=>{stopped=true;clearTimeout(timer);warmer.close();prepareRemote=()=>{};style.remove();for(const dispose of disposers.reverse())dispose?.()}

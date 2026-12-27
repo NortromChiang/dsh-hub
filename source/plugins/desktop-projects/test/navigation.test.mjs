@@ -8,22 +8,22 @@ const id='session-00000000-0000-4000-8000-000000000000'
 const blank={blank:true,updatedAt:1,sessionId:id}
 const active={sessionId:id.replace(/0$/,'1'),updatedAt:2}
 const project=(n,changes={})=>({host:'test'+n,profile:'test'+n,workspaceId:'w'+n,
-  projectId:'p'+n,status:'ready',generation:'one',sessions:[active,blank],...changes})
+  projectId:'p'+n,primary:true,status:'ready',generation:'one',sessions:[active,blank],...changes})
 const panel={activePanelId:'local-project-tree'}
 const ctx={layout:{panelInfo:{getSnapshot:()=>panel}}}
 function fixture(){
-  return runInNewContext(code+'\n;({frames,catalog,selection,prepareDocument,alreadyOpen,confirmedViews,frameId})',
-    {crypto,require:()=>({})})
+  return runInNewContext(code+'\n;({frames,catalog,selection,prepareDocument,remoteWarmup,alreadyOpen,confirmedViews,frameId})',
+    {crypto,require:()=>({}),AbortController,clearTimeout})
 }
 
 test('preparing documents never selects a session or displaces a mounted draft',()=>{
-  const u=fixture(),projects=[1,2,3,4].map(n=>project(n))
+  const u=fixture(),projects=[1,2,3,4,5,6].map(n=>project(n))
   const draft={p:projects[0],nav:'draft',s:{}}
   u.selection.set(draft)
   u.frames.set([draft])
   u.catalog.set(projects)
   for(const p of projects)assert.ok(u.prepareDocument(p))
-  assert.deepEqual(Array.from(u.frames.get(),f=>f.p),[projects[0],projects[2],projects[3]])
+  assert.deepEqual(Array.from(u.frames.get(),f=>f.p),projects)
   assert.equal(u.selection.get(),draft)
   assert.ok(u.frames.get().slice(1).every(f=>f.standby&&!f.s))
   const previous=u.frames.get()
@@ -35,17 +35,32 @@ test('preparing documents never selects a session or displaces a mounted draft',
   assert.equal(u.frames.get(),previous)
 })
 
-test('skip preparations without a reusable blank on the latest ready workspace',()=>{
-  const u=fixture(),p=project(1)
-  for(const changes of [{sessions:[active]},{host:'local'},{status:'offline'},
-    ...['archived','running','pending','reply','queued'].map(k=>({sessions:[{...blank,[k]:true}]}))]){
-    const q={...p,...changes}
-    u.catalog.set([q])
-    assert.equal(u.prepareDocument(q),false)
-  }
-  u.catalog.set([p,{...p,workspaceId:'another',sessions:[{...active,updatedAt:3}]}])
-  assert.equal(u.prepareDocument(p),false)
-  assert.equal(u.frames.get().length,0)
+test('all six primaries start once as they become ready, including Hosts without blanks',()=>{
+  const u=fixture(),w=u.remoteWarmup()
+  const projects=[1,2,3,4,5,6].map(n=>project(n,{sessions:n===4?[]:[active]}))
+  const first=projects.map((p,i)=>i<2?p:{...p,status:'connecting'})
+  const ignored=[project(7,{primary:false}),project(8,{host:'local'}),project(9,{status:'offline'})]
+  const update=rows=>{u.catalog.set(rows);w.initial(rows)}
+  update([...first,...ignored])
+  const before=u.frames.get()
+  assert.equal(before.length,2)
+  update([...projects,...ignored])
+  const all=u.frames.get()
+  assert.deepEqual(Array.from(all,f=>f.p),projects)
+  assert.equal(all[0],before[0])
+  const extra=project(10)
+  update([...projects,extra])
+  assert.equal(u.frames.get(),all)
+  assert.equal(u.selection.get(),null)
+  assert.ok(all.every(f=>f.standby&&!f.s))
+  // A skipped older Host does not retry on every roster poll.
+  u.frames.set(all.slice(1))
+  update(projects)
+  assert.equal(u.frames.get().length,5)
+  const connected={...projects[0],generation:'second'}
+  update([connected,...projects.slice(1)])
+  assert.equal(u.frames.get().at(-1).p,connected)
+  w.close()
 })
 
 test('only a confirmed session in the current document can skip navigation',()=>{
@@ -128,8 +143,10 @@ test('rapid cold navigation joins the original login and visits only the last mo
   await settle()
   f.render(active)
   assert.deepEqual(f.urls,[src])
-  f.dispatch('dom-ready',origin+'/')
+  f.dispatch('dom-ready',origin+'/#dsh-standby/'+channel)
   await settle()
+  assert.equal(f.urls.length,1)
+  f.dispatch('did-navigate-in-page',origin+'/#dsh-parked/'+channel)
   assert.equal(f.frames.length,1)
   assert.equal(f.urls.length,2)
   assert.ok(decodeURIComponent(f.urls[1]).includes(active.sessionId))
@@ -148,7 +165,7 @@ test('a parked page cannot navigate or acknowledge on its own and a different wo
   await attach(f)
   f.frames[0].resolve({origin,channel,src})
   await settle()
-  f.dispatch('dom-ready',origin+'/')
+  f.dispatch('dom-ready',origin+'/#dsh-parked/'+channel)
   assert.deepEqual(f.urls,[src])
   assert.equal(f.updates.length,0)
   f.render(active,{workspaceId:'other'})
@@ -197,8 +214,73 @@ test('only a fresh unattended handoff may receive a skipped response',async()=>{
   const args={action:'frame',generation:p.generation,workspaceId:p.workspaceId,projectId:p.projectId}
   assert.deepEqual(await profile.dispatch({...args,standby:true}),{skipped:true})
   assert.equal(requests[0].standby,true)
+  assert.equal(requests[0].syncLists,true)
   assert.equal(profile.tickets.size,0)
   await assert.rejects(()=>profile.dispatch({...args,standby:true,reuse:true}))
   await assert.rejects(()=>profile.dispatch(args))
   assert.equal(profile.tickets.size,0)
+})
+
+test('a click before the blank WebView attaches still joins the guarded handoff',async()=>{
+  const f=host()
+  f.render()
+  f.render(active)
+  await attach(f)
+  assert.equal(f.frames[0].data.standby,true)
+  f.frames[0].resolve({origin,channel,src})
+  await settle()
+  f.dispatch('dom-ready',origin+'/#dsh-standby/'+channel)
+  assert.deepEqual(f.urls,[src])
+  f.dispatch('did-navigate-in-page',origin+'/#dsh-parked/'+channel)
+  assert.ok(decodeURIComponent(f.urls[1]).includes(active.sessionId))
+  assert.equal(f.updates.length,0)
+  f.close()
+})
+
+test('a stale or untrusted readiness signal never forwards the pending session',async()=>{
+  for(const url of [origin+'/',origin+'/#dsh-parked/'+crypto.randomUUID(),
+    origin+'/other#dsh-parked/'+channel,'http://127.0.0.1:45678/#dsh-parked/'+channel]){
+    const f=host()
+    f.render()
+    await attach(f)
+    f.frames[0].resolve({origin,channel,src})
+    await settle()
+    f.render(active)
+    f.dispatch('dom-ready',url)
+    f.dispatch('did-navigate-in-page',origin+'/#dsh-parked/'+channel)
+    assert.deepEqual(f.urls,[src])
+    assert.equal(f.updates.length,0)
+    f.close()
+  }
+})
+
+test('a cold standby ticket has a one-time redirect tag without exposing credentials in IPC',async()=>{
+  const {RemoteProfile}=await import('../src/tree.mjs')
+  const p=project(1),profile=new RemoteProfile({},{host:p.host,profile:p.profile})
+  profile.state='ready'
+  profile.active={generation:p.generation,origin}
+  profile.entries=[p]
+  const args={action:'frame',generation:p.generation,workspaceId:p.workspaceId,projectId:p.projectId,standby:true}
+  profile.call=async()=>({launch:'token=fixture'})
+  assert.deepEqual(await profile.dispatch(args),{skipped:true})
+  assert.equal(profile.tickets.size,0)
+  profile.call=async()=>({launch:'token=fixture',standby:'lists-v1'})
+  await assert.rejects(()=>profile.dispatch({...args,workspaceId:undefined}))
+  p.primary=false
+  await assert.rejects(()=>profile.dispatch(args))
+  p.primary=true
+  const ticket=await profile.dispatch(args)
+  try{
+    assert.equal(JSON.stringify(ticket).includes('token='),false)
+    assert.ok(!ticket.src.includes('#'))
+    const {get}=await import('node:http')
+    const request=mode=>new Promise((resolve,reject)=>{
+      get(ticket.src,{headers:{'Sec-Fetch-Mode':mode}},r=>{r.resume();resolve(r)}).on('error',reject)
+    })
+    assert.equal((await request('cors')).statusCode,404)
+    const response=await request('navigate')
+    assert.equal(response.statusCode,302)
+    assert.equal(response.headers.location,origin+'/?token=fixture#dsh-standby/'+ticket.channel)
+    assert.equal(profile.tickets.size,0)
+  }finally{for(const close of profile.tickets)close()}
 })

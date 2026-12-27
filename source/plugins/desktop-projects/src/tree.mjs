@@ -50,10 +50,12 @@ export function validationWorkspace({host,profile,projectId,workspaceId,path,pri
  * A single navigation ticket allows exactly one standard DSH launch redirect.
  * Application code never receives a remote login URL in a JSON response.
  */
-export async function handoff(origin, launch, valid, tickets, ttl=20_000) {
+export async function handoff(origin, launch, valid, tickets, ttl=20_000, standby) {
   if (!/^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(origin) || !/^token=[a-zA-Z0-9_-]+$/.test(launch)) fail('invalid-navigation')
+  if(standby!==undefined&&!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(standby))fail('invalid-navigation')
+  const fragment=standby?'#dsh-standby/'+standby:''
   return browserTicket(valid,tickets,ttl,res=>{
-    res.writeHead(302,{Location:origin+'/?'+launch,Connection:'close'}).end()
+    res.writeHead(302,{Location:origin+'/?'+launch+fragment,Connection:'close'}).end()
   })
 }
 
@@ -326,16 +328,16 @@ export class RemoteProfile {
     const channel=randomUUID()
     const reuse=data.reuse===true
     const standby=data.standby===true
-    if(standby&&reuse)fail('invalid-request')
-    const result=await this.call(conn,{...selection,action:'frame',channel,reuse,...(standby?{standby}:{})})
+    if(standby&&(reuse||!match.primary||data.workspaceId!==match.workspaceId))fail('invalid-request')
+    const result=await this.call(conn,{...selection,action:'frame',channel,reuse,...(standby?{standby,syncLists:true}:{})})
     if(!valid())fail('connection-changed')
     if(result.error)fail('guest-unavailable')
-    if(result.skipped===true){
+    if(result.skipped===true||standby&&result.standby!=='lists-v1'){
       if(!standby)fail('guest-unavailable')
       return {skipped:true}
     }
     const origin=conn.origin
-    const src=reuse?'':await handoff(origin,result.launch,valid,this.tickets)
+    const src=reuse?'':await handoff(origin,result.launch,valid,this.tickets,20_000,standby?channel:undefined)
     return {origin,src,channel}
   }
 }
