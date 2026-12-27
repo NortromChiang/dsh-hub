@@ -8,7 +8,8 @@
     "The desktop starts list synchronization in parallel. Session content loads on demand. Early clicks, new profiles, large histories and reconnects can take longer.",
     "Each connected remote retains one document. The nine paired idle samples concern isolated profiles. A separate daily window sample is observational only.",
     "This startup pass sent no provider prompts. Existing workflow and provider behavior was checked with offline regressions. No new macOS banner display assertion was made.",
-    "The AGY app-other inventory remains unknown. Overlapping suites include one platform skip. All six Linux installations passed their eight entry checks."
+    "The AGY app-other inventory remains unknown. Overlapping suites include one platform skip. All six Linux installations passed their eight entry checks.",
+    "The 24 additional synthetic long-history opens used one loopback Web service and six local clients. The separate empty-cache run checked startup only. Neither group contributes to the 73 remote navigation observations."
   ],
   "linux": {
     "r1": {
@@ -485,6 +486,15 @@
       "pythonPass": 4,
       "selectorPass": 3
     },
+    "freshProfileWithEmptyScriptCache": {
+      "allListsMs": 13414,
+      "allProjectsMs": 6195,
+      "cacheBytes": 15214254,
+      "clicks": 0,
+      "localMs": 3496,
+      "projects": 6,
+      "starts": 1
+    },
     "hub": {
       "nodePass": [
         48,
@@ -533,6 +543,26 @@
         "tests": 43,
         "todo": 0
       }
+    },
+    "syntheticLongHistory": {
+      "afterListsMs": {
+        "maximum": 297,
+        "median": 277,
+        "minimum": 264,
+        "samples": 23
+      },
+      "desktopStarts": 4,
+      "earlyMs": [
+        875
+      ],
+      "events": 1526,
+      "foreground": 0,
+      "independentWebServers": 1,
+      "observedFinalStep": 24,
+      "pollMs": 250,
+      "steps": 434,
+      "turns": 72,
+      "uncompressedAdditionalBytes": 1529785
     }
   },
   "validation": {
