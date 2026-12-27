@@ -4,7 +4,9 @@
 
 **支持边界**　当前只验证 Apple silicon、macOS 27.0.1（26A434）、DSH 0.4.0-rc.1。其他 macOS 版本和架构未验证。Linux 是受管的 Web 执行端。工具版本见 [requirements/toolchain.json](requirements/toolchain.json)。
 
-[0.4.0-rc.1 发布说明](release/notes/dsh-0.4.0-rc.1.md) · [会话打开耗时与实机验收报告](docs/verification/dsh-0.4.0-rc.1.md)
+启动时自动登录六个已登记远端，并行同步工作区与会话列表。无需先展开项目。正文在点选后读取，后台同步不会新建会话或清除未读标记。
+
+[六端启动与首点实测](docs/verification/desktop-1.9.1.md) · [0.4.0-rc.1 发布说明](release/notes/dsh-0.4.0-rc.1.md) · [升级时的原始验收](docs/verification/dsh-0.4.0-rc.1.md)
 
 ## 使用工作流
 

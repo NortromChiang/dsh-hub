@@ -1,8 +1,8 @@
 # DSH Hub 配套 DeepSeek Harness 0.4.0-rc.1
 
-2026 年 12 月 27 日，Apple silicon 桌面与六个登记的 Linux Web Host 采用同一版 DSH。两个本地工作区共用一个桌面 Host。插件按角色安装，版本见[项目索引](../../README.md#插件索引)。
+2026 年 12 月 27 日，Apple silicon 桌面与六个登记的 Linux Web Host 采用同一版 DSH。两个本地工作区共用一个桌面 Host。下文记录 Desktop 1.8.9、Guest 1.8.6 的发布状态。后续启动策略见[六端启动与首点实测](../../docs/verification/desktop-1.9.1.md)。
 
-[查看实机验收报告](../../docs/verification/dsh-0.4.0-rc.1.md) · [分环境数据](../acceptance.json)
+[查看实机验收报告](../../docs/verification/dsh-0.4.0-rc.1.md) · [当时的分环境数据](desktop-1.8.9.json)
 
 ## 打开会话
 
@@ -35,5 +35,5 @@
 ## 版本和恢复
 
 - 采用 [DeepSeek 发布版本](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1)及 [Mac 稳定通道](https://download.deepseek.com/dsh-desk/feeds/mac-arm64/stable-mac.yml)提供的签名构建。核验时该通道正在按 10% 分批发布。Linux 精确安装 [同版 npm 包](https://registry.npmjs.org/@deepseek-ai%2fdsh/0.4.0-rc.1)，当时该版本位于 next 通道。
-- 最终插件源码为 `de8691e3cfaa5fcc1939069ca8dd2e21943daee0`。两次独立构建的八个安装包逐字节相同。核对[清单](../manifest.json)、[摘要](../SHA256SUMS)和[验收数据](../acceptance.json)。
+- 最终插件源码为 `de8691e3cfaa5fcc1939069ca8dd2e21943daee0`。两次独立构建的八个安装包逐字节相同。当时的清单和安装包组摘要见[验收数据](desktop-1.8.9.json)。
 - 先在一台 Linux Host 试点，随后完成 Host 与插件成员切换，再分批切换插件修复。最后一轮仅更新 Mac 项目树。各阶段分别留存回退点。需要回退时按照[验收与回退手册](../../scripts/dsh_guard/README.md)从最后一次切换开始，逐层核对当前版本、回执、队列和数据连续性。必须保留后续产生的会话和数据库内容。

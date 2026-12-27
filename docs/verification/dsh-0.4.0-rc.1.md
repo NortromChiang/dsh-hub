@@ -1,10 +1,12 @@
 # DSH 0.4.0-rc.1 与 Hub 插件实机验收
 
-2026 年 12 月 27 日，北京时间。Mac 签名桌面和六台 Linux Web Host 均已从 0.3.0-rc.4 切换到 0.4.0-rc.1。两个本地工作区共用桌面 Host。各 Host 都加载了[插件索引](../../README.md#插件索引)中对应的五个包。
+本文记录升级当时的 Desktop 1.8.9 和 Guest 1.8.6。后续版本已调整启动策略，最新结果见[六端启动与首点实测](desktop-1.9.1.md)。
+
+2026 年 12 月 27 日，北京时间。Mac 签名桌面和六台 Linux Web Host 均已从 0.3.0-rc.4 切换到 0.4.0-rc.1。两个本地工作区共用桌面 Host。各 Host 都加载了当时对应的五个包。
 
 **结论**　窗口复用时，重复点选和跨项目切回的正文可见时间中位数分别为 20.5 和 149 毫秒。首次连接仍受登录、资源加载和历史同步影响。最终版系统横幅的展示检查失败，原因及覆盖范围见下文。记录状态为 `verified-with-limitations`。
 
-[发布说明](../../release/notes/dsh-0.4.0-rc.1.md) · [清单](../../release/manifest.json) · [安装包摘要](../../release/SHA256SUMS) · [分环境验收数据](../../release/acceptance.json)
+[发布说明](../../release/notes/dsh-0.4.0-rc.1.md) · [当时的分环境验收数据](../../release/notes/desktop-1.8.9.json)
 
 ## 点击到正文
 
