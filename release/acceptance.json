@@ -3,9 +3,16 @@
     "2026-12-27"
   ],
   "host": "0.4.0-rc.1",
-  "limitations": [],
+  "limitations": [
+    "Timings use isolated acceptance conversations on the six registered servers. Of 73 matching rendered messages, 27 were observed with foreground visibility. The previously reported immediate baseline had one observation per target.",
+    "The desktop starts list synchronization in parallel. Session content loads on demand. Early clicks, new profiles, large histories and reconnects can take longer.",
+    "Each connected remote retains one document. The nine paired idle samples concern isolated profiles. A separate daily window sample is observational only.",
+    "This startup pass sent no provider prompts. Existing workflow and provider behavior was checked with offline regressions. No new macOS banner display assertion was made.",
+    "The AGY app-other inventory remains unknown. Overlapping suites include one platform skip. All six Linux installations passed their eight entry checks."
+  ],
   "linux": {
     "r1": {
+      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -20,9 +27,19 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      }
+      },
+      "guardedStartup": true,
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": false
     },
     "r2": {
+      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -37,9 +54,19 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      }
+      },
+      "guardedStartup": true,
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": false
     },
     "r3": {
+      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -54,9 +81,19 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      }
+      },
+      "guardedStartup": true,
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": false
     },
     "r4": {
+      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -71,9 +108,19 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      }
+      },
+      "guardedStartup": true,
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
     },
     "r5": {
+      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -88,9 +135,19 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      }
+      },
+      "guardedStartup": true,
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
     },
     "r6": {
+      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -105,10 +162,21 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      }
+      },
+      "guardedStartup": true,
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": false
     }
   },
   "mac": {
+    "activePlugins": 5,
+    "attachedJournals": 2,
     "cli": {
       "agy": {
         "acpList": true,
@@ -123,6 +191,19 @@
         "resumableChecks": 3,
         "version": "0.180.0-alpha.5.1"
       }
+    },
+    "entryPoints": 4,
+    "localWorkspaces": 2,
+    "preserved": [
+      "config",
+      "queue",
+      "receipts",
+      "schedules",
+      "workspaces"
+    ],
+    "sessionFiles": {
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
     }
   },
   "macSha256": "22a32eee02d4d61c4d5349da15d9701eae8495de85a4995c9090195acc5e3a19",
@@ -143,10 +224,340 @@
   "runtimeLockSha256": "74d465e427d2ba72120585ac3a705057350019bbd29fa21af898a035ffaa48a6",
   "runtimeSha256": "2af469252ddb5b2ec4b394ecb77233a7037d64355fe815da8110ca129462ddd2",
   "sourceCommit": "fa36e93daad50d067f48a7028c7038eccef55ed4",
-  "status": "pending-activation",
+  "status": "verified-with-limitations",
+  "tests": {
+    "dailyStartup": {
+      "localProjectsReady": 2,
+      "remoteProjectsReady": 6,
+      "samples": 17
+    },
+    "desktopNavigation": {
+      "after312s": {
+        "r1": 269,
+        "r2": 316,
+        "r3": 365,
+        "r4": 401,
+        "r5": 321,
+        "r6": 359
+      },
+      "after312sAll": {
+        "max": 401,
+        "median": 340.0,
+        "min": 269,
+        "samples": 6
+      },
+      "clicks": 73,
+      "codex": {
+        "r1": {
+          "max": 456,
+          "median": 250,
+          "min": 235,
+          "samples": 3
+        },
+        "r2": {
+          "max": 1441,
+          "median": 298,
+          "min": 264,
+          "samples": 3
+        },
+        "r3": {
+          "max": 1418,
+          "median": 306,
+          "min": 285,
+          "samples": 3
+        },
+        "r4": {
+          "max": 458,
+          "median": 317,
+          "min": 281,
+          "samples": 3
+        },
+        "r5": {
+          "max": 389,
+          "median": 357,
+          "min": 319,
+          "samples": 3
+        },
+        "r6": {
+          "max": 323,
+          "median": 238,
+          "min": 236,
+          "samples": 3
+        }
+      },
+      "codexAll": {
+        "max": 1441,
+        "median": 311.5,
+        "min": 235,
+        "samples": 18
+      },
+      "codexSwitch": {
+        "return": {
+          "max": 166,
+          "median": 148,
+          "min": 132,
+          "samples": 3
+        },
+        "same": {
+          "max": 23,
+          "median": 23,
+          "min": 20,
+          "samples": 3
+        },
+        "switch": {
+          "max": 432,
+          "median": 387,
+          "min": 375,
+          "samples": 3
+        }
+      },
+      "early": {
+        "r4": {
+          "max": 1864,
+          "median": 1738.5,
+          "min": 1642,
+          "samples": 4
+        },
+        "r5": {
+          "max": 1514,
+          "median": 1384.0,
+          "min": 1360,
+          "samples": 4
+        }
+      },
+      "footprintMiB": {
+        "current": {
+          "max": 1294,
+          "median": 1287,
+          "min": 1284,
+          "samples": 9
+        },
+        "pairedExtra": {
+          "max": 686,
+          "median": 673,
+          "min": 467,
+          "samples": 9
+        },
+        "previous": {
+          "max": 818,
+          "median": 614,
+          "min": 606,
+          "samples": 9
+        }
+      },
+      "foreground": 27,
+      "immediateFromLaunch": {
+        "r4": {
+          "launchToMessage": {
+            "max": 5413,
+            "median": 5202.0,
+            "min": 5099,
+            "samples": 4
+          },
+          "rowReady": {
+            "max": 3627,
+            "median": 3366.0,
+            "min": 3231,
+            "samples": 4
+          },
+          "rowToClick": {
+            "max": 91,
+            "median": 86.0,
+            "min": 80,
+            "samples": 4
+          }
+        },
+        "r5": {
+          "launchToMessage": {
+            "max": 6525,
+            "median": 6349.5,
+            "min": 6222,
+            "samples": 4
+          },
+          "rowReady": {
+            "max": 4912,
+            "median": 4883.0,
+            "min": 4741,
+            "samples": 4
+          },
+          "rowToClick": {
+            "max": 99,
+            "median": 96.5,
+            "min": 93,
+            "samples": 4
+          }
+        }
+      },
+      "launch": {
+        "local": {
+          "max": 2233,
+          "median": 2222.0,
+          "min": 2219,
+          "samples": 4
+        },
+        "parked": {
+          "max": 6921,
+          "median": 6843.0,
+          "min": 6480,
+          "samples": 4
+        },
+        "tree": {
+          "max": 5522,
+          "median": 5314.0,
+          "min": 4880,
+          "samples": 4
+        }
+      },
+      "memberListAndReceiptComparisons": 17,
+      "newProfile": {
+        "first": {
+          "r1": 318,
+          "r2": 313,
+          "r3": 407,
+          "r4": 373,
+          "r5": 337,
+          "r6": 428
+        },
+        "local": 2704,
+        "parked": 13856,
+        "tree": 5646
+      },
+      "pairedIdleCpuPercentOneCore": {
+        "current": 3.2,
+        "previous": 2.705
+      },
+      "previousOneSampleEachMs": {
+        "r4": 6936,
+        "r5": 3886
+      },
+      "starts": 17,
+      "timeUnit": "ms",
+      "verifiedStartsWithSixLists": 9,
+      "warm": {
+        "r1": {
+          "max": 247,
+          "median": 232.0,
+          "min": 202,
+          "samples": 4
+        },
+        "r2": {
+          "max": 314,
+          "median": 243.5,
+          "min": 208,
+          "samples": 4
+        },
+        "r3": {
+          "max": 384,
+          "median": 346.0,
+          "min": 319,
+          "samples": 4
+        },
+        "r4": {
+          "max": 382,
+          "median": 331.0,
+          "min": 307,
+          "samples": 4
+        },
+        "r5": {
+          "max": 386,
+          "median": 332.0,
+          "min": 299,
+          "samples": 4
+        },
+        "r6": {
+          "max": 310,
+          "median": 302.0,
+          "min": 283,
+          "samples": 4
+        }
+      },
+      "warmAll": {
+        "max": 386,
+        "median": 309.0,
+        "min": 202,
+        "samples": 24
+      }
+    },
+    "fleetReplay": {
+      "installedEntryPassPerLinuxHost": 8,
+      "nodePass": 242,
+      "pickerPass": 4,
+      "pythonPass": 4,
+      "selectorPass": 3
+    },
+    "hub": {
+      "nodePass": [
+        48,
+        320,
+        9,
+        9,
+        64
+      ],
+      "pythonPass": [
+        58,
+        14,
+        9
+      ]
+    },
+    "isolatedWebSocketLoss": {
+      "activeDraftPreserved": true,
+      "activeRecoveryMs": [
+        2817,
+        5413
+      ],
+      "firstClickMs": 265,
+      "sshIntact": true
+    },
+    "runtime": {
+      "linuxRuntime": {
+        "cancelled": 0,
+        "fail": 0,
+        "pass": 374,
+        "skipped": 1,
+        "tests": 375,
+        "todo": 0
+      },
+      "macRuntime": {
+        "cancelled": 0,
+        "fail": 0,
+        "pass": 46,
+        "skipped": 0,
+        "tests": 46,
+        "todo": 0
+      },
+      "ordinaryGoal": {
+        "cancelled": 0,
+        "fail": 0,
+        "pass": 43,
+        "skipped": 0,
+        "tests": 43,
+        "todo": 0
+      }
+    }
+  },
   "validation": {
     "archivesMatchedAcrossBuilds": 8,
     "baseline": "b2844896a35ff88aa61fe30e49324ee23c9bc30fc733fc0f0cd7f4a40c52cef8",
-    "linuxSwitchManifest": "198bcf127ffe0627d436dd5c32e82774249279cb98a90be6f65f70af2ffa89ca"
+    "changedCredentialFileSizesAfterDesktopRestart": 0,
+    "checksExit": 0,
+    "linuxAfterIsolatedNavigation": {
+      "originalContentPreserved": true,
+      "allFilesByteExact": false
+    },
+    "linuxPluginSwitch": {
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
+    },
+    "linuxSwitchManifest": "198bcf127ffe0627d436dd5c32e82774249279cb98a90be6f65f70af2ffa89ca",
+    "registeredWorkspaces": 18,
+    "report": "../docs/verification/desktop-1.9.1.md",
+    "statusChecks": [
+      "config",
+      "skill",
+      "project",
+      "mac",
+      "fleet",
+      "replay"
+    ]
   }
 }
