@@ -37,6 +37,29 @@ export function routeGuard({env=process.env, load=readFile, probe=listening}={})
   }
 }
 
+// Runs before the Web client constructs its controllers. Only the tagged,
+// in-memory Desktop document uses DSH's HTTP transport hook. The native
+// startup navigator always calls session/create, even to reuse a blank.
+// Refuse that call locally, without scheduling a delayed create or changing
+// global fetch, the WebSocket carrier, ownership, or ordinary browser tabs.
+export function standbyBootstrap() {
+  const tag=/^#dsh-standby\/([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/.exec(location.hash)
+  if(!tag||location.protocol!=='http:'||location.hostname!=='127.0.0.1'||location.pathname!=='/'||
+      location.search||globalThis.__DSH_TRANSPORT__!==undefined)return
+  let paused=true
+  globalThis.__DSH_TRANSPORT__={
+    projectStandby:{channel:tag[1],release(){paused=false}},
+    async fetch(input,init){
+      if(paused){
+        const path=new URL(input,location.href).pathname
+        if(path==='/api/session/create'||path==='/api/workspace/initializeDefault')
+          throw new DOMException('Background project synchronization','AbortError')
+      }
+      return globalThis.fetch(input,init)
+    }
+  }
+}
+
 // One authenticated desktop navigation per pairing. No generic RPC or file access.
 // The WebView receives only a short-lived correlation ID and navigation intent.
 export function guestRoute({ allowed, resolveWorkspace, now = Date.now }) {
@@ -70,7 +93,7 @@ export function guestRoute({ allowed, resolveWorkspace, now = Date.now }) {
       if (!scope) return reply(409)
       if (taking) return reply(200,scope)
       item.ready=true
-      return reply(200,{ok:true})
+      return reply(200,body.standby==='lists-v1'?{ok:true,standby:'lists-v1'}:{ok:true})
     } catch { return reply(409) }
     finally {
       if (!item.ready && pending.get(id)===item) pending.delete(id)
@@ -82,6 +105,9 @@ export function applyGuest(ctx) {
   ctx.inject(['connection','webServer','workspaceRegistry'], c => {
     const allowed = () => c.connection.allowsRemoteAuthorities === false && c.webServer.host === '127.0.0.1'
     if (!allowed() || !process.env.DSH_HISTORY_CATALOG_CONFIG) return
+    c.on('webserver/index-inject',rows=>{
+      if(allowed())rows.push({kind:'script',placement:'head',text:'/* dsh-project-standby-v1 */('+standbyBootstrap+')()'})
+    })
     c.on('agent/pre-step',routeGuard(),{prepend:true,global:true})
     async function resolveWorkspace(projectId,workspaceId) {
       const config = JSON.parse(await readFile(process.env.DSH_HISTORY_CATALOG_CONFIG,'utf8'))

@@ -89,3 +89,11 @@ test('a late result cannot delete a replacement for the same expired id',async()
   assert.equal((await old).status,410)
   assert.deepEqual(await (await take()).json(),scope)
 })
+
+test('standby capability still requires a live registered workspace and a single take',async()=>{
+  const {pair,take,scope}=fixture()
+  assert.equal((await pair({standby:'lists-v1',workspaceId:'wrong'})).status,409)
+  assert.deepEqual(await (await pair({standby:'lists-v1'})).json(),{ok:true,standby:'lists-v1'})
+  assert.deepEqual(await (await take()).json(),scope)
+  assert.equal((await take()).status,410)
+})

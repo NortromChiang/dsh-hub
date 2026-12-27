@@ -85,9 +85,35 @@
         off?.()
       }
     }
+    function waitForLists(ctx,signal){
+      const spaces=ctx.get('workspaces').list,sessions=ctx.get('sessions').list
+      return waitForGuest(()=>spaces.getSnapshot().phase==='ready'&&sessions.getSnapshot().phase==='ready'&&
+        ctx.get('uiWorkspace'),check=>{
+          const stop=spaces.subscribe(check)
+          try{
+            const off=sessions.subscribe(check)
+            return ()=>{off();stop()}
+          }catch(e){stop();throw e}
+        },signal,20000)
+    }
+    // A parked document has authenticated and subscribed to both lists. It
+    // must not select a conversation, issue a visit or consume a pairing.
+    async function parkGuest(ctx,standby,signal,setHash){
+      const channel=standby.channel
+      const unchanged=()=>!signal.aborted&&location.hash==='#dsh-standby/'+channel
+      try{
+        await waitForLists(ctx,signal)
+        if(!unchanged())return
+        // Supersede the native restoration before we allow foreground
+        // operations. A later list refresh must not retry it in the background.
+        ctx.layout.beginNavigation()
+        setHash('dsh-parked/'+channel)
+      }catch{if(unchanged())setHash('dsh-failed/'+channel)}
+    }
     function guest(ctx){
       installEdit(ctx)
       let navigation,live=true,lastChannel,unfollow
+      let standby=globalThis.__DSH_TRANSPORT__?.projectStandby
       const css=document.createElement('style')
       const setHash=value=>{location.replace(location.pathname+'#'+value)}
       const enter=async()=>{
@@ -127,16 +153,14 @@
           }else if(requested.create!==true)throw Error('Unknown target')
           // DOM-ready precedes the host's workspace and session restoration.
           // Wait on the same two controller phases as DSH's own navigator.
-          const spaces=ctx.get('workspaces').list,sessions=ctx.get('sessions').list
-          await waitForGuest(()=>spaces.getSnapshot().phase==='ready'&&sessions.getSnapshot().phase==='ready'&&
-            ctx.get('uiWorkspace'),check=>{
-              const stop=spaces.subscribe(check)
-              try{
-                const off=sessions.subscribe(check)
-                return ()=>{off();stop()}
-              }catch(e){stop();throw e}
-            },signal,20000)
+          await waitForLists(ctx,signal)
           if(!valid())return
+          if(standby){
+            await requireScope(ctx,p,s.sessionId)
+            if(!valid())return
+            standby.release()
+            standby=undefined
+          }
           if(standalone){
             const workspace=await requireScope(ctx,p)
             if(!valid())return
@@ -207,6 +231,10 @@
           setHash(relay)
           setTimeout(()=>{if(live&&location.hash==='#'+relay)setHash('dsh-open/'+lastChannel)},350)
         })
+        if(standby&&location.hash==='#dsh-standby/'+standby.channel){
+          navigation=new AbortController()
+          void parkGuest(ctx,standby,navigation.signal,setHash)
+        }
         window.addEventListener('hashchange',activate)
         activate()
         return ()=>{live=false;navigation?.abort();unfollow?.();detach();window.removeEventListener('hashchange',activate);css.remove();delete document.documentElement.dataset.treeGuest}
