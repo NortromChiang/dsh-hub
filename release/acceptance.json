@@ -4,6 +4,110 @@
   ],
   "host": "0.4.0-rc.1",
   "limitations": [],
+  "linux": {
+    "r1": {
+      "cli": {
+        "agy": {
+          "acpList": true,
+          "version": "1.6.3",
+          "recordsAvailable": true
+        },
+        "codex": {
+          "inspected": 3,
+          "longStream": false,
+          "otherAccountRefused": 3,
+          "resumable": true,
+          "resumableChecks": 3,
+          "version": "0.180.0"
+        }
+      }
+    },
+    "r2": {
+      "cli": {
+        "agy": {
+          "acpList": true,
+          "version": "1.6.3",
+          "recordsAvailable": true
+        },
+        "codex": {
+          "inspected": 3,
+          "longStream": false,
+          "otherAccountRefused": 3,
+          "resumable": true,
+          "resumableChecks": 3,
+          "version": "0.180.0"
+        }
+      }
+    },
+    "r3": {
+      "cli": {
+        "agy": {
+          "acpList": true,
+          "version": "1.6.3",
+          "recordsAvailable": true
+        },
+        "codex": {
+          "inspected": 3,
+          "longStream": false,
+          "otherAccountRefused": 3,
+          "resumable": true,
+          "resumableChecks": 3,
+          "version": "0.180.0"
+        }
+      }
+    },
+    "r4": {
+      "cli": {
+        "agy": {
+          "acpList": true,
+          "version": "1.6.3",
+          "recordsAvailable": true
+        },
+        "codex": {
+          "inspected": 3,
+          "longStream": true,
+          "otherAccountRefused": 3,
+          "resumable": true,
+          "resumableChecks": 3,
+          "version": "0.180.0"
+        }
+      }
+    },
+    "r5": {
+      "cli": {
+        "agy": {
+          "acpList": true,
+          "version": "1.6.3",
+          "recordsAvailable": true
+        },
+        "codex": {
+          "inspected": 3,
+          "longStream": false,
+          "otherAccountRefused": 3,
+          "resumable": true,
+          "resumableChecks": 3,
+          "version": "0.180.0"
+        }
+      }
+    },
+    "r6": {
+      "cli": {
+        "agy": {
+          "acpList": true,
+          "version": "1.6.3",
+          "recordsAvailable": true
+        },
+        "codex": {
+          "inspected": 3,
+          "longStream": false,
+          "otherAccountRefused": 3,
+          "resumable": true,
+          "resumableChecks": 3,
+          "version": "0.180.0"
+        }
+      }
+    }
+  },
   "mac": {
     "cli": {
       "agy": {
@@ -23,8 +127,8 @@
   },
   "macSha256": "22a32eee02d4d61c4d5349da15d9701eae8495de85a4995c9090195acc5e3a19",
   "macSha256Source": "Signed arm64 build from the stable Mac feed. The feed provides SHA-512 and byte length.",
-  "manifestSha256": "198bcf127ffe0627d436dd5c32e82774249279cb98a90be6f65f70af2ffa89ca",
-  "packageSetSha256": "5315b515ca52116fabb753b79da70201d59f1870d72ca9f0e37ccdde1e787722",
+  "manifestSha256": "c2fdb487d4a5e91403ddc68fa3f7dfa77f8b7cf8e6405f04affacaf99e04b116",
+  "packageSetSha256": "dc476fae372832759d4d3e78057441b83b44c8cc0fc27861ddd1b937ab50542f",
   "platform": {
     "agy": "1.6.0",
     "codex": "0.180.0-alpha.5.1",
@@ -35,13 +139,14 @@
     "platform": "darwin-arm64",
     "python": ">=3.9"
   },
-  "release": "desktop-1.9.0",
+  "release": "desktop-1.9.1",
   "runtimeLockSha256": "74d465e427d2ba72120585ac3a705057350019bbd29fa21af898a035ffaa48a6",
   "runtimeSha256": "2af469252ddb5b2ec4b394ecb77233a7037d64355fe815da8110ca129462ddd2",
-  "sourceCommit": "10f6baff918d51e25a358b8a8c97fc9ce390555e",
+  "sourceCommit": "fa36e93daad50d067f48a7028c7038eccef55ed4",
   "status": "pending-activation",
   "validation": {
     "archivesMatchedAcrossBuilds": 8,
-    "baseline": "b2844896a35ff88aa61fe30e49324ee23c9bc30fc733fc0f0cd7f4a40c52cef8"
+    "baseline": "b2844896a35ff88aa61fe30e49324ee23c9bc30fc733fc0f0cd7f4a40c52cef8",
+    "linuxSwitchManifest": "198bcf127ffe0627d436dd5c32e82774249279cb98a90be6f65f70af2ffa89ca"
   }
 }

@@ -24,7 +24,7 @@
 
 | 源码工程 | Mac 桌面 | 远端 Web |
 | --- | --- | --- |
-| [项目树与 Guest](source/plugins/desktop-projects/) | Desktop 1.9.0 | Guest 1.9.0 |
+| [项目树与 Guest](source/plugins/desktop-projects/) | Desktop 1.9.1 | Guest 1.9.0 |
 | [历史目录](source/plugins/history-catalog/) | 0.10.15 | 0.10.14 |
 | [用量账本](source/plugins/usage-ledger/) | 0.2.18 | 0.2.17 |
 | [Codingns4DSH](source/plugins/codingns4dsh/BUILD.md) | UX33 | UX33 |
