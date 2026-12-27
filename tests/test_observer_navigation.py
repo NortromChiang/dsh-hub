@@ -92,6 +92,41 @@ class Navigation(unittest.TestCase):
         self.assertEqual(observer.query(dict(request, reuse=True)), {})
         self.assertEqual(calls, ['/api/dsh-project-guest'])
 
+    def test_list_standby_requires_an_inline_head_hook_and_current_guest(self):
+        script = '/* dsh-project-standby-v1 */(function(){})()'
+        for template, expected in [
+            ('<head><script>{}</script></head>',True), ('<head>{}</head>',False),
+            ('<head></head><body><script>{}</script></body>',False),
+            ('<head><script src="app.js">{}</script></head>',False),
+            ('<head><script>/* previous */{}</script></head>',False),
+        ]:
+            parser = module.ClientBatches()
+            parser.feed(template.format(script))
+            self.assertEqual(parser.standby, expected)
+        observer = module.Observer.__new__(module.Observer)
+        project = dict(projectId='p', workspaceId='w', primary=True)
+        observer.memberships = lambda: [project]
+        observer.can_park = lambda: self.fail('guarded startup never attempts to restore a blank')
+        calls = []
+        reply = {'ok': True}
+        observer.post = lambda path, payload: calls.append(payload) or reply
+        observer.launch = 'http://127.0.0.1:12345/?fixture'
+        query = dict(action='frame', channel='test', projectId='p', workspaceId='w', standby=True, syncLists=True)
+        observer.standby = False
+        self.assertEqual(observer.query(query), {'skipped':True})
+        observer.standby = True
+        self.assertEqual(observer.query(dict(query, reuse=True)), {'skipped':True})
+        project['primary'] = False
+        self.assertEqual(observer.query(query), {'skipped':True})
+        self.assertEqual(calls, [])
+        project['primary'] = True
+        self.assertEqual(observer.query(query), {'skipped':True})
+        self.assertEqual(calls[0]['standby'], 'lists-v1')
+        reply['standby'] = 'lists-v1'
+        self.assertEqual(observer.query(query), {'launch':'fixture','standby':'lists-v1'})
+        reply['ok'] = False
+        self.assertEqual(observer.query(query), {'error':'guest-unavailable'})
+
     def test_published_observer_matches_the_live_connector(self):
         self.assertEqual(file.read_bytes(), (root / 'source/plugins/desktop-projects/runtime-support/observer.py').read_bytes())
 
@@ -196,11 +231,13 @@ class Navigation(unittest.TestCase):
                 source = module.Observer('sample')
                 source.pid, source.cookies, source.launch = '123', CookieJar(), 'fixture'
                 source.client = object()
+                source.standby = True
                 reader = source.reader()
                 checked.assert_called_once()
                 self.assertIsNot(source.client, reader.client)
                 self.assertEqual(reader.pid, source.pid)
                 self.assertEqual(reader.launch, source.launch)
+                self.assertTrue(reader.standby)
                 self.assertIs(next(h.cookiejar for h in reader.client.handlers if hasattr(h, 'cookiejar')), source.cookies)
                 source.config['test'] = 2
                 self.assertRaises(module.ConfigurationError, source.reader)

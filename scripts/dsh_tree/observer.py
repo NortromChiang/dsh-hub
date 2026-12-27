@@ -24,9 +24,24 @@ class ClientBatches(HTMLParser):
     def __init__(self):
         super().__init__()
         self.paths = []
+        self.standby = False
+        self.in_head = self.inline = False
+
+    def handle_endtag(self, tag):
+        if tag == 'head':
+            self.in_head = False
+        if tag == 'script':
+            self.inline = False
+
+    def handle_data(self, data):
+        if self.inline and data.lstrip().startswith('/* dsh-project-standby-v1 */('):
+            self.standby = True
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
+        if tag == 'head':
+            self.in_head = True
+        self.inline = self.in_head and tag == 'script' and 'src' not in attrs
         if tag == 'link' and attrs.get('rel') == 'preload' and attrs.get('as') == 'script':
             path = attrs.get('href')
         elif tag == 'script':
@@ -228,6 +243,7 @@ class Observer:
         self.stage = os.environ['stage']
         require(profile == self.stage)
         self.profile = profile
+        self.standby = False
         base = Path(os.environ['base'])
         if self.stage != 'r1':
             require((base/'stage-id').read_text().strip() == os.environ['hostId'])
@@ -257,6 +273,7 @@ class Observer:
 
     def login(self, capture_batches=False):
         self.close()
+        self.standby = False
         pid = (self.runtime/'web.pid').read_text().strip()
         require(pid.isdecimal() and int(pid) > 1)
         self.pid = pid
@@ -281,6 +298,7 @@ class Observer:
                         parser.feed(response.read(1024 * 1024).decode('utf-8', errors='replace'))
                     except (OSError, ValueError):
                         return []
+                    self.standby = parser.standby
                     return parser.paths
         except BaseException:
             self.close()
@@ -300,6 +318,7 @@ class Observer:
         other.cookies = self.cookies
         other.client = other.opener()
         other.launch = self.launch
+        other.standby = self.standby
         return other
 
     def check_process(self):
@@ -728,16 +747,28 @@ class Observer:
                         entry.update(continuable=False, readonly=True)
             return page
         if data['action'] == 'frame':
-            if data.get('standby') is True and not self.can_park():
-                return {'skipped': True}
             fit = dict(origin='dsh-app://app', channel=data['channel'], projectId=project,
                        workspaceId=found['workspaceId'])
+            guarded = data.get('standby') is True and data.get('syncLists') is True
+            if guarded:
+                # Require the actual document bootstrap as well as a live,
+                # scoped Guest acknowledgment. Never downgrade to a plain load.
+                if not self.standby or not found['primary'] or data.get('reuse'):
+                    return {'skipped': True}
+                fit['standby'] = 'lists-v1'
+            elif data.get('standby') is True and not self.can_park():
+                # A previous Desktop may reconnect during staged rollout.
+                return {'skipped': True}
             try:
                 reply = self.post('/api/dsh-project-guest', fit)
             except Exception:
                 return {'error':'guest-unavailable'}
             if reply.get('ok') is not True:
                 return {'error':'guest-unavailable'}
+            if guarded:
+                if reply.get('standby') != 'lists-v1':
+                    return {'skipped': True}
+                return {'launch':urlsplit(self.launch).query, 'standby':'lists-v1'}
             # A trusted desktop supervisor alone performs the normal browser handoff.
             return {} if data.get('reuse') else {'launch':urlsplit(self.launch).query}
         raise ConfigurationError('Unsupported operation')
