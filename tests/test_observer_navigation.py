@@ -127,6 +127,50 @@ class Navigation(unittest.TestCase):
         reply['ok'] = False
         self.assertEqual(observer.query(query), {'error':'guest-unavailable'})
 
+    def test_batch_proofs_are_for_anonymous_immutable_revisioned_scripts_only(self):
+        from hashlib import sha256
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        batch = '/plugins/??example/client.js&rev=01234567'
+        head = b'abc();\n//# sourceMappingURL=??example/client.js.map'
+        payload = head + b'&rev=01234567\n'
+        requests = []
+        mode = 'normal'
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests.append((self.path, self.headers.get('Cookie'), self.headers.get('Authorization')))
+                self.send_response(302 if mode == 'redirect' else 200)
+                if mode == 'redirect':
+                    self.send_header('Location', '/session')
+                if mode == 'cookie':
+                    self.send_header('Set-Cookie', 'new=1')
+                self.send_header('Cache-Control', 'private' if mode == 'private' else 'public, max-age=31536000, immutable')
+                self.send_header('Content-Type', 'application/json' if mode == 'json' else 'text/javascript; charset=utf-8')
+                self.end_headers()
+                self.wfile.write(payload if mode != 'corrupt' else payload + b'?')
+
+            def log_message(self, *args):
+                pass
+
+        with HTTPServer(('127.0.0.1', 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, args=(.015,), daemon=True)
+            thread.start()
+            try:
+                origin = 'http://127.0.0.1:' + str(server.server_port)
+                self.assertEqual(module.batch_proofs(origin, [batch]), [
+                    dict(size=len(payload), sha256=sha256(payload).hexdigest(), prefix=sha256(head).hexdigest())])
+                for mode in ('redirect', 'cookie', 'private', 'json', 'corrupt'):
+                    self.assertEqual(module.batch_proofs(origin, [batch]), [])
+                for path in ('/api/session/list', '/plugins/??../client.js&rev=01234567', batch + '&extra=1'):
+                    self.assertEqual(module.batch_proofs(origin, [path]), [])
+                self.assertEqual(module.batch_proofs(origin + '/extra', [batch]), [])
+                self.assertEqual(module.batch_proofs(origin, [batch] * 7), [])
+                self.assertEqual(requests, [(batch, None, None)] * 6)
+            finally:
+                server.shutdown()
+                thread.join(2)
+
     def test_published_observer_matches_the_live_connector(self):
         self.assertEqual(file.read_bytes(), (root / 'source/plugins/desktop-projects/runtime-support/observer.py').read_bytes())
 

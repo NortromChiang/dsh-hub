@@ -774,6 +774,46 @@ class Observer:
         raise ConfigurationError('Unsupported operation')
 
 
+def batch_proofs(origin, paths):
+    """Only attest public immutable JS advertised by this authenticated Web root.
+
+    Each installation stamps its own revision in the source map trailer. Hash
+    the common prefix for download coalescing AND the exact full response for
+    authorization. A prefix alone never authorizes a cache hit.
+    """
+    import hashlib
+    if not (re.fullmatch(r'http://127\.0\.0\.1:\d{4,5}', origin) and 0 < len(paths) <= 6):
+        return []
+    client = build_opener(ProxyHandler({}), ApiRedirect())
+    deadline = time.monotonic() + 1.5
+    proofs = []
+    total = 0
+    try:
+        for path in paths:
+            if (not path.startswith('/') or len(path) > 4096 or not CLIENT_BATCH.fullmatch(path)
+                    or '..' in path or time.monotonic() >= deadline):
+                return []
+            # Neither the observer's credentials nor a redirect is allowed.
+            with client.open(origin + path, timeout=deadline - time.monotonic()) as response:
+                headers = response.headers
+                cache = {v.strip().lower() for v in headers.get('Cache-Control', '').split(',')}
+                if (response.status != 200 or response.url != origin + path or 'Set-Cookie' in headers
+                        or 'Content-Encoding' in headers or cache != {'public', 'max-age=31536000', 'immutable'}
+                        or headers.get_content_type() not in ('application/javascript', 'text/javascript')):
+                    return []
+                raw = response.read(12 * 1024 * 1024 + 1)
+            total += len(raw)
+            trailer = ('&rev=' + path.rsplit('&rev=', 1)[1] + '\n').encode()
+            if (len(raw) > 12 * 1024 * 1024 or total > 24 * 1024 * 1024 or not raw.endswith(trailer)
+                    or b'//# sourceMappingURL=??' not in raw[-8192:]):
+                return []
+            proofs.append(dict(size=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+                               prefix=hashlib.sha256(memoryview(raw)[:-len(trailer)]).hexdigest()))
+    except Exception:
+        return []  # Caching is optional. Never hide a healthy project on a cache miss.
+    return proofs
+
+
 def serve(observer, local_port):
     try:
         _serve(observer, local_port)
@@ -784,7 +824,8 @@ def serve(observer, local_port):
 def _serve(observer, local_port):
     """A private SSH stdio protocol, not an HTTP server or an arbitrary RPC proxy."""
     batches = observer.login(capture_batches=True)
-    print(json.dumps({'port':local_port, 'batches':batches}), flush=True)
+    proofs = batch_proofs(observer.origin, batches) if batches and observer.standby else []
+    print(json.dumps({'port':local_port, 'batches':batches, 'proofs':proofs}), flush=True)
     write_lock = threading.Lock()
     history = threading.BoundedSemaphore(2)
     heartbeat = threading.BoundedSemaphore(1)
