@@ -13,9 +13,9 @@
         "version": "0.10.14"
       },
       "@local/dsh-project-guest": {
-        "file": "local-dsh-project-guest-1.8.6.tgz",
-        "sha256": "8d15f7c7069feb49992786912a6644332d57e29f00a066edebffa973e9131d34",
-        "version": "1.8.6"
+        "file": "local-dsh-project-guest-1.9.0.tgz",
+        "sha256": "4a283faec9a38c42bf2459e96cfd9b9af2466d6ee3581d15bb0e5748655175ae",
+        "version": "1.9.0"
       },
       "@local/dsh-usage-ledger": {
         "file": "local-dsh-usage-ledger-0.2.17.tgz",
@@ -35,9 +35,9 @@
         "version": "0.2.3-beta.10.ux.33"
       },
       "@local/dsh-desktop-projects": {
-        "file": "local-dsh-desktop-projects-1.8.9.tgz",
-        "sha256": "1a1ef7a59c36ab4ccafc1fc22c07f05cf6173c1b55e8a21623ca2224680c43f1",
-        "version": "1.8.9"
+        "file": "local-dsh-desktop-projects-1.9.0.tgz",
+        "sha256": "3eb62a961db0af417282a5011254da30878d112534730f46098563687da89354",
+        "version": "1.9.0"
       },
       "@local/dsh-history-catalog": {
         "file": "local-dsh-history-catalog-0.10.15.tgz",
@@ -56,5 +56,5 @@
       }
     }
   },
-  "sourceCommit": "de8691e3cfaa5fcc1939069ca8dd2e21943daee0"
+  "sourceCommit": "10f6baff918d51e25a358b8a8c97fc9ce390555e"
 }
