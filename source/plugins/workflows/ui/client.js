@@ -1083,6 +1083,7 @@
       part('未投递消息',waiting.length)].filter(Boolean)
   }
   const issueText=code=>({__proto__:null,
+    ADMISSION_BLOCKED:'本次请求在模型执行前被拒绝，工作流已暂停派发。请先核对原会话、订阅连接和最近交付。（ADMISSION_BLOCKED）',
     NATIVE_RECEIPT_UNCONFIRMED:'尚未确认原生请求已结束，请核对原会话、工具和工作区。',
     LIVE_CATALOG_REQUIRED:'未能核实当前订阅的实时模型列表。请检查账号、连接和模型档位，核对后继续。',
     LIVE_CATALOG_TIMEOUT:'实时模型列表多次超时，本次请求尚未发送。请检查连接，恢复后重试。',
@@ -1669,6 +1670,12 @@
         const fold=(label,body,key=label)=>h('details',{key,style:{padding:'7px 0'}},
           h('summary',{style:{cursor:'pointer',fontSize:13}},label),body)
         const buttonGroup=(...children)=>h('div',{style:strip},...children)
+        // The composer can mount before a remote Guest restores its workspace.
+        // Subscribe to the unique membership, never infer a role from a title.
+        function useWorkspace(sessionId){
+          const list=scope.get('workspaces').list
+          return useSyncExternalStore(list.subscribe,()=>workspace(scope,sessionId))
+        }
         function channel(sessionId){
           const workspaceId=workspace(scope,sessionId)
           if(!workspaceId)throw Error('请先打开所属项目会话。')
@@ -1711,8 +1718,13 @@
             const sync=event=>{
               if(!mounted||!route.valid())return
               clearTimeout(handle)
-              if(!document.hidden)void route.refresh(!!event)
-              if(view.binding||view.offline)handle=setTimeout(sync,live?1600:4300)
+              // Embedded views can miss visibilitychange. Read once on mount
+              // and keep a low-frequency check for bindings made in another view.
+              if(!document.hidden||!route.getSnapshot().syncedAt||event?.type==='focus'||
+                  (view.binding&&active(route.params.sessionId)))
+                void route.refresh(!!event)
+              const delay=view.binding||view.offline ? (live?1600:4300) : 30000
+              handle=setTimeout(sync,delay)
             }
             sync()
             document.addEventListener('visibilitychange',sync)
@@ -1726,7 +1738,8 @@
           return {...view,stale}
         }
         function Setup({sessionId,input}){
-          if(input?.claim?.name!==command||!workspace(scope,sessionId))return null
+          const owner=useWorkspace(sessionId)
+          if(input?.claim?.name!==command||!owner)return null
           return h(Options,{sessionId,route:channel(sessionId),input})
         }
         function Options({sessionId,route,input}){
@@ -1745,7 +1758,7 @@
               h('div',{role:'alert',style:{...messageStyle,flex:'1 1 100%',color:'light-dark(#a03915,#ffba9b)'}},commandError.text))
         }
         function Monitor({sessionId}){
-          if(!workspace(scope,sessionId))return null
+          if(!useWorkspace(sessionId))return null
           return h(Indicator,{sessionId,route:channel(sessionId)})
         }
         function Indicator({sessionId,route}){
@@ -1759,6 +1772,8 @@
           const name=worker?.title||run.title||modes[run.mode]
           const state=offline||stale?'未同步':nativeSending?'正在发送':refreshing&&closed(run)?'正在同步':
             nativeWaitLabel(run,sessionId)||(worker?workerState(worker):phaseOf(run.phase))
+          const goals=worker?[]:(run.tasks||[]).filter(t=>t.counted)
+          const progress=goals.length?' '+goals.filter(t=>t.status==='completed').length+'/'+goals.length:''
           const restricted=!offline&&!closed(run)&&(worker?!['completed','cancelled','failed'].includes(worker.phase)&&
             (worker.commit||worker.readOnly):run.mode==='dispatcher')
           const limit=restricted?(worker?.commit?'仅限指定补丁':worker?.design?.mode==='plan'?'Plan 只读':'本轮只读'):''
@@ -1766,9 +1781,9 @@
           const hint=plan?'。原生 Plan 已生效，只能读取项目。窗口显示的基础权限在方案获批并退出 Plan 后才适用。':
             limit?'。本次工作流'+(worker?.commit?'仅允许提交已核对的补丁。':'仅限读取项目，窗口的基础权限设置保持不变。'):''
           return h('button',{type:'button',title:'打开工作流 · 第 '+run.round+' 轮 · '+state+hint,
-            'aria-label':name+' · '+state,'aria-description':plan?hint.slice(1):limit||undefined,
+            'aria-label':name+' · '+state+progress,'aria-description':plan?hint.slice(1):limit||undefined,
             onClick:()=>show(sessionId),style:{...actionStyle,border:0,maxWidth:'100%',color:accent}},
-            name+' · '+state,limit&&h('span',{style:{marginInlineStart:5,fontWeight:600}},limit),
+            name+' · '+state+progress,limit&&h('span',{style:{marginInlineStart:5,fontWeight:600}},limit),
             plan&&h('span',{style:{...muted,marginInlineStart:4}},'基础写权限未生效'))
         }
         function Control({route,view}){
@@ -1924,7 +1939,7 @@
             h(Timeline,{run:r}))
         }
         function Pane({sessionId}){
-          if(!workspace(scope,sessionId))return h('div',{style:{padding:16}},'请先打开项目会话。')
+          if(!useWorkspace(sessionId))return h('div',{style:{padding:16}},'请先打开项目会话。')
           return h(Workbench,{key:sessionId,route:channel(sessionId)})
         }
         function Workbench({route}){
