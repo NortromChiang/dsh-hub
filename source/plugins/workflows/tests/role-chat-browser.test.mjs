@@ -278,10 +278,20 @@ test('0.4.0-rc.1 submit machine and composer chain • native input ownership, d
     window.render=pendingInteraction=>root.render(h(View,{pendingInteraction}))
     let bound={binding:null}
     window.submitted=[]
+    window.controls=[]
     window.fetch=async(url,opts)=>{
       const request=JSON.parse(opts.body)
       const json=value=>({ok:true,json:async()=>value})
       if (request.action==='workflows/team')return json(bound)
+      if (request.action==='workflows/control'){
+        const {command,requestId,version}=request
+        if(version!==bound.run.version)throw Error('stale control')
+        window.controls.push([command,requestId||'',version])
+        const done=command==='recheck'
+        bound={...bound,run:{...bound.run,version:version+1,phase:done?'completed':command==='pause'?'paused':'running',
+          ...(done?{outbox:[],lastVerification:{manual:true,at:Date.now(),attempts:3,missingAnswer:true}}:{})}}
+        return json(bound)
+      }
       if (request.action==='workflows/exit'){
         bound={binding:null}
         return json({exited:true})
@@ -295,6 +305,12 @@ test('0.4.0-rc.1 submit machine and composer chain • native input ownership, d
         messages:[],decisions:[],patches:[],dispatches:[{id:'a',title:'校对',phase:'completed',sessionId:'other',task:'fact'}],
         tasks:[{id:'fact',title:'核查材料',checks:[],counted:true,group:'调研',status:'completed'}]}
       bound={binding:{session:'here',workspaceId:'project',mode:'architect',runId:run.id,kind:'owner'},run}
+      window.verifyTurn=()=>{
+        const item={id:'original',phase:'unknown',dispatchId:'a',sessionId:'other',
+          verification:{state:'checking',attempts:2,next:Date.now()+40000,until:Date.now()+800000}}
+        bound={...bound,run:{...run,phase:'running',version:run.version+1,outbox:[item]}}
+        window.dispatchEvent(new Event('focus'))
+      }
       window.designState=(status,version)=>{
         const revision={revision:1,plan:'兼容此前的数据格式',verified:true,decision:'revise',reason:'补充边界测试',reviews:['opinion']}
         const draft=['designing','revising'].includes(status)
@@ -382,6 +398,16 @@ test('0.4.0-rc.1 submit machine and composer chain • native input ownership, d
   await page.getByText('fact · 核查材料',{exact:true}).waitFor()
   await page.getByText('1. 校对 · 已完成',{exact:true}).waitFor()
   assert.equal(await page.getByRole('progressbar').getAttribute('value'),'1')
+  await page.evaluate(()=>window.verifyTurn())
+  await page.getByText(/已核对 2 次。下次/u).waitFor()
+  await page.getByRole('button',{name:'暂停自动恢复'}).click()
+  await page.getByText(/自动核对已暂停/u).waitFor()
+  await page.getByRole('button',{name:'继续',exact:true}).click()
+  await page.getByText(/已核对 2 次。下次/u).waitFor()
+  await page.getByRole('button',{name:'立即核对'}).click()
+  await page.getByText(/原生回合结束，未交付，已通知主控/u).waitFor()
+  assert.deepEqual(await page.evaluate(()=>window.controls),[['pause','',9],['resume','',10],['recheck','original',11]])
+  assert.equal(await page.evaluate(()=>window.submitted.length),2)
   await page.getByRole('button',{name:'退出工作流模式'}).click()
   await page.getByText('从主对话开始').waitFor()
   assert.equal(await page.evaluate(()=>window.composers()),0)
