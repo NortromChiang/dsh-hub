@@ -13,6 +13,7 @@ function fixture(t){
   const sends=[],cancelled=[]
   let engine
   const driver={
+    attach:async()=>{},
     selection:async({sessionId})=>sessions.get(sessionId).selection,
     currentSelection:(_,session)=>sessions.get(session).selection,
     authority:s=>({write:driver.revoked!==s}),
@@ -136,6 +137,66 @@ test('caller and worker resume exactly once, read-only dispatcher delegates writ
   await h.step()
   assert.equal((await h.run()).phase,'completed')
   assert.equal(h.health().unsettled,0)
+})
+
+test('cold restart restores the original owner and worker before permissions and delivers each wake once',async t=>{
+  const h=fixture(t)
+  await h.start()
+  await h.step()
+  launch(h,'developer')
+  h.finish()
+  await h.step()
+  const s=h.sends[1].sessionId
+  const {question}=h.call('ask',{text:'需要哪些材料？'},s)
+  h.finish(s)
+  const cold=new Set(['main',s])
+  h.driver.attach=async({workspaceId,sessionId,binding})=>{
+    assert.equal(workspaceId,'w')
+    assert.deepEqual(binding,h.sessions.get(sessionId).selection)
+    cold.delete(sessionId)
+  }
+  h.driver.authority=id=>{assert.ok(!cold.has(id));return {write:true}}
+  h.driver.prepare=id=>assert.ok(!cold.has(id))
+  await h.recover()
+  await h.step()
+  assert.ok(!cold.has('main'))
+  h.call('reply',{question,text:'只取样本'})
+  h.finish()
+  cold.add('main')
+  await h.recover()
+  await h.step()
+  await h.step()
+  assert.equal(cold.size,0)
+  assert.deepEqual(h.sends.map(x=>x.sessionId),['main',s,'main',s])
+  assert.equal(h.sessions.size,3)
+})
+
+for(const race of ['pause','busy'])test('cold restart checks '+race+' after loading and before changing permissions',async t=>{
+  const h=fixture(t)
+  await h.start()
+  await h.step()
+  launch(h,'developer')
+  h.finish()
+  const prepared=[]
+  let target
+  h.driver.prepare=id=>prepared.push(id)
+  h.driver.attach=async({sessionId})=>{
+    if(sessionId==='main'||target)return
+    target=sessionId
+    if(race==='pause')await h.control('pause')
+    else h.sessions.get(target).busy=true
+  }
+  await h.recover()
+  await h.step()
+  assert.ok(target)
+  assert.deepEqual(prepared,[])
+  assert.equal(h.sends.length,1)
+  assert.equal((await h.run()).phase,race==='pause'?'paused':'running')
+  if(race==='pause')await h.control('resume')
+  else h.sessions.get(target).busy=false
+  await h.step()
+  assert.deepEqual(prepared,[target])
+  assert.equal(h.sends[1].sessionId,target)
 })
 
 test('blocked preflight and pre-authorization retain the same request and never replay a wake',async t=>{

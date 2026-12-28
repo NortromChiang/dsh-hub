@@ -115,7 +115,20 @@ export function runner({book,workspaceId,root,driver,member,bind,release,delay=1
       }
       const session=o.sessionId
       check(member(session),'原会话已移出工作区')
-      if(!await driver.idle(session))return
+      if(!await driver.idle(session)||stopped)return
+      // After a Host restart the journal can outlive both resident agents.
+      // Resolve them before reading authority, preparing a worker or binding tools.
+      const needsOwner=d&&!d.readOnly
+      if(needsOwner){
+        check(member(r.owner),'主控会话已移出工作区')
+        await driver.attach({workspaceId,path:root,sessionId:r.owner,binding:r.selection})
+        if(stopped)return
+      }
+      await driver.attach({workspaceId,path:root,sessionId:session,binding:o.binding})
+      if(!await driver.idle(session,true)||stopped)return
+      const live=book.read(id)
+      if(live.version!==r.version||live.phase!=='running'||itemById(live,key)?.phase!=='queued'||!available(live,o))return
+      check(member(session)&&(!needsOwner||member(r.owner)),'原会话已移出工作区')
       if(d){
         const owner=d.readOnly?null:driver.authority(r.owner)
         check(d.readOnly||owner.write,'主控已收回写入权限')

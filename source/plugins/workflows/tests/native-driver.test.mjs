@@ -115,6 +115,35 @@ function setup(binding = agy) {
   return {d,ctx,project,services,ctl,calls,selection,saved,state,agent,catalog,events,create,send,inspect,emit,begin,answer,end}
 }
 
+test('cold restart tracks the pinned selection before loading and rejects stale or unobservable targets',async()=>{
+  const {d,create,services,ctl,calls,agent,saved,state}=setup()
+  await create()
+  const binding={...agy,model:'gemini-4-neon'}
+  const attach=()=>d.attach({workspaceId:'w',path:'/fixture',sessionId,binding})
+  let loaded
+  services.agents.get=()=>loaded
+  ctl.agents.resolveAgent=async id=>{
+    assert.equal(id,sessionId)
+    assert.equal(calls.at(-1),'track')
+    calls.push('resolve')
+    loaded=agent
+    return {agent}
+  }
+  calls.length=0
+  await attach()
+  assert.deepEqual(calls,['track','resolve'])
+  assert.equal(await d.idle(sessionId,true),true)
+  state.queue=null
+  await assert.rejects(d.idle(sessionId,true),{code:'STATE_UNAVAILABLE'})
+  saved.effortId='high'
+  await assert.rejects(attach(),{code:'BINDING_CHANGED'})
+  ctl.agents.resolveAgent=async()=>({agent:{...agent,id:'wrong'}})
+  await assert.rejects(attach(),{code:'SESSION_UNAVAILABLE'})
+  services.workspaceRegistry.archivedSessionIds.push(sessionId)
+  await assert.rejects(attach(),{code:'WORKSPACE_CHANGED'})
+  assert.ok(calls.every(x=>['track','resolve'].includes(x)))
+})
+
 function ownerWindow(binding=agy) {
   const f=setup(binding)
   f.project.sessionIds.push(sessionId)

@@ -390,8 +390,28 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
       !registry.archivedSessionIds.includes(sessionId))), 'WORKSPACE_CHANGED')
   }
 
+  // A passive state read can come from history alone. Protect the scoped
+  // model before agent/created fires and only resume the registered session.
+  async function loadSession(workspaceId,path,sessionId) {
+    const {models,ctl,registry} = services()
+    workspace(registry,workspaceId,path,sessionId)
+    await models.track(sessionId)
+    workspace(registry,workspaceId,path,sessionId)
+    const {agent} = await ctl.agents.resolveAgent(sessionId)
+    workspace(registry,workspaceId,path,sessionId)
+    must(agent?.id === sessionId && agent.session?.header?.cwd === path, 'SESSION_UNAVAILABLE')
+    return agent
+  }
+
+  async function attach({workspaceId,path,sessionId,binding}) {
+    await loadSession(workspaceId,path,sessionId)
+    const actual = currentSelection(workspaceId,sessionId,path)
+    must(actual.provider === binding.provider && actual.model === binding.model &&
+      actual.effort === binding.effort, 'BINDING_CHANGED')
+  }
+
   async function verify(sessionId, binding, fresh = false) {
-    const {models, cli, ctl, registry} = services()
+    const {cli, registry} = services()
     const cached = routes.get(sessionId)
     const key = JSON.stringify(binding)
     let route = cached?.route
@@ -400,10 +420,7 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
     const found = cached || registry.list().find(w => w.sessionIds.includes(sessionId))
     must(found, 'WORKSPACE_CHANGED')
     const workspaceId = cached?.workspaceId || found.id, path = cached?.path ?? registeredWorkspace(registry,workspaceId)?.path
-    workspace(registry, workspaceId, path, sessionId)
-    await models.track(sessionId)
-    const {agent} = await ctl.agents.resolveAgent(sessionId)
-    must(agent?.id === sessionId && agent.session.header.cwd === path, 'SESSION_UNAVAILABLE')
+    const agent = await loadSession(workspaceId,path,sessionId)
     must(sameBinding(cli.inspect(sessionId),route) && sameModel(agent.model.current(),route), 'BINDING_CHANGED')
     routes.set(sessionId,{workspaceId,path,route,key})
     return route
@@ -596,9 +613,16 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
   const threadKey=(id,c)=>createHash('sha256').update(JSON.stringify([id,c.adapterId,c.modelId,
     c.effortId,c.providerSessionId])).digest('hex')
 
-  async function idle(sessionId) {
+  async function idle(sessionId,live=false) {
     const {ctl,cli} = services()
-    return !activity(await ctl.state({sessionId},signal())) && !cli.busy(sessionId)
+    const state = await ctl.state({sessionId},signal())
+    if (live) {
+      must(state.active && Array.isArray(state.queue) && Array.isArray(state.pendingInput), 'STATE_UNAVAILABLE')
+      const agent = get('agents').get(sessionId)
+      must(agent?.id === sessionId, 'SESSION_UNAVAILABLE')
+      if (agent.status === 'running' || agent.session.seq !== state.cursor + 1) return false
+    }
+    return !activity(state) && !cli.busy(sessionId)
   }
 
   // The CLI can still have open tools after DSH closes the stream. Check the
@@ -871,5 +895,5 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
     // No asynchronous boundary between matching the live cursor and cancelling.
     return ctl.cancel({sessionId})
   }
-  return {preflight, selection, currentSelection, authority, prepare, planMatches, ownerState, nameOwner, create, send, inspect, latest, idle, cancel}
+  return {preflight, selection, currentSelection, attach, authority, prepare, planMatches, ownerState, nameOwner, create, send, inspect, latest, idle, cancel}
 }
