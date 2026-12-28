@@ -31,6 +31,16 @@ git diff --exit-code "$source_commit" -- source/plugins requirements/guest.json
 
 两个变量都指向仓库外的绝对路径。依赖树和 Linux 编译产物均需另行准备。使用一份已有的可信依赖树时还要核对其来源，锁文件摘要只覆盖锁文件本身。编译工具链不同可能产生不同的 ELF 字节，摘要不符时应检查输入并重新审查。
 
+如果已有可信的离线 pnpm store（`STORE`），可以单独还原 `MODULES`。先确认 `pnpm --version` 为 `10.7.1`，再从仓库根目录运行下列命令。
+
+```sh
+deps="$(mktemp -d "$TMPDIR/hub-deps.XXXXXXXX")"
+src="$PWD/source/plugins/codingns4dsh"
+cp "$src/.npmrc" "$src/package.json" "$src/pnpm-lock.yaml" "$deps/"
+(cd "$deps" && pnpm install --ignore-scripts --frozen-lockfile --offline --store-dir "$STORE")
+export MODULES="$deps/node_modules"
+```
+
 [单独构建 Codingns4DSH](../source/plugins/codingns4dsh/BUILD.md) 时，`build-codingns.py --reference` 只接受固定的 UX29 参考包，从中取出并验证上述三项。下方的整套构建命令直接读取 `SANDBOX`。
 
 ## 重建并比对
@@ -55,6 +65,16 @@ python3 -B scripts/privacy.py files "$out"/*.tgz
 python3 -B scripts/promote.py "$out"
 python3 -B scripts/check_hub.py --tests
 python3 -B scripts/dsh_guard/search_fleet.py --offline
+```
+
+默认离线检查在缺少浏览器环境时会跳过部分界面测试。要单独检查字号、项目树、远端页面、历史和用量面板，设置 `WORKFLOW_PLAYWRIGHT` 为已安装的 `playwright-core/index.mjs` 绝对路径（验证版本 1.56.1），设置 `WORKFLOW_CHROME` 为 Chrome 可执行文件路径。测试使用本地页面和合成数据。检查结果中的跳过数应为零。
+
+```sh
+export DSH_CODINGNS_MODULES="$MODULES"
+export WORKFLOW_PLAYWRIGHT WORKFLOW_CHROME
+node --test tests/typography.test.mjs \
+  source/plugins/history-catalog/tests/fonts.test.mjs \
+  source/plugins/usage-ledger/tests/fonts.test.mjs
 ```
 
 这组检查覆盖离线包和测试样本。实机加载、权限与跨主机行为按[验收与回退手册](../scripts/dsh_guard/README.md)另行核验。公开导出前按[贡献指南](../CONTRIBUTING.md)审查提交历史、导出内容和分发范围。
