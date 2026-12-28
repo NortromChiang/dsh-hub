@@ -1,4 +1,19 @@
     const {useEffect,useLayoutEffect,useSyncExternalStore}=require('react')
+    // ThemePresenter writes to body. Resolve aliases here, including when a paired
+    // document gets a desktop size via insertCSS instead of an inline mutation.
+    const hubTypeScale=[9,10,10.5,11,12,13,14,15,16,17,18,19,20,21,22]
+    const hubTypeCss='body{'+hubTypeScale.map(px=>
+      '--hub-ui-'+String(px).replace('.','-')+':calc(var(--dsh-content-font-size,14px) / 14 * '+px+')'
+    ).join(';')+'}'
+    function installTypography(ctx){
+      ctx.effect(()=>{
+        const sheet=document.createElement('style')
+        sheet.dataset.hubTypography=''
+        sheet.textContent=hubTypeCss
+        document.head.append(sheet)
+        return ()=>sheet.remove()
+      },'desktop and guest typography')
+    }
     const nativePanel='local-project-tree'
     const guestApi='/api/dsh-project-guest'
     const endpoint='/api/dsh-history-catalog'
@@ -300,7 +315,7 @@
       if(!valid())return
       const box=document.createElement('div')
       box.setAttribute('role','status')
-      box.style.cssText='position:fixed;z-index:2147483646;top:56px;left:50%;transform:translateX(-50%);padding:9px 16px;border-radius:10px;background:#28364c;color:white;box-shadow:0 3px 12px #0003;max-width:min(70vw,520px);overflow-wrap:anywhere;font-size:13px'
+      box.style.cssText='position:fixed;z-index:2147483646;top:56px;left:50%;transform:translateX(-50%);padding:9px 16px;border-radius:10px;background:#28364c;color:white;box-shadow:0 3px 12px #0003;max-width:min(70vw,520px);overflow-wrap:anywhere;font-size:var(--hub-ui-13,13px)'
       box.textContent=point?'匹配内容未在当前视图展开，请重新搜索。':'定位信息已失效，请重新搜索。'
       document.body.append(box)
       const until=Date.now()+8000
@@ -314,12 +329,12 @@
       box.setAttribute('role','region')
       box.setAttribute('aria-label','搜索命中原文')
       box.dataset.dshSearchEvidence=''
-      box.style.cssText='position:fixed;z-index:2147483646;top:64px;left:50%;transform:translateX(-50%);padding:16px 20px;max-height:50vh;width:min(600px,76vw);overflow:auto;overflow-wrap:anywhere;background:Canvas;color:CanvasText;border:1px solid #8885;border-radius:12px;box-shadow:0 4px 30px #0003;font:14px/1.65 -apple-system,sans-serif'
+      box.style.cssText='position:fixed;z-index:2147483646;top:64px;left:50%;transform:translateX(-50%);padding:16px 20px;max-height:50vh;width:min(600px,76vw);overflow:auto;overflow-wrap:anywhere;background:Canvas;color:CanvasText;border:1px solid #8885;border-radius:12px;box-shadow:0 4px 30px #0003;font:var(--hub-ui-14,14px)/1.65 -apple-system,sans-serif'
       const title=document.createElement('strong'),close=document.createElement('button'),body=document.createElement('div')
       const source=point.itemId?'原生记录':Number.isSafeInteger(point.seq)?'会话记录 #'+point.seq:'会话元数据'
       title.textContent=[source,Number.isSafeInteger(point.turn)?'第 '+point.turn+' 轮':'',
         point.field==='file'?'文件':point.field==='branch'?'分支':'消息'].filter(Boolean).join(' · ')
-      close.type='button';close.textContent='关闭';close.style.float='right'
+      close.type='button';close.textContent='关闭';close.style.float='right';close.style.font='inherit'
       body.textContent=text;body.style.whiteSpace='pre-wrap'
       box.append(close,title,body)
       const remove=()=>{clearInterval(timer);box.remove()}
@@ -557,7 +572,7 @@
     function showPreview(ctx,value){
       return value?h(HistoryPreview,{key:lineKey(value.p,value.s)+(value.s.locator||''),ctx,target:value}):null
     }
-    const previewStyle='.dt-preview-side{display:flex;flex-direction:column;width:clamp(340px,40%,560px);border-inline-start:1px solid #8884;min-width:0;min-height:0}@container(max-width:680px){.dt-preview-side{position:absolute;inset:0;background:var(--background,Canvas);width:100%;z-index:2}}.dt-preview{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;max-width:920px;width:100%;margin:0 auto;padding:24px;box-sizing:border-box;font:var(--dsh-content-font-size,14px)/1.6 -apple-system,sans-serif}.dt-preview header,.dt-preview form{display:flex;gap:12px;align-items:center;justify-content:space-between}.dt-preview strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dt-preview small{opacity:.66;white-space:nowrap}.dt-preview article{margin:16px 0;white-space:pre-wrap;overflow-wrap:anywhere}.dt-preview [data-user]{margin-inline-start:10%;background:rgba(128,128,128,.11);border-radius:16px;padding:12px 18px}.dt-body{min-height:0;overflow:auto;flex:1;padding:10px}.dt-preview form{border:1px solid #8885;border-radius:18px;padding:12px}.dt-preview textarea{resize:vertical;flex:1;background:none;color:inherit;min-height:58px;border:0;font:inherit}.dt-preview form button{background:#216b59;color:white;border-radius:18px;padding:8px 17px;border:none;cursor:pointer}.dt-preview form button:disabled{opacity:.55;cursor:default}.dt-preview [role=alert]{color:light-dark(#964800,#ffbe7b)}'
+    const previewStyle='.dt-preview-side{display:flex;flex-direction:column;width:clamp(340px,40%,560px);border-inline-start:1px solid #8884;min-width:0;min-height:0}@container(max-width:680px){.dt-preview-side{position:absolute;inset:0;background:var(--background,Canvas);width:100%;z-index:2}}.dt-preview{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;max-width:920px;width:100%;margin:0 auto;padding:24px;box-sizing:border-box;font:var(--dsh-content-font-size,14px)/1.6 -apple-system,sans-serif}.dt-preview button{font:inherit}.dt-preview header,.dt-preview form{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}.dt-preview strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dt-preview small{opacity:.66;white-space:nowrap}.dt-preview article{margin:16px 0;white-space:pre-wrap;overflow-wrap:anywhere}.dt-preview [data-user]{margin-inline-start:10%;background:rgba(128,128,128,.11);border-radius:16px;padding:12px 18px}.dt-body{min-height:0;overflow:auto;flex:1;padding:10px}.dt-preview form{border:1px solid #8885;border-radius:18px;padding:12px}.dt-preview textarea{min-width:0;resize:vertical;flex:1;background:none;color:inherit;min-height:58px;border:0;font:inherit}.dt-preview form button{background:#216b59;color:white;border-radius:18px;padding:8px 17px;border:none;cursor:pointer}.dt-preview form button:disabled{opacity:.55;cursor:default}.dt-preview [role=alert]{color:light-dark(#964800,#ffbe7b)}'
 
 
     // Session logs are append-only. Keep the original workspace, native binding,
@@ -699,13 +714,13 @@
       .dt-edit button{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;background:transparent;border:0;color:inherit;font:inherit;border-radius:7px;padding:4px}
       .dt-edit button:hover{background:#8882}
       .dt-edit button:disabled{opacity:.5;cursor:default}
-      .dt-edit dialog{margin:auto;padding:20px;border:1px solid #8884;border-radius:18px;background:var(--dsw-alias-bg-primary,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:14px/1.6 -apple-system,sans-serif;white-space:normal;text-align:left;width:min(570px,88vw);max-height:88vh;box-sizing:border-box;box-shadow:0 12px 50px #0003}
+      .dt-edit dialog{margin:auto;padding:20px;border:1px solid #8884;border-radius:18px;background:var(--dsw-alias-bg-primary,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:var(--hub-ui-14,14px)/1.6 -apple-system,sans-serif;white-space:normal;text-align:left;width:min(570px,88vw);max-height:88vh;box-sizing:border-box;box-shadow:0 12px 50px #0003}
       .dt-edit dialog::backdrop{background:#0005}
-      .dt-edit strong{font-size:16px}
+      .dt-edit strong{font-size:var(--hub-ui-16,16px)}
       .dt-edit textarea{display:block;resize:vertical;box-sizing:border-box;background:#8881;color:inherit;font:inherit;width:100%;height:clamp(115px,22vh,270px);padding:12px;margin:14px 0 10px;border-radius:12px;border:1px solid #8884}
-      .dt-edit p{font-size:13px;color:var(--dsw-alias-label-secondary,CanvasText);margin:8px 0}
+      .dt-edit p{font-size:var(--hub-ui-13,13px);color:var(--dsw-alias-label-secondary,CanvasText);margin:8px 0}
       .dt-edit [role=alert]{color:light-dark(#a64222,#ffad89)}
-      .dt-edit footer{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
+      .dt-edit footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:16px}
       .dt-edit footer button{padding:6px 14px;border:1px solid #8885;border-radius:20px}
       .dt-edit footer button+button{background:var(--dsw-alias-label-primary,CanvasText);color:var(--dsw-alias-bg-primary,Canvas)}
     `

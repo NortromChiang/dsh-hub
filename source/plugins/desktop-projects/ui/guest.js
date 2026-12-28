@@ -111,6 +111,7 @@
       }catch{if(unchanged())setHash('dsh-failed/'+channel)}
     }
     function guest(ctx){
+      installTypography(ctx)
       installEdit(ctx)
       let navigation,live=true,lastChannel,unfollow
       let standby=globalThis.__DSH_TRANSPORT__?.projectStandby

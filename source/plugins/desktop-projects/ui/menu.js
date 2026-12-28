@@ -11,11 +11,17 @@
       useLayoutEffect(()=>{
         const menu=ref.current
         menu.showModal()
-        const bounds=menu.getBoundingClientRect()
-        menu.style.left=Math.max(6,Math.min(anchor.x,window.innerWidth-bounds.width-8))+'px'
-        menu.style.top=Math.max(6,Math.min(anchor.y,window.innerHeight-bounds.height-8))+'px'
+        const place=()=>{
+          const bounds=menu.getBoundingClientRect()
+          menu.style.left=Math.max(6,Math.min(anchor.x,window.innerWidth-bounds.width-8))+'px'
+          menu.style.top=Math.max(6,Math.min(anchor.y,window.innerHeight-bounds.height-8))+'px'
+        }
+        place()
+        const observer=new ResizeObserver(place)
+        observer.observe(menu)
+        window.addEventListener('resize',place)
         menu.querySelector('input,button:enabled')?.focus()
-        return ()=>menu.close()
+        return ()=>{observer.disconnect();window.removeEventListener('resize',place);menu.close()}
       },[])
       function move(event){
         if(event.target.tagName==='INPUT'||!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return
