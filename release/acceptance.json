@@ -3,10 +3,7 @@
     "2026-12-28"
   ],
   "host": "0.4.0-rc.1",
-  "limitations": [
-    "The desktop owner view lacked a workflow button. The workspace subscription lost its controller receiver. The initial browser fixture did not model this dependency.",
-    "No production model messages were sent."
-  ],
+  "limitations": [],
   "linux": {
     "r1": {
       "cli": {
@@ -130,8 +127,8 @@
   },
   "macSha256": "22a32eee02d4d61c4d5349da15d9701eae8495de85a4995c9090195acc5e3a19",
   "macSha256Source": "Signed arm64 build from the stable Mac feed. The feed provides SHA-512 and byte length.",
-  "manifestSha256": "9b2ea1eeccdfc3f6dae7cae24599be7f5b91e35e5aa1b102e05b32ad82bd26f6",
-  "packageSetSha256": "20090b89bb269adbd211090add846ac69fb0849f7740e6a386119880aefa1185",
+  "manifestSha256": "a91b2f86a89711e4abe2a284d4d1cea5631bfab9509731bec8fdc11f894d4dfe",
+  "packageSetSha256": "3de81e29386ae88ef12b6059e21f1f4fba3b59b528392495e61ce7a75e7b1eaf",
   "platform": {
     "agy": "1.6.4",
     "codex": "0.180.0-alpha.5.1",
@@ -142,58 +139,13 @@
     "platform": "darwin-arm64",
     "python": ">=3.9"
   },
-  "release": "workflows-1.2.1",
+  "release": "workflows-1.2.2",
   "runtimeLockSha256": "74d465e427d2ba72120585ac3a705057350019bbd29fa21af898a035ffaa48a6",
   "runtimeSha256": "2af469252ddb5b2ec4b394ecb77233a7037d64355fe815da8110ca129462ddd2",
-  "sourceCommit": "6fbf65fd4fd362fe234ca0bdec8189c07b139be5",
-  "status": "superseded-ui-defect",
-  "tests": {
-    "hub": {
-      "nodePass": [
-        48,
-        330,
-        9,
-        9,
-        64
-      ],
-      "pythonPass": [
-        58,
-        14,
-        9
-      ]
-    },
-    "runtime": {
-      "linuxRuntime": {
-        "cancelled": 0,
-        "fail": 0,
-        "pass": 374,
-        "skipped": 1,
-        "tests": 375,
-        "todo": 0
-      },
-      "macRuntime": {
-        "cancelled": 0,
-        "fail": 0,
-        "pass": 46,
-        "skipped": 0,
-        "tests": 46,
-        "todo": 0
-      },
-      "ordinaryGoal": {
-        "cancelled": 0,
-        "fail": 0,
-        "pass": 43,
-        "skipped": 0,
-        "tests": 43,
-        "todo": 0
-      }
-    }
-  },
+  "sourceCommit": "95534bcd3b675c79419edf919087093490bd5372",
+  "status": "pending-activation",
   "validation": {
-    "activeProfiles": 7,
     "archivesMatchedAcrossBuilds": 8,
-    "baseline": "70c539e502894a4f84723a299815373c464718043fe841a2876f4c805bdb20dc",
-    "blockedWorkflowPreserved": true,
-    "desktopOwnerIndicator": false
+    "baseline": "9b2ea1eeccdfc3f6dae7cae24599be7f5b91e35e5aa1b102e05b32ad82bd26f6"
   }
 }
