@@ -463,7 +463,12 @@ test('owner status survives late membership, hidden Guest startup and a workspac
     slots.inject=(_,load)=>load()
     let items=[]
     const listeners=new Set(),root=libs['react-dom-client'].createRoot(document.querySelector('main'))
-    const store={getSnapshot:()=>({items}),subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn)}}
+    // Host WorkspaceSource is the controller model. Its methods read instance state.
+    const store={
+      listeners,
+      getSnapshot:()=>({items}),
+      subscribe(fn){this.listeners.add(fn);return ()=>this.listeners.delete(fn)}
+    }
     window.membership=(...ids)=>{
       items=ids.map(workspaceId=>({workspaceId,sessionIds:['owner']}))
       for(const fn of listeners)fn()

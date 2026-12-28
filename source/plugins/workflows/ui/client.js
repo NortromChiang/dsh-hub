@@ -1674,7 +1674,9 @@
         // Subscribe to the unique membership, never infer a role from a title.
         function useWorkspace(sessionId){
           const list=scope.get('workspaces').list
-          return useSyncExternalStore(list.subscribe,()=>workspace(scope,sessionId))
+          // WorkspaceSource.subscribe reads its model's listener set via this.
+          const subscribe=useMemo(()=>listener=>list.subscribe(listener),[list])
+          return useSyncExternalStore(subscribe,()=>workspace(scope,sessionId))
         }
         function channel(sessionId){
           const workspaceId=workspace(scope,sessionId)
