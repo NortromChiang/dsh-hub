@@ -1,12 +1,18 @@
 # DSH Hub
 
-一套运行在 Mac 上的 DeepSeek Harness 插件。桌面项目树连接两个本地工作区与六个已登记远端。插件独立维护版本，用一份清单固定可共同运行的安装包。
+一套运行在 Mac 上的 DeepSeek Harness 插件。桌面项目树汇总本地和远端会话，可直接打开项目、查找历史、查看用量和启动多角色工作流。当前验收环境有两个本地工作区和六个已登记远端，连接信息由使用者在本机配置。插件独立维护版本，用一份清单固定可共同运行的安装包。
 
 **支持边界**　当前只验证 Apple silicon、macOS 27.0.1（26A434）、DSH 0.4.0-rc.1。其他 macOS 版本和架构未验证。Linux 是受管的 Web 执行端。工具版本见 [requirements/toolchain.json](requirements/toolchain.json)。
 
 启动时自动登录六个已登记远端，并行同步工作区与会话列表。无需先展开项目。正文在点选后读取，后台同步不会新建会话或清除未读标记。
 
 [六端启动与首点实测](docs/verification/desktop-1.9.1.md) · [0.4.0-rc.1 发布说明](release/notes/dsh-0.4.0-rc.1.md) · [升级时的原始验收](docs/verification/dsh-0.4.0-rc.1.md)
+
+## 调整字号
+
+打开「设置 → 通用设置 → 字号大小」。项目和会话列表、菜单、历史、用量、模型选择、侧聊和工作流面板会随会话内容一起调整。已连接的远端页面会同步更新。设回 14 px 可恢复默认大小。
+
+标题、正文和辅助信息保留各自的比例。小窗口中的紧凑控件会限制字号或换行。「更多字体设置」中的代码和终端仍可单独调整。
 
 ## 使用工作流
 
@@ -26,17 +32,17 @@
 
 | 源码工程 | Mac 桌面 | 远端 Web |
 | --- | --- | --- |
-| [项目树与 Guest](source/plugins/desktop-projects/) | Desktop 1.9.1 | Guest 1.9.0 |
-| [历史目录](source/plugins/history-catalog/) | 0.10.17 | 0.10.16 |
-| [用量账本](source/plugins/usage-ledger/) | 0.2.18 | 0.2.17 |
-| [Codingns4DSH](source/plugins/codingns4dsh/BUILD.md) | UX34 | UX34 |
-| [Workflows](source/plugins/workflows/) | 1.2.3 | 1.2.3 |
+| [项目树与 Guest](source/plugins/desktop-projects/) | Desktop 1.9.2 | Guest 1.9.1 |
+| [历史目录](source/plugins/history-catalog/) | 0.10.19 | 0.10.18 |
+| [用量账本](source/plugins/usage-ledger/) | 0.2.20 | 0.2.19 |
+| [Codingns4DSH](source/plugins/codingns4dsh/BUILD.md) | UX35 | UX35 |
+| [Workflows](source/plugins/workflows/) | 1.2.4 | 1.2.4 |
 
 共五个工程、六个插件身份、八个不同安装包。最后两项跨端共用同一份包。桌面和远端各安装五个。历史和用量按角色分别构建。
 
 ## 从干净检出开始
 
-从仓库根目录运行。准备 Node 24、npm、Python 3.9 或更高版本。没有 tomllib 时需要 tomli 或含对应模块的 pip。使用锁定的依赖树和三个已核准的 Linux Plan 辅件。准备方法见 [Codingns4DSH 构建说明](source/plugins/codingns4dsh/BUILD.md)。依赖、安装器及个人运行资料不会随 Git 分发。
+从仓库根目录运行。按[工具版本](requirements/toolchain.json)准备 Node 24.22.3、npm 11.19.1、Python 3.9 或更高版本。没有 tomllib 时需要 tomli 或含对应模块的 pip。使用锁定的依赖树和三个已核准的 Linux Plan 辅件。输入目录、校验方法和限制见[八个安装包的重建步骤](docs/reproducible-build.md)。依赖、安装器及个人运行资料不会随 Git 分发。
 
 ```sh
 umask 077

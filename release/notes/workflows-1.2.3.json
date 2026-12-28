@@ -1,0 +1,289 @@
+{
+  "dates": [
+    "2026-12-28"
+  ],
+  "host": "0.4.0-rc.1",
+  "limitations": [
+    "The blocked workflow and pending work were preserved during activation. Recovery is separate from release verification.",
+    "One Linux runtime case skipped on macOS was covered by installed entry checks on Linux. Operating system notifications were not tested."
+  ],
+  "linux": {
+    "r1": {
+      "activePlugins": 5,
+      "cli": {
+        "agy": {
+          "acpList": true,
+          "version": "1.6.4",
+          "recordsAvailable": true
+        },
+        "codex": {
+          "inspected": 3,
+          "longStream": false,
+          "otherAccountRefused": 3,
+          "resumable": true,
+          "resumableChecks": 3,
+          "version": "0.180.0"
+        }
+      },
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
+    },
+    "r2": {
+      "activePlugins": 5,
+      "cli": {
+        "agy": {
+          "acpList": true,
+          "version": "1.6.4",
+          "recordsAvailable": true
+        },
+        "codex": {
+          "inspected": 3,
+          "longStream": false,
+          "otherAccountRefused": 3,
+          "resumable": true,
+          "resumableChecks": 3,
+          "version": "0.180.0"
+        }
+      },
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
+    },
+    "r3": {
+      "activePlugins": 5,
+      "cli": {
+        "agy": {
+          "acpList": true,
+          "version": "1.6.4",
+          "recordsAvailable": true
+        },
+        "codex": {
+          "inspected": 3,
+          "longStream": false,
+          "otherAccountRefused": 3,
+          "resumable": true,
+          "resumableChecks": 3,
+          "version": "0.180.0"
+        }
+      },
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
+    },
+    "r4": {
+      "activePlugins": 5,
+      "cli": {
+        "agy": {
+          "acpList": true,
+          "version": "1.6.4",
+          "recordsAvailable": true
+        },
+        "codex": {
+          "inspected": 3,
+          "longStream": true,
+          "otherAccountRefused": 3,
+          "resumable": true,
+          "resumableChecks": 3,
+          "version": "0.180.0"
+        }
+      },
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "retainedBlockedWorkflow": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
+    },
+    "r5": {
+      "activePlugins": 5,
+      "cli": {
+        "agy": {
+          "acpList": true,
+          "version": "1.6.4",
+          "recordsAvailable": true
+        },
+        "codex": {
+          "inspected": 3,
+          "longStream": false,
+          "otherAccountRefused": 3,
+          "resumable": true,
+          "resumableChecks": 3,
+          "version": "0.180.0"
+        }
+      },
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
+    },
+    "r6": {
+      "activePlugins": 5,
+      "cli": {
+        "agy": {
+          "acpList": true,
+          "version": "1.6.4",
+          "recordsAvailable": true
+        },
+        "codex": {
+          "inspected": 3,
+          "longStream": false,
+          "otherAccountRefused": 3,
+          "resumable": true,
+          "resumableChecks": 3,
+          "version": "0.180.0"
+        }
+      },
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
+    }
+  },
+  "mac": {
+    "activePlugins": 5,
+    "attachedJournals": 2,
+    "cli": {
+      "agy": {
+        "acpList": true,
+        "version": "1.6.4",
+        "recordsAvailable": true
+      },
+      "codex": {
+        "inspected": 3,
+        "longStream": false,
+        "otherAccountRefused": 3,
+        "resumable": true,
+        "resumableChecks": 3,
+        "version": "0.180.0-alpha.5.1"
+      }
+    },
+    "continuity": {
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
+    },
+    "entryPoints": 4,
+    "localWorkspaces": 2,
+    "preserved": {
+      "config": true,
+      "queue": true,
+      "receipts": true,
+      "schedules": true,
+      "workspaces": true
+    }
+  },
+  "macSha256": "22a32eee02d4d61c4d5349da15d9701eae8495de85a4995c9090195acc5e3a19",
+  "macSha256Source": "Signed arm64 build from the stable Mac feed. The feed provides SHA-512 and byte length.",
+  "manifestSha256": "848e3717b184e2db8481568216c7494e5eabe713e167faff519c3a7a32743e85",
+  "packageSetSha256": "2fc664596e8101d303989bd5510ef915eaf62df8f4ee17e90efaadfce6ee5d24",
+  "platform": {
+    "agy": "1.6.4",
+    "codex": "0.180.0-alpha.5.1",
+    "deepseekHarness": "0.4.0-rc.1",
+    "macOS": "27.0.1 (26A434)",
+    "node": "24.22.3",
+    "npm": "11.19.1",
+    "platform": "darwin-arm64",
+    "python": ">=3.9"
+  },
+  "release": "workflows-1.2.3",
+  "runtimeLockSha256": "74d465e427d2ba72120585ac3a705057350019bbd29fa21af898a035ffaa48a6",
+  "runtimeSha256": "2af469252ddb5b2ec4b394ecb77233a7037d64355fe815da8110ca129462ddd2",
+  "sourceCommit": "11cb80f58ba5cf7f8b5169d09a13a7483d498897",
+  "status": "verified",
+  "tests": {
+    "deployment": {
+      "faultChecksPerLinuxHost": 7
+    },
+    "fleetReplay": {
+      "installedEntryPassPerLinuxHost": 8,
+      "nodePass": 252,
+      "pickerPass": 4,
+      "pythonPass": 4,
+      "selectorPass": 3
+    },
+    "hub": {
+      "nodePass": [
+        48,
+        334,
+        9,
+        9,
+        64
+      ],
+      "pythonPass": [
+        58,
+        14,
+        9
+      ]
+    },
+    "runtime": {
+      "linuxRuntime": {
+        "cancelled": 0,
+        "fail": 0,
+        "pass": 374,
+        "skipped": 1,
+        "tests": 375,
+        "todo": 0
+      },
+      "macRuntime": {
+        "cancelled": 0,
+        "fail": 0,
+        "pass": 46,
+        "skipped": 0,
+        "tests": 46,
+        "todo": 0
+      },
+      "ordinaryGoal": {
+        "cancelled": 0,
+        "fail": 0,
+        "pass": 43,
+        "skipped": 0,
+        "tests": 43,
+        "todo": 0
+      }
+    },
+    "sessionRestore": {
+      "focusedPass": 96,
+      "previousFailures": 4,
+      "priorClientRetained": true,
+      "regressions": 4,
+      "simulatedHostIntegrationPass": 12
+    }
+  },
+  "validation": {
+    "archivesMatchedAcrossBuilds": 8,
+    "baseline": "a91b2f86a89711e4abe2a284d4d1cea5631bfab9509731bec8fdc11f894d4dfe",
+    "blockedRunPreserved": true,
+    "completeProfiles": 7,
+    "fleetUniform": true,
+    "partialProfiles": 0,
+    "queuedAssignmentPreserved": true,
+    "servedWorkflowClientSha256": "e92781cbd838b0eb134b33c6ec8c15af36c6059cfa7958e7e9cf3b30d28357c6"
+  }
+}
