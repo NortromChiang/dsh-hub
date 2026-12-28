@@ -66,7 +66,7 @@ function rig(sessionStorage) {
     return {ok:true,json:async()=>api.response?.(req) ?? {}}
   }
   const win={__ModuleLoader__:{load:m=>{assert.equal(m.id,'@local/dsh-workflows');m.factory(()=>({})).apply(ctx)}}}
-  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post,selectProvider,sessionView,teamChannel,nativeWaitLabel,watchSend,activityLabels}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch,crypto,queueMicrotask,sessionStorage})
+  runInNewContext(src.replace('if (window.__ModuleLoader__)', 'window.helpers={normalize,groups,adjacent,fromCommand,openTask,smokeRoles,post,selectProvider,sessionView,teamChannel,nativeWaitLabel,watchSend,activityLabels,receiptLabel}; if (window.__ModuleLoader__)'),{window:win,AbortSignal,fetch,crypto,queueMicrotask,sessionStorage})
   return {api,state,workspace,workspaces,entry:api.trigger,tools:win.helpers,ctx}
 }
 
@@ -515,4 +515,28 @@ test('native input labels point to the active dispatch and inform its coordinato
   run.outbox[0].phase='unknown'
   assert.equal(label(run,'dev'),undefined)
   assert.equal(label(run,'lead'),undefined)
+})
+
+test('receipt checks show the schedule and notify the coordinator once if manual review is needed',async()=>{
+  const {api,tools,ctx}=rig()
+  const route=tools.teamChannel(ctx,'local','here')
+  const value=response(),r=value.run
+  r.title='主控'
+  const o={id:'check1',dispatchId:'review',phase:'unknown',reason:'NATIVE_RECEIPT_UNCONFIRMED',
+    verification:{state:'checking',attempts:2,next:90000,until:900000}}
+  r.outbox=[o]
+  api.response=()=>value
+  await route.refresh()
+  assert.ok(tools.activityLabels(r).includes('核对原生回执 1'))
+  assert.match(tools.receiptLabel(r,o),/已核对 2 次。下次/u)
+  assert.equal(api.error,undefined)
+  r.phase='paused'
+  assert.match(tools.receiptLabel(r,o),/已暂停/u)
+  r.phase='blocked'
+  o.verification.state='manual'
+  await route.refresh()
+  assert.match(api.error,/核对原会话/u)
+  delete api.error
+  await route.refresh()
+  assert.equal(api.error,undefined)
 })

@@ -1057,12 +1057,20 @@
   }
   // Delivery state is distinct from a worker's assignment and the native
   // window's last completed turn. A claim is not proof the Host received it.
+  const checkingReceipt=o=>o.phase==='unknown'&&o.verification?.state==='checking'
+  const clockText=at=>new Date(at).toLocaleTimeString()
+  function receiptLabel(run,o){
+    const v=o.verification
+    if(!checkingReceipt(o))return issueText(o.reason)||'待核对原生会话和工作区。'
+    if(run.phase!=='running')return '自动核对已暂停，已核对 '+v.attempts+' 次。'
+    return '正在核对原生回执，已核对 '+v.attempts+' 次。下次 '+clockText(v.next)+'，截至 '+clockText(v.until)+'。核对期间保留原请求并暂停新派工。'
+  }
   function activityLabels(run){
     const all=run.outbox||[]
     const owner=all.find(o=>o.sessionId===run.owner&&!o.dispatchId)
     const phases={queued:'排队中',opening:'正在创建窗口',sending:'准备投递',sent:'已接收，等待回执',unknown:'待核对'}
     const waiting=(run.messages||[]).filter(m=>m.state==='pending')
-    const status=owner?(owner.input?nativeWaitLabel(run,run.owner):phases[owner.phase]):
+    const status=owner&&checkingReceipt(owner)?'核对原生回执':owner?(owner.input?nativeWaitLabel(run,run.owner):phases[owner.phase]):
       waiting.some(m=>m.to===run.owner)?'有新消息待处理':'当前无请求'
     const workers=all.filter(o=>o.dispatchId)
     const count=where=>workers.filter(where).length
@@ -1070,10 +1078,12 @@
     return [run.title+' · '+status,part('协作者已接收',count(o=>o.phase==='sent'&&!o.input)),
       part('协作者待输入',count(o=>o.phase==='sent'&&o.input)),
       part('协作者排队',count(o=>o.phase==='queued')),part('创建窗口',count(o=>o.phase==='opening')),
-      part('协作者准备投递',count(o=>o.phase==='sending')),part('待核对',count(o=>o.phase==='unknown')),
+      part('协作者准备投递',count(o=>o.phase==='sending')),part('核对原生回执',count(checkingReceipt)),
+      part('待核对',count(o=>o.phase==='unknown'&&!checkingReceipt(o))),
       part('未投递消息',waiting.length)].filter(Boolean)
   }
   const issueText=code=>({__proto__:null,
+    NATIVE_RECEIPT_UNCONFIRMED:'尚未确认原生请求已结束，请核对原会话、工具和工作区。',
     LIVE_CATALOG_REQUIRED:'未能核实当前订阅的实时模型列表。请检查账号、连接和模型档位，核对后继续。',
     LIVE_CATALOG_TIMEOUT:'实时模型列表多次超时，本次请求尚未发送。请检查连接，恢复后重试。',
     CODINGNS_CLI_MODEL_UNAVAILABLE:'订阅端未确认指定的模型或思考档位。请核对原选择后继续。',
@@ -1112,6 +1122,7 @@
       }
       for(const fn of listeners)fn()
     }
+    const alerted=new Set()
     function receive(value){
       const {binding}=value
       if(binding&&(binding.workspaceId!==workspaceId||binding.session!==sessionId))throw Error('会话绑定发生变化。')
@@ -1120,6 +1131,15 @@
       if(binding&&(!run||run.id!==binding.runId))throw Error('本轮记录尚未同步。')
       if(run&&run.id===snapshot.run?.id&&run.version<snapshot.run.version)throw Error('本轮版本落后，请刷新。')
       publish({binding,run,offline:false,syncedAt:Date.now(),refreshing:false})
+      if(run?.owner===sessionId&&run.phase==='blocked'){
+        for(const o of run.outbox||[]){
+          if(o.phase!=='unknown'||o.verification?.state!=='manual'||alerted.has(o.id))continue
+          try{
+            inputOf(ctx,sessionId).shell.notify('error','工作流已暂停。'+receiptLabel(run,o))
+            alerted.add(o.id)
+          }catch{}
+        }
+      }
       return true
     }
     function refresh(force=false){
@@ -1763,13 +1783,13 @@
             },busy||offline||stale||nativeSending,command==='resume')
           }
           return buttonGroup(
-            r.phase==='running'&&action('暂停','pause'),
-            ['blocked','paused'].includes(r.phase)&&!r.outbox.some(o=>o.phase==='unknown')&&action('继续','resume'),
+            r.phase==='running'&&action(r.outbox.some(checkingReceipt)?'暂停自动恢复':'暂停','pause'),
+            ['blocked','paused'].includes(r.phase)&&!r.outbox.some(o=>o.phase==='unknown'&&!checkingReceipt(o))&&action('继续','resume'),
             !closed(r)&&r.phase!=='stopping'&&action('停止本轮','stop',{},true),
             closed(r)&&action('退出工作流模式','exit'),
             ...r.outbox.filter(o=>o.phase==='unknown').map(o=>h('div',{key:o.id,style:messageStyle},
-              block(o.reason||'待核对原生会话和工作区。'),
-              buttonGroup(action('重新核对','recheck',{requestId:o.id}),
+              h('div',{role:'status'},r.dispatches.find(d=>d.id===o.dispatchId)?.title||r.title,' · ',receiptLabel(r,o)),
+              buttonGroup(action(checkingReceipt(o)?'立即核对':'重新核对','recheck',{requestId:o.id}),
                 action('核对后结束本轮','closeUnknown',{requestId:o.id,confirm:true},true)))))
         }
         function DesignHistory({design}){
@@ -1874,6 +1894,9 @@
                 c.limits?.map(x=>block(x.target+' · '+x.rule+' 返工上限 '+x.repairs+' 次',x.rule+x.target))))),
             !owner&&tool('打开主控对话',()=>jump(route,r.owner),false,true),
             owner&&!historical&&h(Control,{route,view}),
+            r.lastVerification&&h('div',{style:muted},'上次'+(r.lastVerification.manual?'手动':'自动')+'核对 · '+
+              clockText(r.lastVerification.at)+' · 第 '+r.lastVerification.attempts+' 次 · '+
+              (r.lastVerification.missingAnswer?'原生回合结束，未交付，已通知主控':'原生回执已确认')),
             r.reason&&block(({__proto__:null,NATIVE_PLAN_UNAVAILABLE:'当前角色的原生 Plan 服务不可用，未发送任务。请检查角色预设后继续。',
               NATIVE_PLAN_PENDING:'原生模式切换尚未结束。请等待会话空闲后继续。',
               NATIVE_PLAN_NOT_COMMITTED:'原生模式切换没有生效，任务已暂停。',

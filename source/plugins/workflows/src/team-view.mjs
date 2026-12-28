@@ -51,6 +51,10 @@ export function projectRun(book,r) {
     dispatches:r.dispatches.map(d=>projectWorker(r,d)),limits:r.limits,stopReached:r.stopReached,
     scopeChanges:r.scopeChanges?.map(({at,reason,kept,deferred,stopAfter,limits})=>
       ({at,reason,kept,deferred:deferred.map(t=>t.id),stopAfter,limits})),
+    lastVerification:r.lastVerification&&{at:r.lastVerification.at,manual:r.lastVerification.manual,
+      attempts:r.lastVerification.attempts,missingAnswer:r.lastVerification.missingAnswer},
     messages:r.messages,events:book.events(r.id).slice(-250),
-    outbox:r.outbox.filter(pending).map(({id,kind,phase,sessionId,dispatchId,reason,input})=>({id,kind,phase,sessionId,dispatchId,reason,input}))}
+    outbox:r.outbox.filter(pending).map(({id,kind,phase,sessionId,dispatchId,reason,input,verification:v})=>
+      ({id,kind,phase,sessionId,dispatchId,reason,input,verification:v&&{
+        state:v.state,attempts:v.attempts,next:v.next,until:v.until}}))}
 }
