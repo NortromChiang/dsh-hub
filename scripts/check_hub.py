@@ -71,7 +71,8 @@ def test(with_mac):
     run('node','--test',*sorted((ROOT/'tests').glob('*.test.mjs')),
         *sorted((ROOT/'source/plugins/desktop-projects/test').glob('*.test.mjs')),env=env)
     if with_mac:
-        run('node','--test',*sorted((ROOT/'source/plugins/workflows/tests').glob('*.test.mjs')),env=env)
+        panels = [ROOT/'source/plugins'/plugin/'tests/fonts.test.mjs' for plugin in ('history-catalog','usage-ledger')]
+        run('node','--test',*panels,*sorted((ROOT/'source/plugins/workflows/tests').glob('*.test.mjs')),env=env)
         for role in ('mac','linux'):
             run('node','--test',GUARD/'receipt-replay.mjs',env={**env,'DSH_GUARD_ROLE':role})
     with projection() as view:
