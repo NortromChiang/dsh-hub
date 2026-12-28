@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-usage-ledger",
-  "version": "0.2.18",
+  "version": "0.2.20",
   "description": "Replayable local DeepSeek Harness usage ledger",
   "type": "module",
   "main": "./src/host.mjs",

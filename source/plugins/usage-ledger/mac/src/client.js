@@ -27,8 +27,10 @@ window.__ModuleLoader__.load({
     const beijingTime = new Intl.DateTimeFormat('zh-CN', {
       dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Shanghai', hourCycle: 'h23',
     })
+    const uiFont = px => `var(--hub-ui-${px}, calc(var(--dsh-content-font-size, 14px) / 14 * ${px}))`
     const css = `
       [data-usage-ledger] {
+        font-size: ${uiFont(14)}; line-height: 1.5; overflow-wrap: anywhere;
         --ledger-line: color-mix(in srgb, currentColor 19%, transparent);
         --ledger-subtle: color-mix(in srgb, CanvasText 70%, Canvas);
         --ledger-surface: color-mix(in srgb, CanvasText 5%, Canvas);
@@ -43,8 +45,8 @@ window.__ModuleLoader__.load({
         background: Canvas; padding: 18px 22px 12px; border-bottom: 1px solid var(--ledger-line); }
       [data-usage-ledger] .ledger-header-row, [data-usage-ledger] .ledger-controls {
         display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-      [data-usage-ledger] h2 { margin: 0; font-size: 21px; font-weight: 650; line-height: 1.3; }
-      [data-usage-ledger] h3 { margin: 0 0 8px; font-size: 15px; font-weight: 650; }
+      [data-usage-ledger] h2 { margin: 0; font-size: ${uiFont(21)}; font-weight: 650; line-height: 1.3; }
+      [data-usage-ledger] h3 { margin: 0 0 8px; font-size: ${uiFont(15)}; font-weight: 650; }
       [data-usage-ledger] p { margin: 4px 0 12px; }
       [data-usage-ledger] .ledger-time, [data-usage-ledger] small { color: var(--ledger-subtle); }
       [data-usage-ledger] .ledger-controls { margin-top: 12px; }
@@ -58,12 +60,12 @@ window.__ModuleLoader__.load({
       [data-usage-ledger] .ledger-body { padding: 18px 22px 24px; min-height: 240px; }
       [data-usage-ledger] .ledger-section + .ledger-section { margin-top: 22px; }
       [data-usage-ledger] .ledger-scroll { width: 100%; overflow-x: auto; }
-      [data-usage-ledger] table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      [data-usage-ledger] table { width: 100%; border-collapse: collapse; font-size: ${uiFont(13)}; }
       [data-usage-ledger] th, [data-usage-ledger] td { text-align: left; vertical-align: top;
         padding: 9px 8px; border-bottom: 1px solid var(--ledger-line); }
       [data-usage-ledger] thead th { font-weight: 620; white-space: nowrap; background: var(--ledger-surface); }
       [data-usage-ledger] [data-usage-metric] { white-space: nowrap; font-variant-numeric: tabular-nums; }
-      [data-usage-ledger] [data-usage-metric] small { display: block; font-size: 11px; }
+      [data-usage-ledger] [data-usage-metric] small { display: block; font-size: ${uiFont(11)}; }
       [data-usage-ledger] .ledger-task-cell { overflow-wrap: anywhere; }
       [data-usage-ledger] .ledger-task-cell small { display: block; margin-top: 3px; }
       [data-usage-ledger] .ledger-error { color: CanvasText; font-weight: 600; }
@@ -90,7 +92,7 @@ window.__ModuleLoader__.load({
       }
       [data-usage-ledger] .activity-scroll { overflow-x: auto; min-width: 0; padding: 4px 3px 0; }
       [data-usage-ledger] .activity-grid {
-        --activity-cell: 14px;
+        --activity-cell: max(14px, 1em);
         display: grid; gap: 4px; width: max-content; min-width: max-content;
         grid-template-columns: repeat(var(--activity-columns), var(--activity-cell));
         grid-template-rows: repeat(7, var(--activity-cell)) 21px;
@@ -122,7 +124,7 @@ window.__ModuleLoader__.load({
       }
       [data-usage-ledger] .activity-fill[data-activity-partial] { border: 1px dashed var(--activity-edge); }
       [data-usage-ledger] .activity-month {
-        align-self: center; color: var(--ledger-subtle); font-size: 10px; white-space: nowrap;
+        align-self: center; color: var(--ledger-subtle); font-size: ${uiFont(10)}; white-space: nowrap;
         pointer-events: none; line-height: 1.2;
       }
       [data-usage-ledger] .activity-details {
@@ -136,9 +138,12 @@ window.__ModuleLoader__.load({
         margin: 0; padding: 18px 20px; border: 1px solid var(--ledger-line);
         border-radius: 11px; background: var(--ledger-surface);
       }
-      [data-usage-ledger] .activity-total strong { font-size: clamp(21px, 4vw, 34px); overflow-wrap: anywhere; }
+      [data-usage-ledger] .activity-total strong { font-size: ${uiFont(21)}; overflow-wrap: anywhere; }
+      @supports (font-size: calc(1px / 1px * 2px)) {
+        [data-usage-ledger] .activity-total strong { font-size: calc(clamp(21px, 4vw, 34px) / 14px * ${uiFont(14)}); }
+      }
       [data-usage-ledger] .activity-total p:last-child { margin-bottom: 0; }
-      [data-usage-ledger] .activity-coverage { margin-top: 12px; font-size: 12px; color: var(--ledger-subtle); }
+      [data-usage-ledger] .activity-coverage { margin-top: 12px; font-size: ${uiFont(12)}; color: var(--ledger-subtle); }
       [data-usage-ledger] .activity-coverage summary { cursor: pointer; width: fit-content; }
       [data-usage-ledger] .activity-coverage ul { list-style: none; margin: 8px 0 0; padding: 0; }
       [data-usage-ledger] .activity-coverage li { margin: 4px 0; }
@@ -599,7 +604,7 @@ window.__ModuleLoader__.load({
       return h(Fragment, null, children,
         h('button', {
           type: 'button', title: '用量账本', 'aria-label': '用量账本', onClick: () => setOpen(true),
-          style: { cursor: 'pointer', color: 'inherit', padding: '4px 8px', borderRadius: 5, border: '1px solid currentColor', background: 'none' },
+          style: { fontSize: uiFont(14), cursor: 'pointer', color: 'inherit', padding: '4px 8px', borderRadius: 5, border: '1px solid currentColor', background: 'none' },
         }, wide ? '用量' : '▥'),
         open ? h(LedgerDialog, { close: () => setOpen(false) }) : null,
       )
