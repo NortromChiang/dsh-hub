@@ -2,16 +2,28 @@
 
 支持范围以[仓库说明](../../README.md)和[验收记录](../../release/acceptance.json)为准。已登记的 Linux Web Host 是 Mac 桌面的远端执行端。升级 DSH、插件、Codex CLI 或 AGY CLI 前后各跑一遍完整检查，保存两份结果。单独记录未部署、不可达、跳过和失败的环境。
 
-以下命令从包含 `dsh-hub/` 的工程根目录执行。使用 Python 3、Node 24、Git 和本机已核验的依赖。真实路径、主机和账号映射只放在权限为 `0600` 的 `dsh-hub/dsh.local.toml` 与私有存储中，结构见[示例](../../config/dsh.example.toml)。运行日志、候选目录、包缓存和数据备份不提交 Git。
+仅需在干净检出中重建并核对安装包时，按[离线构建指引](../../docs/reproducible-build.md)操作。以下完整验收从包含 `dsh-hub/` 的工程根目录执行。使用 Python 3.9 或更高版本、Git 及本机已核验的依赖。先让 `PATH` 中的 Node 和 npm 匹配[已验证的工具链](../../requirements/toolchain.json)，版本检查失败时先切换工具链。
+
+真实路径、主机和账号映射只放在权限为 `0600` 的 `dsh-hub/dsh.local.toml` 与私有存储中，结构见[示例](../../config/dsh.example.toml)。运行日志、候选目录、包缓存和数据备份不提交 Git。
 
 ```sh
 umask 077
 export TMPDIR="$PWD/_tmp" PYTHONDONTWRITEBYTECODE=1
 mkdir -p "$TMPDIR"
-export PATH="$TMPDIR/dsh-runtime/node/bin:$PATH"
 hub="$PWD/dsh-hub"
 guard="$hub/scripts/dsh_guard"
 release="$hub/release"
+node -e '
+  const expected = require(process.argv[1])
+  const npm = require("node:child_process").execFileSync("npm", ["--version"], {encoding: "utf8"}).trim()
+  console.log("Node", process.versions.node, "npm", npm)
+  if (process.versions.node !== expected.node || npm !== expected.npm) process.exit(1)
+' "$hub/requirements/toolchain.json"
+```
+
+确认工具链匹配后，继续在同一个终端执行。
+
+```sh
 python3 -B "$hub/scripts/hub_config.py"
 python3 -B "$hub/scripts/hub_skill.py" check
 python3 -B "$hub/scripts/check_hub.py" --mac --tests
@@ -91,7 +103,7 @@ python3 -B "$guard/workflows_mac.py" audit
 
 ### Mac 冷切与回退
 
-常规流程适用于同一 Host 版本、插件成员相同的已有桌面安装。私有设置 `desktop.store` 必须和日常 profile 同卷。检查 `desktop.pnpm_cache` 和 `desktop.pnpm_store` 所指的离线缓存，未配置时默认使用工程的 `_tmp/dsh-runtime/f2/cache` 和用户 pnpm v11 存储。先保留受信任的上一版清单，设置 `previous` 为其绝对路径，`attempt` 为本次独有的简短标识。保留旧 profile 引用的归档和两个版本的清单直到回退窗口结束。
+常规流程适用于同一 Host 版本、插件成员相同的已有桌面安装。私有设置 `desktop.store` 必须和日常 profile 同卷。检查 `desktop.pnpm_cache` 和 `desktop.pnpm_store` 所指的离线缓存，未显式配置时核对 [deploy.py](deploy.py) 选取的默认目录。先保留受信任的上一版清单，设置 `previous` 为其绝对路径，`attempt` 为本次独有的简短标识。保留旧 profile 引用的归档和两个版本的清单直到回退窗口结束。
 
 本次从 0.3.0-rc.4 到 0.4.0-rc.1 的升级同时移除一个插件。仅这对已固定的版本、旧清单摘要和新成员集可以使用联动切换。将已验签的候选应用放到 `desktop.store` 下，与日常应用和 profile 同卷。将其完整路径记为 `paired`。以下每步及回退都在动作名前加 `--paired-app "$paired"`。该路径在切换后原位保管旧版，切勿覆盖。其余版本组合不能复用这条路径。
 
