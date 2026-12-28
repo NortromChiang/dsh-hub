@@ -23,9 +23,9 @@
         "version": "0.2.17"
       },
       "@local/dsh-workflows": {
-        "file": "local-dsh-workflows-1.2.0.tgz",
-        "sha256": "0e2ef2d0fb97158b97dc18517447e4867cc866e2a388521532e429315cf7bc6a",
-        "version": "1.2.0"
+        "file": "local-dsh-workflows-1.2.1.tgz",
+        "sha256": "00dec06b5e0d4a7245d8a7b3464266fc93fad0986c040c9399fa5349aaec899b",
+        "version": "1.2.1"
       }
     },
     "mac": {
@@ -50,11 +50,11 @@
         "version": "0.2.18"
       },
       "@local/dsh-workflows": {
-        "file": "local-dsh-workflows-1.2.0.tgz",
-        "sha256": "0e2ef2d0fb97158b97dc18517447e4867cc866e2a388521532e429315cf7bc6a",
-        "version": "1.2.0"
+        "file": "local-dsh-workflows-1.2.1.tgz",
+        "sha256": "00dec06b5e0d4a7245d8a7b3464266fc93fad0986c040c9399fa5349aaec899b",
+        "version": "1.2.1"
       }
     }
   },
-  "sourceCommit": "0703ea5423f6616fa698c3c65dd0eb55956f8507"
+  "sourceCommit": "6fbf65fd4fd362fe234ca0bdec8189c07b139be5"
 }

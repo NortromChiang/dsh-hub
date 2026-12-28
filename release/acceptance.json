@@ -3,16 +3,9 @@
     "2026-12-28"
   ],
   "host": "0.4.0-rc.1",
-  "limitations": [
-    "One Linux Host retains Codingns UX33. Its workflow and history bundles passed independent checks. The uniform fleet guard still reports this version difference.",
-    "The restricted read exit proof requires UX34 and a new invocation. A full adapter change must wait for the remaining Host to be idle.",
-    "Browser and native service tests used synthetic traffic. Live QA model turns and system notification delivery were not exercised.",
-    "Hot reload changed the history helper process identity. Guarded rollback did not run. Independent checks verified the same Host, session bytes and all workflow receipts.",
-    "The original remote owner chat showed the recovery and the worker was active. The workflow button was absent in that desktop view and a separate window could not confirm the workspace. Both role bindings were verified by API."
-  ],
+  "limitations": [],
   "linux": {
     "r1": {
-      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -27,18 +20,9 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      },
-      "installedEntryPass": 8,
-      "journalsPreserved": 3,
-      "queueClear": true,
-      "status": "verified",
-      "unauthenticatedStatus": 401,
-      "workspaceChecks": 3,
-      "originalContentPreserved": true,
-      "allFilesByteExact": true
+      }
     },
     "r2": {
-      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -53,18 +37,9 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      },
-      "installedEntryPass": 8,
-      "journalsPreserved": 3,
-      "queueClear": true,
-      "status": "verified",
-      "unauthenticatedStatus": 401,
-      "workspaceChecks": 3,
-      "originalContentPreserved": true,
-      "allFilesByteExact": true
+      }
     },
     "r3": {
-      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -79,25 +54,9 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      },
-      "installedEntryPass": 8,
-      "journalsPreserved": 3,
-      "queueClear": true,
-      "status": "verified",
-      "unauthenticatedStatus": 401,
-      "workspaceChecks": 3,
-      "originalContentPreserved": true,
-      "allFilesByteExact": true
+      }
     },
     "r4": {
-      "activePlugins": 5,
-      "activeVersions": {
-        "@jingyi0605/codingns4dsh": "0.2.3-beta.10.ux.33",
-        "@local/dsh-history-catalog": "0.10.16",
-        "@local/dsh-project-guest": "1.9.0",
-        "@local/dsh-usage-ledger": "0.2.17",
-        "@local/dsh-workflows": "1.2.0"
-      },
       "cli": {
         "agy": {
           "acpList": true,
@@ -112,24 +71,9 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      },
-      "historyHelperReplaced": true,
-      "hotReload": true,
-      "independentReadback": true,
-      "initialSwitchGuard": false,
-      "installedEntryPass": 8,
-      "journalsPreserved": 3,
-      "pendingAdapter": "0.2.3-beta.10.ux.34",
-      "queueClear": true,
-      "retainedAdapterSha256": "bdcfb7b83382bd12934ee37ddf40e8b2a821ca4020e9f4805d18321c9ab92612",
-      "status": "partially-activated",
-      "unauthenticatedStatus": 401,
-      "workspaceChecks": 3,
-      "originalContentPreserved": true,
-      "allFilesByteExact": true
+      }
     },
     "r5": {
-      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -144,18 +88,9 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      },
-      "installedEntryPass": 8,
-      "journalsPreserved": 3,
-      "queueClear": true,
-      "status": "verified",
-      "unauthenticatedStatus": 401,
-      "workspaceChecks": 3,
-      "originalContentPreserved": true,
-      "allFilesByteExact": true
+      }
     },
     "r6": {
-      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -170,20 +105,10 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      },
-      "installedEntryPass": 8,
-      "journalsPreserved": 3,
-      "queueClear": true,
-      "status": "verified",
-      "unauthenticatedStatus": 401,
-      "workspaceChecks": 3,
-      "originalContentPreserved": true,
-      "allFilesByteExact": true
+      }
     }
   },
   "mac": {
-    "activePlugins": 5,
-    "attachedJournals": 2,
     "cli": {
       "agy": {
         "acpList": true,
@@ -198,25 +123,12 @@
         "resumableChecks": 3,
         "version": "0.180.0-alpha.5.1"
       }
-    },
-    "continuity": {
-      "originalContentPreserved": true,
-      "allFilesByteExact": false
-    },
-    "entryPoints": 4,
-    "localWorkspaces": 2,
-    "preserved": {
-      "config": true,
-      "queue": true,
-      "receipts": true,
-      "schedules": true,
-      "workspaces": true
     }
   },
   "macSha256": "22a32eee02d4d61c4d5349da15d9701eae8495de85a4995c9090195acc5e3a19",
   "macSha256Source": "Signed arm64 build from the stable Mac feed. The feed provides SHA-512 and byte length.",
-  "manifestSha256": "70c539e502894a4f84723a299815373c464718043fe841a2876f4c805bdb20dc",
-  "packageSetSha256": "c0b657d08e081bd2055bfed3c4d68b7564200ed5c006655ab975c8f9c442f8d2",
+  "manifestSha256": "9b2ea1eeccdfc3f6dae7cae24599be7f5b91e35e5aa1b102e05b32ad82bd26f6",
+  "packageSetSha256": "20090b89bb269adbd211090add846ac69fb0849f7740e6a386119880aefa1185",
   "platform": {
     "agy": "1.6.4",
     "codex": "0.180.0-alpha.5.1",
@@ -227,71 +139,13 @@
     "platform": "darwin-arm64",
     "python": ">=3.9"
   },
-  "release": "workflows-1.2.0",
+  "release": "workflows-1.2.1",
   "runtimeLockSha256": "74d465e427d2ba72120585ac3a705057350019bbd29fa21af898a035ffaa48a6",
   "runtimeSha256": "2af469252ddb5b2ec4b394ecb77233a7037d64355fe815da8110ca129462ddd2",
-  "sourceCommit": "0703ea5423f6616fa698c3c65dd0eb55956f8507",
-  "status": "partially-activated",
-  "tests": {
-    "fleetReplay": {
-      "installedEntryPassPerLinuxHost": 8,
-      "nodePass": 252,
-      "pickerPass": 4,
-      "pythonPass": 4,
-      "selectorPass": 3
-    },
-    "hub": {
-      "nodePass": [
-        48,
-        329,
-        9,
-        9,
-        64
-      ],
-      "pythonPass": [
-        58,
-        14,
-        9
-      ]
-    },
-    "runtime": {
-      "linuxRuntime": {
-        "cancelled": 0,
-        "fail": 0,
-        "pass": 374,
-        "skipped": 1,
-        "tests": 375,
-        "todo": 0
-      },
-      "macRuntime": {
-        "cancelled": 0,
-        "fail": 0,
-        "pass": 46,
-        "skipped": 0,
-        "tests": 46,
-        "todo": 0
-      },
-      "ordinaryGoal": {
-        "cancelled": 0,
-        "fail": 0,
-        "pass": 43,
-        "skipped": 0,
-        "tests": 43,
-        "todo": 0
-      }
-    },
-    "workflowReceipt": {
-      "chromiumControlReplay": true,
-      "isolatedHotReloadRollback": true,
-      "profileFaultsPerHost": 7
-    }
-  },
+  "sourceCommit": "6fbf65fd4fd362fe234ca0bdec8189c07b139be5",
+  "status": "pending-activation",
   "validation": {
     "archivesMatchedAcrossBuilds": 8,
-    "baseline": "c2fdb487d4a5e91403ddc68fa3f7dfa77f8b7cf8e6405f04affacaf99e04b116",
-    "completeProfiles": 6,
-    "fleetUniform": false,
-    "isolatedMacLaunches": 2,
-    "partialProfiles": 1
+    "baseline": "70c539e502894a4f84723a299815373c464718043fe841a2876f4c805bdb20dc"
   }
 }
