@@ -73,7 +73,7 @@ function python(script, input) {
 function baseline() {
   const m = python('from active_releases import CURRENT,manifest;import json;m=manifest();print(json.dumps(dict(root=str(CURRENT),host=m["host"],profile=m["profiles"]["mac"])))')
   check(m.root===join(hub,'release') && m.host==='0.4.0-rc.1' &&
-    m.profile['@jingyi0605/codingns4dsh'].version==='0.2.3-beta.10.ux.34','BASELINE_CHANGED')
+    m.profile['@jingyi0605/codingns4dsh'].version==='0.2.3-beta.10.ux.35','BASELINE_CHANGED')
   return {...m,cli:JSON.parse(readFileSync(join(m.root,'acceptance.json'),'utf8')).mac.cli}
 }
 function releaseFile(spec) {

@@ -1,5 +1,6 @@
 import { createElement, useEffect, useRef, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { uiFontSize } from './font-scale.js'
 import { dshThemeColor } from './theme.js'
 
 const styleId = 'codingns-cli-settings-dialog'
@@ -40,7 +41,7 @@ export function CliSettingsDialog({ titleId, wide = false, className, onClose, c
       const box = event.currentTarget.getBoundingClientRect()
       if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) onClose()
     },
-    style: { color: dshThemeColor.labelPrimary, background: dshThemeColor.menuBackground, boxShadow: dshThemeColor.prominentShadow },
+    style: { fontSize: uiFontSize(14), lineHeight: 1.45, color: dshThemeColor.labelPrimary, background: dshThemeColor.menuBackground, boxShadow: dshThemeColor.prominentShadow },
   }, children)
   return typeof document === 'undefined' ? dialog : createPortal(dialog, document.body)
 }

@@ -81,9 +81,9 @@ test('推广条样式覆盖交互态、窄屏与动效偏好', async () => {
   assert.match(styles, /prefers-reduced-motion/u)
   assert.match(styles, /data-plugin-css/u, '样式必须按 data-plugin-css 去重注入')
   // 附图口径：引导文案右对齐，紧邻右侧按钮。
-  assert.match(styles, new RegExp(`\\.\\$\\{settingsPromoClass\\.text\\}\\{[^}]*text-align:right`, 'u'))
+  assert.match(styles, /\.\$\{settingsPromoClass\.text\}\{[^\n]*text-align:right/u)
   // 尺寸对齐 DSH 设置页的紧凑阶梯：正文 12px、按钮最小高度 28px。
-  assert.match(styles, new RegExp(`\\.\\$\\{settingsPromoClass\\.text\\}\\{[^}]*font-size:12px`, 'u'))
+  assert.match(styles, /\.\$\{settingsPromoClass\.text\}\{[^\n]*font-size:\$\{uiFontSize\(12\)\}/u)
   assert.match(styles, new RegExp(`\\.\\$\\{settingsPromoClass\\.action\\}\\{[^}]*min-height:28px`, 'u'))
 })
 

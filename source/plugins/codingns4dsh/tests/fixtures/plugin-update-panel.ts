@@ -1,4 +1,5 @@
 import { createElement as h } from 'react'
+import { installFontScale } from '../../src/client/font-scale.js'
 import { createRoot } from 'react-dom/client'
 import { CodingNsSettingsUpdate } from '../../src/client/settings-update.js'
 import { CodingNsSettingsPromo } from '../../src/client/settings-promo.js'
@@ -33,6 +34,7 @@ const services = {
     },
   },
 }
+installFontScale()
 createRoot(document.querySelector('#root')!).render(h('div', { style: { position: 'relative' } },
   h('style', undefined, '#fixture-original .codingns4dsh-settings-promo-row{flex-direction:row;flex-wrap:nowrap}#fixture-original .codingns4dsh-settings-promo-brand{flex:0 0 auto}@media(max-width:640px){#fixture-original .codingns4dsh-settings-promo-row{flex-direction:column}}'),
   h('div', { id: 'fixture-current' }, h(CodingNsSettingsUpdate, { services: services as never })),

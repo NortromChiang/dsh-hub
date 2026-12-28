@@ -3,6 +3,7 @@ import type { CodingNsTranslator } from './locale.js'
 import type { CSSProperties, ReactElement } from 'react'
 import { useDismissOnOutsidePointer } from './popup-dismiss.js'
 import { dshPopupSurfaceStyle, dshThemeColor as color } from './theme.js'
+import { uiFontSize } from './font-scale.js'
 import { providerIconUrl } from './provider-icons.js'
 
 export type Owner = 'codex' | 'antigravity' | 'deepseek'
@@ -20,14 +21,14 @@ export interface HandoffState {
 }
 const names = { codex: 'Codex', antigravity: 'Antigravity', deepseek: 'DeepSeek' }
 export const slotId = (id: Owner): string => id === 'deepseek' ? 'dsh' : id
-const field: CSSProperties = { borderRadius: 8, border: '1px solid color-mix(in srgb,currentColor 15%,transparent)', background: 'transparent', color: 'inherit', padding: '7px 9px', width: '100%', font: 'inherit' }
+const field: CSSProperties = { borderRadius: 8, border: '1px solid color-mix(in srgb,currentColor 15%,transparent)', background: 'transparent', color: 'inherit', padding: '7px 9px', minWidth: 0, width: '100%', boxSizing: 'border-box', font: 'inherit' }
 const action: CSSProperties = { border: 0, color: 'inherit', background: 'transparent', padding: '6px 8px', font: 'inherit', borderRadius: 8, cursor: 'pointer' }
 const primary: CSSProperties = { ...action, background: color.accent, color: color.primaryForeground, paddingInline: 12 }
-const muted: CSSProperties = { color: color.labelSecondary, fontSize: 12, lineHeight: 1.5 }
-const menu: CSSProperties = { ...dshPopupSurfaceStyle, display:'grid', gap:11, position:'absolute', zIndex:1101,
-  bottom:'calc(100% + 9px)', right:0, width:'min(308px,calc(100vw - 40px))', padding:14, fontSize:13, borderRadius:15,
+const muted: CSSProperties = { color: color.labelSecondary, fontSize: uiFontSize(12), lineHeight: 1.5 }
+const menu: CSSProperties = { ...dshPopupSurfaceStyle, display:'grid', gridTemplateColumns:'minmax(0,1fr)', overflowWrap:'anywhere', gap:11, position:'absolute', zIndex:1101,
+  bottom:'calc(100% + 9px)', right:0, width:'min(308px,calc(100vw - 40px))', padding:14, fontSize:uiFontSize(13), lineHeight:1.45, borderRadius:15,
   maxHeight:'min(410px,60vh)', overflowY:'auto', boxSizing:'border-box' }
-const row: CSSProperties = { display:'flex', alignItems:'center', justifyContent:'space-between', gap:6 }
+const row: CSSProperties = { display:'flex', flexWrap:'wrap', alignItems:'center', justifyContent:'space-between', gap:6 }
 
 async function post(sessionId:string, action:string, data:Record<string,unknown>): Promise<HandoffState> {
   const r = await fetch('/api/dsh-history-catalog', { method:'POST', credentials:'same-origin', cache:'no-store',
@@ -159,7 +160,7 @@ export function HandoffSlot({t,id,label,adapter,running,changed}:Props):ReactEle
     'data-handoff-state':transition?.status??(state?.pending||waiting?'pending':'idle'),'data-handoff-epoch':state?.epoch},
     h('button',{type:'button',className:'codingns4dsh-agent-trigger','data-handoff-open':'','aria-label':t('handoff.current', { name }),'aria-expanded':open,
       onClick:()=>{if(!open){setTarget(undefined);setModel('');setEffort('')}setOpen(!open)},
-      title:transition?name+' → '+names[transition.target]:t('handoff.trigger', { name }),style:{...action,...row,whiteSpace:'nowrap',height:30,color:locked?color.accent:color.labelPrimary}},
+      title:transition?name+' → '+names[transition.target]:t('handoff.trigger', { name }),style:{...action,...row,flexWrap:'nowrap',whiteSpace:'nowrap',minHeight:30,paddingBlock:0,fontSize:uiFontSize(14),lineHeight:20/14,color:locked?color.accent:color.labelPrimary}},
       icon&&h('img',{src:icon,alt:'',style:{width:19,height:19,objectFit:'contain'}}),
       h('span',{className:locked?'':'codingns4dsh-agent-label'},mode),h('span',{style:muted,'aria-hidden':true},'⌄')),
     open&&h('div',{role:'dialog','aria-label':t('handoff.switch'),style:menu},
@@ -174,7 +175,7 @@ export function HandoffSlot({t,id,label,adapter,running,changed}:Props):ReactEle
           h('button',{type:'button','data-handoff-cancel':'',onClick:()=>void change(true),disabled:busy,style:action},t('handoff.cancel')),
           transition.canStop&&h('button',{type:'button','data-handoff-stop':'',onClick:()=>void change(true,true),disabled:busy,style:primary},t('handoff.stop')))):
       state?.pending?h('div',{style:muted,role:'status'},state.pendingReason||t('handoff.receipt')):
-      state?.targets&&h('div',{style:{display:'grid',gap:10}},
+      state?.targets&&h('div',{style:{display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:10}},
         h('div',{style:row},...state.targets.map(candidate=>{
           const active=candidate.adapterId===state.owner
           const disabled=active||!candidate.canTakeOver||!candidate.models?.length||busy

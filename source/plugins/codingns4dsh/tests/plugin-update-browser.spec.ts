@@ -175,6 +175,35 @@ test('isolated settings browser exercises real HTTP authorization, confirmation,
       assert.ok(Math.abs(withBadge.brand.y + withBadge.brand.height / 2 - withBadge.action.y - withBadge.action.height / 2) < 1)
     }
     assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'), true)
+    // DSH sets the font size on body. Embedded guests receive a scoped CSS
+    // override, so reading just body.style would miss the effective value.
+    const sizes = await evaluate(`(() => {
+      const part = name => document.querySelector('#fixture-current .codingns4dsh-settings-promo-' + name)
+      const bounds = name => part(name).getBoundingClientRect()
+      const read = () => ['title', 'text', 'version', 'update-badge'].map(name => parseFloat(getComputedStyle(part(name)).fontSize))
+      const samples = [10, 14, 17, 20, 22].map(px => {
+        document.body.style.setProperty('--dsh-content-font-size', px + 'px')
+        const badge = bounds('update-badge'), text = bounds('text')
+        if (badge.right > bounds('row').right + 1 || (badge.right > text.left && badge.bottom > text.top && badge.top < text.bottom))
+          throw new Error('Update badge outside row or overlapping text at ' + px + 'px')
+        return read()
+      })
+      document.documentElement.dataset.treeGuest = '1'
+      const guest = document.head.appendChild(document.createElement('style'))
+      guest.textContent = 'html[data-tree-guest] body{--dsh-content-font-size:17px!important}'
+      samples.push(read())
+      guest.remove()
+      samples.push(read())
+      delete document.documentElement.dataset.treeGuest
+      document.body.style.removeProperty('--dsh-content-font-size')
+      samples.push(read())
+      return samples
+    })()`)
+    for (const [i, px] of [10, 14, 17, 20, 22, 17, 22, 14].entries()) {
+      for (const [j, base] of [16, 12, 11, 10].entries()) {
+        assert.ok(Math.abs(sizes[i][j] - px * base / 14) < 0.001, `sample ${i}, ${base}px at ${px}px: ${sizes[i][j]}`)
+      }
+    }
     await capture(`spec001.1-layout-${scenario.lang}-${scenario.width}-${scenario.panel}-${scenario.zoom}.png`)
     await toggleVersion()
     if (scenario.lang === 'zh') {

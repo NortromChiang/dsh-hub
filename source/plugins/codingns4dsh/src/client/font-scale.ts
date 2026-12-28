@@ -40,24 +40,25 @@ export interface CodingNsFontScaleRuntime {
 /**
  * 安装字号联动：把 `--codingns-font-base` 指向 DSH 的正文字号变量。
  *
+ * DSH 和嵌入式 Guest 在 body 上设置字号。别名若定义在 html 上，会提前解析为默认值。
  * 只写一个自定义属性，不改 DSH 自己的变量；返回 disposer 供插件停用时清理。
- * 变量在 DSH 侧缺失时由 `fontSize()` 的回落值兜底，因此这里不需要读具体数值。
+ * 变量在 DSH 侧缺失时由 `uiFontSize()` 的回落值兜底，因此这里不需要读具体数值。
  */
 export function installFontScale(doc: Document | undefined = globalThis.document): () => void {
-  const root = doc?.documentElement
-  if (root === undefined) return () => undefined
-  const previous = root.style.getPropertyValue(FONT_BASE_VARIABLE)
-  root.style.setProperty(FONT_BASE_VARIABLE, `var(${DSH_CONTENT_FONT_VARIABLE}, ${String(CODINGNS_FONT_BASE_PX)}px)`)
+  const body = doc?.body
+  if (!body) return () => undefined
+  const previous = body.style.getPropertyValue(FONT_BASE_VARIABLE)
+  body.style.setProperty(FONT_BASE_VARIABLE, `var(${DSH_CONTENT_FONT_VARIABLE}, ${String(CODINGNS_FONT_BASE_PX)}px)`)
   return () => {
-    if (previous === '') root.style.removeProperty(FONT_BASE_VARIABLE)
-    else root.style.setProperty(FONT_BASE_VARIABLE, previous)
+    if (previous === '') body.style.removeProperty(FONT_BASE_VARIABLE)
+    else body.style.setProperty(FONT_BASE_VARIABLE, previous)
   }
 }
 
 /** 读取当前生效的插件界面字号基准，供诊断输出。 */
 export function readFontBase(doc: Document | undefined = globalThis.document): string | undefined {
-  const root = doc?.documentElement
-  if (root === undefined) return undefined
-  const value = root.style.getPropertyValue(FONT_BASE_VARIABLE).trim()
+  const body = doc?.body
+  if (!body) return undefined
+  const value = body.style.getPropertyValue(FONT_BASE_VARIABLE).trim()
   return value === '' ? undefined : value
 }

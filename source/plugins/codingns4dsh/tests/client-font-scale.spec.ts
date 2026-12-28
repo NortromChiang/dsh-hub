@@ -34,7 +34,7 @@ test('installFontScale 复原安装前的变量值而不是一律删除', () => 
 })
 
 test('缺少 document 时安装与读取都安全降级', () => {
-  const emptyDoc = { documentElement: undefined } as unknown as Document
+  const emptyDoc = { body: null } as unknown as Document
   const dispose = installFontScale(emptyDoc)
   assert.equal(typeof dispose, 'function')
   dispose()
@@ -43,12 +43,12 @@ test('缺少 document 时安装与读取都安全降级', () => {
 })
 
 function createDoc(properties: Map<string, string>): Document {
-  const root = {
+  const body = {
     style: {
       getPropertyValue: (name: string): string => properties.get(name) ?? '',
       setProperty: (name: string, value: string): void => { properties.set(name, value) },
       removeProperty: (name: string): void => { properties.delete(name) },
     },
   }
-  return { documentElement: root } as unknown as Document
+  return { body } as unknown as Document
 }

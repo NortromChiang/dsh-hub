@@ -61,15 +61,15 @@ function installCliAdapterStyles(): void {
   style.dataset.pluginCss = CLI_ADAPTER_STYLE_ID
   style.textContent = `
 .${cliAdapterClass.panel}{display:flex;flex-direction:column;width:100%;min-width:0}
-.${cliAdapterClass.listHeader}{display:flex;align-items:center;gap:8px;margin-top:12px;padding:0 0 8px;color:var(--dsw-alias-label-tertiary,GrayText);border-bottom:1px solid var(--dsw-alias-border-l4,#eef0f2);font-size:12px;font-weight:500}
+.${cliAdapterClass.listHeader}{display:flex;align-items:center;gap:8px;margin-top:12px;padding:0 0 8px;color:var(--dsw-alias-label-tertiary,GrayText);border-bottom:1px solid var(--dsw-alias-border-l4,#eef0f2);font-size:${uiFontSize(12)};font-weight:500}
 .${cliAdapterClass.row}{display:flex;align-items:center;width:100%;min-width:0;min-height:60px;gap:10px;padding:9px 0;box-sizing:border-box;background:transparent}
 .${cliAdapterClass.row}+.${cliAdapterClass.row}{border-top:1px solid var(--dsw-alias-border-l4,#eef0f2)}
 .${cliAdapterClass.main}{display:flex;align-items:center;gap:9px;flex:1 1 auto;min-width:0;min-height:40px;padding:0;border:0;border-radius:6px;color:inherit;text-align:left;background:transparent;cursor:pointer}
 .${cliAdapterClass.main}:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#1677ff);outline-offset:2px}
 .${cliAdapterClass.identity}{display:flex;flex-direction:column;justify-content:center;gap:4px;min-width:0}
 .${cliAdapterClass.icon}{display:inline-flex;align-items:center;justify-content:center;flex:0 0 30px;width:30px;height:30px;box-sizing:border-box;object-fit:contain;border-radius:7px}
-.${cliAdapterClass.name}{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:1.25}
-.${cliAdapterClass.metadata}{display:flex;align-items:center;flex-wrap:wrap;gap:3px 6px;min-width:0;color:var(--dsw-alias-label-tertiary,GrayText);font-size:11px;line-height:1.3}
+.${cliAdapterClass.name}{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:${uiFontSize(14)};line-height:1.25}
+.${cliAdapterClass.metadata}{display:flex;align-items:center;flex-wrap:wrap;gap:3px 6px;min-width:0;color:var(--dsw-alias-label-tertiary,GrayText);font-size:${uiFontSize(11)};line-height:1.3}
 .${cliAdapterClass.status},.${cliAdapterClass.version}{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .${cliAdapterClass.version}{font-variant-numeric:tabular-nums}
 .${cliAdapterClass.status}{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
@@ -88,7 +88,7 @@ function installCliAdapterStyles(): void {
 @media (prefers-reduced-motion:reduce){.${cliAdapterClass.detectButton}[aria-busy="true"] svg{animation:none}}
 @media (max-width:768px){
   .${cliAdapterClass.row}{gap:4px;padding:8px 0}
-  .${cliAdapterClass.name}{font-size:13px;white-space:normal;overflow-wrap:anywhere}
+  .${cliAdapterClass.name}{font-size:${uiFontSize(13)};white-space:normal;overflow-wrap:anywhere}
   .${cliAdapterClass.detectButton}{width:38px;height:40px}
   .${cliAdapterClass.toggle}{flex-basis:32px;min-height:40px}
 }
@@ -606,7 +606,7 @@ function AdapterDetailsDialog({ adapter, hostLabel, models, modelsError, loading
       createElement('button', { type: 'button', onClick: onClose, style: buttonStyle, 'aria-label': t('cli.closeDetails') }, t('cli.closeDetails')),
       ),
       installDirectorySetting,
-      createElement('dl', { style: { display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '8px 16px', margin: '20px 0' } },
+      createElement('dl', { style: { display: 'grid', gridTemplateColumns: 'fit-content(40%) minmax(0, 1fr)', overflowWrap: 'anywhere', gap: '8px 16px', margin: '20px 0' } },
         createElement('dt', undefined, t('cli.agentHost')), createElement('dd', { style: { margin: 0, overflowWrap: 'anywhere' } }, hostLabel),
         createElement('dt', undefined, t('cli.installStatus')), createElement('dd', { style: { margin: 0 } }, adapterStatus(adapter, t)),
         createElement('dt', undefined, t('cli.enabledStatus')), createElement('dd', { style: { margin: 0 } }, adapter.enabled ? t('cli.enabled') : t('cli.disabled')),
