@@ -1,4 +1,5 @@
 import {check} from './plan.mjs'
+import {checking} from './team-recovery.mjs'
 import {finishDesignTurn,inPlan} from './team-design.mjs'
 import {pending,terminal} from './team-journal.mjs'
 import {checkFor,dispatchById,inactive,mail,makeDelivery,refreshTaskStatus,taskById} from './team-plan.mjs'
@@ -188,7 +189,9 @@ export function settle(run,item,receipt) {
     if(!inactive(d)){
       if(holdUnsentWorker(run,d,item,receipt))return true
       if(receipt.status!=='completed'||receipt.executionIssue){
-        failWorker(run,d,receipt.code||receipt.executionIssue||'协作者被停止或执行失败')
+        failWorker(run,d,receipt.code==='MISSING_FINAL_ANSWER'&&receipt.verified
+          ? '原生回合已结束，未收到最终正文及交付。请核查当前文件、提交及后台任务，确认安全后对原派工使用 recover_worker，保留已有变更，不重复执行已完成的操作。'
+          : receipt.code||receipt.executionIssue||'协作者被停止或执行失败')
       }else finishWorker(run,d,now)
     }
     return true
@@ -230,7 +233,7 @@ export function control(run,command,reason){
     return
   }
   if(command==='resume'){
-    check(['paused','blocked'].includes(run.phase)&&!run.outbox.some(o=>o.phase==='unknown'),'请先核对未确认的投递')
+    check(['paused','blocked'].includes(run.phase)&&!run.outbox.some(o=>o.phase==='unknown'&&!checking(o)),'请先核对未确认的投递')
     for(const o of run.outbox)if(o.phase==='queued'&&o.awaitResume)delete o.awaitResume
     // Restore only the notifications from the last proven unsubmitted
     // owner wake. The failed native turn stays settled in the audit trail.

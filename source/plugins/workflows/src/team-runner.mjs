@@ -1,4 +1,5 @@
 import {check} from './plan.mjs'
+import {unconfirmed,checking,startCheck,pendingCheck,checkFiles} from './team-recovery.mjs'
 import {inPlan,readOnlyTurn} from './team-design.mjs'
 import {pending,terminal} from './team-journal.mjs'
 import {dispatchById,inactive} from './team-plan.mjs'
@@ -12,7 +13,7 @@ const visible=r=>r.outbox.filter(openLease).map(o=>({...o,owner:r.owner,runId:r.
 
 // All workspaces get their own runner. A single transactional claim per
 // delivery is the only place where this scheduler grants an execution slot.
-export function runner({book,workspaceId,driver,member,bind,release,delay=1300,auto=true}){
+export function runner({book,workspaceId,root,driver,member,bind,release,delay=1300,auto=true}){
   let stopped=false,timer,current
   const edit=(id,type,fn,detail={})=>book.edit(id,null,{type,...detail},fn)
   const leases=()=>book.live(workspaceId).flatMap(x=>visible(book.read(x.id)))
@@ -175,24 +176,71 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
       if(!attempted)hold(id,key,e,opening&&!draft,draft)
     }
   }
-  async function watch(id,key,explicit=false) {
+  const flights=new Map(),lifetime=new AbortController()
+  function watch(id,key,explicit=false) {
+    if(flights.has(key))return flights.get(key)
+    const job=inspect(id,key,explicit).finally(()=>flights.delete(key))
+    flights.set(key,job)
+    return job
+  }
+  async function inspect(id,key,explicit) {
     let r=book.read(id),o=itemById(r,key)
-    if(!o||!openLease(o)||stopped||(o.phase==='unknown'&&!explicit))return
+    if(!o||!openLease(o)||stopped)return
+    if(o.phase==='unknown'&&!explicit&&(!checking(o)||r.phase!=='running'||Date.now()<o.verification.next))return
+    if(checking(o)&&!explicit&&Date.now()>=o.verification.until){
+      edit(id,'receipt_expired',next=>pendingCheck(next,itemById(next,key),Date.now(),
+        '自动核对已超时，请核对原生工具、会话及工作区后重新核对。',true,false),{request:key})
+      return
+    }
     if(!o.sessionId||o.phase==='opening')return hold(id,key,Error('创建窗口时中断，请核对项目列表'),true)
-    const session=o.sessionId
+    const session=o.sessionId,version=r.version,d=dispatchById(r,o.dispatchId)
+    const verify=o.phase==='unknown'&&(!!o.verification||o.reason===unconfirmed)
+    const guard=()=>{
+      if(stopped||!member(session)||!member(r.owner)||book.read(id)?.version!==version||
+         book.binding(session)?.runId!==id||book.binding(r.owner)?.runId!==id)return false
+      checkFiles(root,r,d)
+      return true
+    }
+    const safeRead=!!(d?.readOnly&&d.proposed&&d.check&&d.candidate?.hash&&r.delivery&&!o.write)
     let result
     try{
       check(member(session),'会话所属项目已变化')
+      if(verify)check(guard(),'派工状态已变化')
+      const proof=verify?{check:guard,readOnly:safeRead,
+        signal:AbortSignal.any([lifetime.signal,AbortSignal.timeout(30000)])}:{}
       result=await driver.inspect(session,key,o.binding,o.attachments?.length||o.observed?undefined:o.prompt,
-        undefined,{explicit,thread:o.thread,plan:o.plan,nativeHash:o.nativeHash})
+        undefined,{managed:true,explicit,thread:o.thread,plan:o.plan,nativeHash:o.nativeHash,...proof})
       if(o.plan!==undefined&&result.status==='completed')check(result.nativeHash&&
         (!o.nativeHash||result.nativeHash===o.nativeHash)&&driver.planMatches(session,o.plan,result.nativeHash),
         '不能核实原生 Plan 或同一执行线程')
+      if(verify&&result.verified)check(guard(),'核对期间状态已变化')
     }catch(e){result={status:'unknown',code:issue(e)}}
     if(stopped)return
     r=book.read(id)
     o=itemById(r,key)
-    if(!openLease(o))return
+    if(!openLease(o)||verify&&r.version!==version)return
+    if(!verify&&result.retryable&&result.code===unconfirmed&&r.phase==='running'&&
+        !o.observed&&!o.attachments?.length&&o.phase!=='unknown'){
+      edit(id,'receipt_check',next=>startCheck(itemById(next,key),Date.now()),{request:key,session})
+      return
+    }
+    if(verify&&!(explicit&&!o.verification&&['cancelled','failed'].includes(result.status)&&result.code!=='MISSING_FINAL_ANSWER')){
+      // Never promote an empty answer to a delivery. A verified *ended*
+      // worker without a handoff reports failure to its original coordinator.
+      const empty=result.code==='MISSING_FINAL_ANSWER'&&result.status==='failed'&&d&&
+        !d.proposed&&!d.question&&!d.submission&&!d.redesign
+      if(!result.verified||!(empty||result.status==='completed'&&!result.executionIssue)){
+        const retry=result.retryable||['running','queued','waiting'].includes(result.status)
+        const reason=retry?'原生回执仍未确认，请核对工具、原会话及工作区。':
+          '无法自动确认原请求，请人工核对。'+(result.code||result.executionIssue||'')
+        edit(id,'receipt_wait',next=>{
+          const entry=itemById(next,key)
+          if(!entry.verification)entry.verification={state:'manual',attempts:0}
+          pendingCheck(next,entry,Date.now(),reason,!retry)
+        },{request:key,session})
+        return
+      }
+    }
     if(['running','waiting','queued'].includes(result.status)){
       // Native approvals stay in the original window. Expose only the kind,
       // never the question, command arguments or the authority to answer.
@@ -216,6 +264,15 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
       const entry=itemById(next,key)
       if(!openLease(entry))return
       delete entry.input
+      if(verify&&result.verified){
+        entry.verification={...entry.verification,state:'verified',completedAt:Date.now(),
+          attempts:(entry.verification?.attempts??0)+1,next:undefined}
+        delete entry.reason
+        next.lastVerification={request:key,session,at:entry.verification.completedAt,
+          attempts:entry.verification.attempts,manual:explicit,missingAnswer:result.code==='MISSING_FINAL_ANSWER'}
+        if(next.phase==='blocked'&&next.reason===unconfirmed&&!next.outbox.some(x=>x.id!==key&&x.phase==='unknown'))
+          next.reason='已核对原生回合，请确认后继续'
+      }
       if(entry.kind==='intervention'){
         entry.phase='settled'
         entry.outcome=result.status
@@ -232,7 +289,7 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
       if(result.reconciled&&next.phase==='blocked'&&!next.outbox.some(o=>o.phase==='unknown')){
         next.reason='已核实原模型和同一原生线程的完成回执，请核对后继续'
       }
-    },{session,request:key,status:result.status,reconciled:result.reconciled})
+    },{session,request:key,status:result.status,reconciled:result.reconciled,verified:result.verified})
     release(session)
   }
   async function tick(){
@@ -242,7 +299,7 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
         const id=r.id
         for(const o of book.read(id).outbox.filter(openLease))await watch(id,o.id)
         const latest=book.read(id)
-        if(stopped||latest.phase!=='running')continue
+        if(stopped||latest.phase!=='running'||latest.outbox.some(checking))continue
         const addressees=new Set(latest.messages.filter(m=>claimable(latest,m)).map(m=>m.to))
         for(const session of addressees){
           if(latest.outbox.some(o=>o.sessionId===session&&pending(o)))continue
@@ -268,5 +325,5 @@ export function runner({book,workspaceId,driver,member,bind,release,delay=1300,a
     if(book.live(workspaceId).length)timer=setTimeout(()=>void step().catch(()=>{}),ms)
     timer?.unref()
   }
-  return {schedule,step,watch,canWrite,leases,async close(){stopped=true;clearTimeout(timer);await current}}
+  return {schedule,step,watch,canWrite,leases,async close(){stopped=true;lifetime.abort();clearTimeout(timer);await Promise.allSettled([current,...flights.values()])}}
 }

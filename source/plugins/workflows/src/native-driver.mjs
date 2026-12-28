@@ -605,7 +605,7 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
   // native writer's receipt where installed. A DSH abort on its own is never
   // evidence of a stopped CLI process. Start the grace period at observation,
   // since the workflow may have been running this turn for hours.
-  function corroborate(sessionId, requestId, route, view, result) {
+  function corroborate(sessionId, requestId, route, view, result, managed=false) {
     if (!route || route.adapterId === 'dsh' || !['completed','cancelled','failed'].includes(result.status))
       return result
     const cross = get('historyImport')?.crossProvider
@@ -631,7 +631,7 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
       settling.delete(sessionId)
       return {status:'failed',code:rejected?'NATIVE_MODEL_REJECTED':'TURN_NOT_DISPATCHED',undelivered:true}
     }
-    if ((!receipt && result.status !== 'cancelled') || (receipt && !receipt.openTools &&
+    if ((!receipt && result.status !== 'cancelled' && !(managed && supported && (result.status==='completed'||result.code==='MISSING_FINAL_ANSWER'))) || (receipt && !receipt.openTools &&
         (receipt.phase === result.status || (receipt.phase === 'not-dispatched' && result.status !== 'completed')))) {
       settling.delete(sessionId)
       return result
@@ -643,6 +643,10 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
     }
     if (Date.now() - seen.at < 10000) return {status:'running'}
     const unknown = {status:'unknown',code:'NATIVE_RECEIPT_UNCONFIRMED'}
+    if(managed&&supported&&typeof cross.reconcileWorkflow==='function'&&
+        (result.status==='completed'||result.code==='MISSING_FINAL_ANSWER')&&
+        (!receipt||['running','accepted','uncertain','completed','dispatching'].includes(receipt.phase)))
+      unknown.retryable=true
     if (!receipt && result.status === 'cancelled') {
       const reason = supported ? '未查到本次请求的原生回执' : '当前会话的原生回执通道不可用'
       unknown.detail = 'DSH 回合已中断，' + reason + '。重试前请核实原生进程和工具已停止，并检查文件变更。'
@@ -711,6 +715,39 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
     must(planMatches(sessionId,active,nativeHash),'NATIVE_PLAN_CHANGED')
   }
 
+  // Re-open only the original terminal request. A missing *answer* on an
+  // otherwise completed ACP turn is distinct from an unconfirmed process.
+  async function recheck(sessionId,requestId,route,view,result,wf) {
+    const {cli}=services(),cross=get('historyImport')?.crossProvider
+    const {events,user,state}=view, start=events[0]
+    const pending={status:'unknown',code:'NATIVE_RECEIPT_UNCONFIRMED',retryable:true}
+    if(!route||route.adapterId==='dsh'||!cross?.supports?.(sessionId)||cli.nativeReceipts!==true||
+        typeof cross.reconcileWorkflow!=='function'||!own(user?.data.id)||!state.active||
+        !Array.isArray(state.queue)||!Array.isArray(state.pendingInput))return conflict('RECEIPT_VERIFIER_UNAVAILABLE')
+    function unchanged(){
+      const config=cli.inspect(sessionId),agent=get('agents')?.get(sessionId)
+      if(wf.signal?.aborted||!wf.check()||activity(state)||agent?.session.seq!==state.cursor+1||agent.status!=='idle'||
+        cli.busy(sessionId)||!sameBinding(config,route)||!own(config.providerSessionId)||
+        !sameModel(agent.model.current(),route)||wf.thread&&threadKey(sessionId,config)!==wf.thread||
+        wf.plan!==undefined&&!planMatches(sessionId,wf.plan,wf.nativeHash))return false
+      return true
+    }
+    if(!unchanged())return conflict('SESSION_CHANGED')
+    const ref={rpcId:requestId,dshTurn:start.data.turn,dshStartSeq:start.seq,dshMessageId:user.data.id,
+      adapterId:route.adapterId,model:route.modelId,effort:route.effortId,readOnly:wf.readOnly===true,check:unchanged}
+    let answer
+    try{answer=await cross.reconcileWorkflow(sessionId,ref,wf.signal)}
+    catch{return pending}
+    if(!unchanged())return conflict('SESSION_CHANGED')
+    if(answer?.pending!==false||answer.status!=='completed')return pending
+    const receipt=cross.receipt(sessionId,{rpcId:requestId})
+    if(receipt?.phase!=='completed'||receipt.nativeSessionId&&receipt.nativeSessionId!==cli.inspect(sessionId).providerSessionId||
+      (receipt.openTools??0)!==0||receipt.role!=='main'||!own(receipt.requestId)||
+      ['rpcId','dshTurn','dshStartSeq','dshMessageId','adapterId'].some(k=>receipt[k]!==ref[k]))
+      return conflict('NATIVE_RECEIPT_MISMATCH')
+    return {...result,verified:true}
+  }
+
   async function inspect(sessionId, requestId, binding, prompt, ownerState, workflow={}) {
     const ids = {sessionId,requestId}
     try {
@@ -732,7 +769,9 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
           return {...ids,status:'running'}
         if (route && !sameBinding(cli.inspect(sessionId),route)) return {...ids,...conflict('BINDING_CHANGED')}
       }
-      const receipt = corroborate(sessionId,requestId,route,view,result)
+      const receipt = workflow.check&&(result.status==='completed'||result.code==='MISSING_FINAL_ANSWER')
+        ? await recheck(sessionId,requestId,route,view,result,workflow)
+        : corroborate(sessionId,requestId,route,view,result,workflow.managed===true)
       if (ownerState && ['completed','cancelled','failed'].includes(receipt.status)) {
         await ownerPrefix(ctl,sessionId,view,ownerState,requestId,prompt)
         if (cli.busy(sessionId) || get('agents')?.get(sessionId)?.session.seq !== view.state.cursor + 1)

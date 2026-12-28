@@ -1200,3 +1200,118 @@ test('failed activation releases the request so its original payload can be retr
   await h.step()
   assert.equal(h.sends.length,1)
 })
+
+async function interrupted(t,{legacy=false,handoff=false}={}){
+  t.mock.timers.enable({apis:['Date'],now:100000})
+  const h=fixture(t)
+  await h.start()
+  await h.step()
+  const dispatch=launch(h,handoff?'investigator':'developer')
+  h.finish()
+  await h.step()
+  const {sessionId:worker,requestId}=h.sends[1]
+  if(handoff)h.call('complete',{summary:'已核对'},worker)
+  h.finish(worker)
+  const original=h.driver.inspect,records=[]
+  const missing={status:'unknown',code:'NATIVE_RECEIPT_UNCONFIRMED',retryable:!legacy}
+  h.driver.inspect=async(...args)=>{
+    if(args[0]!==worker||args[1]!==requestId)return original(...args)
+    const flags=args[5]
+    if(!flags.check)return missing
+    records.push(flags)
+    if(h.delayProof)await h.delayProof()
+    if(h.pending)return missing
+    return handoff?{verified:true,status:'completed',text:'已核对'}:
+      {verified:true,status:'failed',code:'MISSING_FINAL_ANSWER'}
+  }
+  await h.recover()
+  t.mock.timers.tick(13000)
+  await h.step()
+  assert.equal((await h.run()).outbox[0].phase,'unknown')
+  assert.equal(h.sends.length,2)
+  return Object.assign(h,{records,dispatch,worker,requestId})
+}
+
+test('missing final answer wakes the original coordinator once, with no automatic worker resend',async t=>{
+  const h=await interrupted(t)
+  await h.step()
+  await h.step()
+  const r=await h.run()
+  assert.equal(r.dispatches[0].phase,'failed')
+  assert.match(r.dispatches[0].reason,/recover_worker/u)
+  assert.equal(r.messages.filter(m=>m.kind==='failure').length,1)
+  assert.deepEqual(h.sends.map(s=>s.sessionId),['main',h.worker,'main'])
+  h.call('recover_worker',{dispatch:h.dispatch})
+  h.finish()
+  await h.step()
+  assert.equal(h.sends[3].sessionId,h.worker)
+  assert.equal((await h.run()).dispatches.length,1)
+})
+
+test('late receipt after restart preserves backoff, settles existing handoff and never dispatches twice',async t=>{
+  const h=await interrupted(t,{handoff:true})
+  h.pending=true
+  await h.step()
+  await h.recover()
+  t.mock.timers.tick(19999)
+  await h.step()
+  assert.equal(h.records.length,1)
+  t.mock.timers.tick(1)
+  h.pending=false
+  await h.step()
+  assert.equal(h.records.length,2)
+  assert.equal((await h.run()).dispatches[0].phase,'completed')
+  assert.equal(h.sends.length,3)
+  assert.equal(h.sends[2].sessionId,'main')
+})
+
+test('historical unknown is manual only, and verification alone never resumes it',async t=>{
+  const h=await interrupted(t,{legacy:true})
+  await h.recover()
+  await h.step()
+  assert.equal((await h.run()).phase,'blocked')
+  assert.equal(h.records.length,0)
+  await h.control('recheck',{requestId:h.requestId})
+  const r=await h.run()
+  assert.equal(r.phase,'blocked')
+  assert.equal(r.outbox.length,0)
+  assert.equal(r.messages.filter(m=>m.state==='pending'&&m.kind==='failure').length,1)
+  assert.equal(h.sends.length,2)
+  await h.control('resume')
+  await h.step()
+  assert.equal(h.sends.length,3)
+  assert.equal(h.sends.at(-1).sessionId,'main')
+})
+
+test('after timeout the lease remains and cannot complete on restart',async t=>{
+  const h=await interrupted(t)
+  t.mock.timers.tick(900001)
+  await h.recover()
+  await h.step()
+  assert.equal((await h.run()).phase,'blocked')
+  await assert.rejects(h.control('resume'),/核对/u)
+  await h.step()
+  assert.equal(h.records.length,0)
+  assert.equal(h.sends.length,2)
+})
+
+for(const command of ['pause','stop'])test(command+' wins over a late automatic and manual recheck',async t=>{
+  const h=await interrupted(t)
+  const barrier=Promise.withResolvers(),ready=Promise.withResolvers()
+  h.delayProof=()=>{ready.resolve();return barrier.promise}
+  const step=h.step()
+  await ready.promise
+  const manual=h.control('recheck',{requestId:h.requestId})
+  await h.control(command)
+  barrier.resolve()
+  await Promise.all([step,manual])
+  await h.step()
+  assert.equal(h.records.length,1)
+  assert.equal(h.sends.length,2)
+  assert.equal((await h.run()).phase,command==='pause'?'paused':'stopping')
+  if(command==='pause'){
+    await h.control('resume')
+    await h.step()
+    assert.equal(h.sends.length,3)
+  }
+})

@@ -51,7 +51,7 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
     const actual=await driver.preflight(b)
     return actual.ok&&!allowed(actual)?{ok:false,code:'PROFILE_MODEL_DENIED'}:actual
   }
-  const clock=runner({book,workspaceId,driver:{...driver,preflight:checked},member,bind,release,auto,delay})
+  const clock=runner({book,workspaceId,root,driver:{...driver,preflight:checked},member,bind,release,auto,delay})
   const update=(r,event,fn)=>book.edit(r.id,r.version,event,fn)
   function active(id){
     const binding=actor(id)

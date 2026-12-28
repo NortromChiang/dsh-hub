@@ -1148,3 +1148,45 @@ test('uses the isolated preset plan controller and never a shadowed root service
   exposed=false
   assert.equal(f.d.planMatches(sessionId,true),false)
 })
+
+test('managed recheck distinguishes an ended reasoning-only turn from a completed handoff',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:100000})
+  for(const empty of [true,false]){
+    const f=setup()
+    await f.create();await f.send();f.begin()
+    f.answer(empty?'':'done');f.end()
+    f.saved.providerSessionId='native'
+    f.services.codingNsSidechat.nativeReceipts=true
+    const proof={requestId:'native-request',role:'main',adapterId:'antigravity',rpcId:requestId,
+      dshMessageId:'m-'+requestId,dshTurn:1,dshStartSeq:f.events.find(e=>e.type==='turn/start').seq,
+      phase:empty?'completed':'uncertain',openTools:empty?0:1}
+    let n=0
+    const cross={supports:()=>true,receipt:()=>proof,async reconcileWorkflow(id,ref){
+      n++
+      assert.equal(id,sessionId)
+      assert.equal(ref.check(),true)
+      for(const k of ['adapterId','rpcId','dshMessageId','dshTurn','dshStartSeq'])assert.equal(ref[k],proof[k])
+      assert.equal(ref.model,'gemini-4-neon')
+      assert.equal(ref.effort,'xhigh')
+      return {pending:false,status:'completed'}
+    }}
+    f.services.historyImport={crossProvider:cross}
+    const inspect=check=>f.d.inspect(sessionId,requestId,agy,prompt,undefined,{managed:true,check})
+    assert.equal((await inspect()).status,'running')
+    t.mock.timers.tick(10001)
+    assert.equal((await inspect()).retryable,true)
+    assert.equal((await inspect(()=>false)).verified,undefined)
+    assert.equal(n,0)
+    if(!empty){
+      assert.equal((await inspect(()=>true)).code,'NATIVE_RECEIPT_MISMATCH')
+      Object.assign(proof,{phase:'completed',openTools:0})
+    }
+    const answer=await inspect(()=>true)
+    assert.equal(answer.verified,true)
+    assert.equal(answer.status,empty?'failed':'completed')
+    if(empty)assert.equal(answer.code,'MISSING_FINAL_ANSWER')
+    cross.reconcileWorkflow=async()=>{f.agent.session.seq++;return {pending:false,status:'completed'}}
+    assert.equal((await inspect(()=>true)).code,'SESSION_CHANGED')
+    assert.equal(f.calls.filter(c=>c==='prompt').length,1)
+  }
+})
