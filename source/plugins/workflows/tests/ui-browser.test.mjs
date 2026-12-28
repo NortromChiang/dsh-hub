@@ -72,6 +72,13 @@ test('offline Chromium pane • preview, gated launch, read-only role records, c
   const shot=async name=>{if (process.env.WORKFLOW_SCREENSHOTS) await page.screenshot({path:join(scratch,name+'.png')})}
   const fit=async()=>assert.ok(await page.locator('main').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
   await click('调度模式')
+  for (const base of [14,17,20,22,10,14]) {
+    await page.evaluate(px=>document.body.style.setProperty('--dsh-content-font-size',px+'px'),base)
+    const actual=await button('调度模式').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))
+    assert.ok(Math.abs(actual-base*13/14)<.01,'shadow button at '+base+'px')
+    await fit()
+  }
+  await page.evaluate(()=>document.body.style.removeProperty('--dsh-content-font-size'))
   const policy=page.getByText(/每项任务、每个阶段各可返工一次/)
   await policy.waitFor()
   await page.getByText(/任务在评审通过或修复后停/).waitFor()

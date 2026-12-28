@@ -2,6 +2,7 @@
 // Never post to a model from this UI. Session membership and permissions belong to the Host.
 ;(() => {
   'use strict'
+  const uiFont = px => `var(--hub-ui-${px}, calc(var(--dsh-content-font-size, 14px) / 14 * ${px}))`
   const kind = 'dsh-workflows'
   const command = 'workflow'
   const defaults = {
@@ -168,30 +169,30 @@
       --brand:light-dark(#08695f,#6dd4bd); --muted:color-mix(in srgb,currentColor 66%,transparent);
       --line:color-mix(in srgb,currentColor 14%,transparent); --soft:color-mix(in srgb,currentColor 4%,transparent);
       --tint:color-mix(in srgb,var(--brand) 9%,transparent); --danger:light-dark(#a13d1d,#ffb494);
-      display:flex; height:100%; flex-direction:column; color:inherit; font:13px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+      display:flex; height:100%; flex-direction:column; color:inherit; font:${uiFont(13)}/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
       overflow-wrap:anywhere; user-select:text; -webkit-user-select:text; container-type:inline-size;
     }
     header,footer,.row,.spread,.tools,.stats,.pick { display:flex;align-items:center;gap:8px }
     .spread,header { justify-content:space-between }
-    .tools,footer,.stats,.row { flex-wrap:wrap }
+    .tools,footer,.stats,.row,header,.spread { flex-wrap:wrap }
     header,footer { padding:12px 16px }
-    header { border-bottom:1px solid var(--line); font-size:15px; font-weight:620; }
+    header { border-bottom:1px solid var(--line); font-size:${uiFont(15)}; font-weight:620; }
     main { overflow:auto; min-height:0; flex:1; padding:15px 16px 24px; overscroll-behavior:contain }
     footer { border-top:1px solid var(--line); justify-content:flex-end }
     h2,h3,p,pre,ol { margin:0 }
-    h2 { font-size:17px; font-weight:620; line-height:1.45 }
-    h3 { margin:18px 0 8px; font-size:13px; font-weight:620 }
+    h2 { font-size:${uiFont(17)}; font-weight:620; line-height:1.45 }
+    h3 { margin:18px 0 8px; font-size:${uiFont(13)}; font-weight:620 }
     h3:first-child { margin-top:0 }
     label { display:block; margin:9px 0 4px }
-    small,.muted { color:var(--muted); font-size:12px; font-weight:400 }
+    small,.muted { color:var(--muted); font-size:${uiFont(12)}; font-weight:400 }
     button,input,textarea,select { color:inherit; font:inherit; background:transparent; border:1px solid var(--line); border-radius:8px }
-    button { padding:5px 11px; cursor:pointer; font-size:13px; line-height:1.55; overflow-wrap:anywhere }
+    button { padding:5px 11px; cursor:pointer; font-size:${uiFont(13)}; line-height:1.55; overflow-wrap:anywhere }
     button:enabled:hover,summary:hover { background:var(--soft) }
     button:disabled,fieldset:disabled { opacity:.48; cursor:default }
     button:focus-visible,input:focus,textarea:focus,select:focus,summary:focus-visible { outline:2px solid var(--brand);outline-offset:1px }
     button.primary { background:#09695f; color:white; border-color:transparent; font-weight:550 }
     button.primary:enabled:hover { background:#07564c }
-    button.plain { font-size:12px; color:var(--brand); border-color:transparent; padding:4px 5px }
+    button.plain { font-size:${uiFont(12)}; color:var(--brand); border-color:transparent; padding:4px 5px }
     button.danger { color:var(--danger) }
     button.link { text-align:left; width:100%; padding:10px; border-radius:0; border:none; border-bottom:1px solid var(--line) }
     select,textarea,input { display:block; width:100%; padding:7px 9px; margin-top:4px }
@@ -200,7 +201,7 @@
     .pick { background:var(--soft); padding:3px; border-radius:10px; gap:3px; margin:10px 0 6px }
     .pick button { flex:1; border:none; color:var(--muted); font-weight:550 }
     .pick [aria-pressed=true] { background:Canvas; color:var(--brand); box-shadow:0 1px 3px #0002 }
-    .badge { font-size:12px; font-weight:540; padding:2px 7px; background:var(--tint); color:var(--brand); border-radius:6px }
+    .badge { font-size:${uiFont(12)}; font-weight:540; padding:2px 7px; background:var(--tint); color:var(--brand); border-radius:6px }
     .badge.off { background:var(--soft); color:var(--muted) }
     .bubble { padding:10px 12px; border-radius:10px; background:var(--soft); margin:9px 0; white-space:pre-wrap }
     .bubble.you { background:var(--tint) }
@@ -213,17 +214,17 @@
     details:last-child,button.link:last-child { border:none }
     summary { cursor:pointer; padding:9px 10px; list-style:none }
     summary::-webkit-details-marker { display:none }
-    summary:before { content:'›'; float:left; margin-right:7px; color:var(--muted); font-size:16px; line-height:20px }
+    summary:before { content:'›'; float:left; margin-right:7px; color:var(--muted); font-size:${uiFont(16)}; line-height:1.25 }
     details[open]>summary:before { transform:rotate(90deg) }
     .inset { padding:0 12px 12px }
     .split { display:grid; grid-template-columns:1fr 1fr; gap:8px }
     .stage { padding:9px 11px; background:var(--soft); font-weight:600 }
     .task { border-top:1px solid var(--line); padding:9px 11px }
     .task.current { box-shadow:inset 3px 0 var(--brand); background:var(--tint) }
-    .task button { padding:3px 5px; margin-top:5px; color:var(--brand); font-size:12px }
+    .task button { padding:3px 5px; margin-top:5px; color:var(--brand); font-size:${uiFont(12)} }
     .grow { flex:1 }
     .stats { font-variant-numeric:tabular-nums; color:var(--muted); margin-top:10px }
-    .stats b { color:var(--brand); font-size:15px }
+    .stats b { color:var(--brand); font-size:${uiFont(15)} }
     .message { white-space:pre-wrap; margin-top:4px }
     .log { padding:8px 0; border-bottom:1px solid var(--line) }
     .readonly { color:var(--brand); font-weight:600 }
@@ -1645,10 +1646,11 @@
         const line='1px solid color-mix(in srgb,currentColor 14%,transparent)'
         const strip={display:'flex',flexWrap:'wrap',alignItems:'center',gap:6,minWidth:0}
         const spread={...strip,justifyContent:'space-between'}
-        const muted={fontSize:12,opacity:.72}
+        const muted={fontSize:uiFont(12),opacity:.72}
         const messageStyle={whiteSpace:'pre-wrap',overflowWrap:'anywhere',margin:'5px 0'}
         const actionStyle={border:line,borderRadius:8,color:'inherit',background:'transparent',
-          cursor:'pointer',font:'inherit',fontSize:12,lineHeight:1.5,padding:'4px 8px'}
+          cursor:'pointer',font:'inherit',fontSize:uiFont(12),lineHeight:1.5,padding:'4px 8px',
+          maxWidth:'100%',overflowWrap:'anywhere'}
         const states={...status,preparing:'设计排队中',designing:'设计中',revising:'设计修改中',finishing:'等待原生回合结束',
           'awaiting-decision':'等待总师审批',approved:'已批准待实施',implementing:'实施中','recheck-required':'待独立复核',approval:'待审批',question:'待回答',other:'待输入',pending:'待执行',running:'进行中',waiting:'待答复',decision:'待裁决',
           'repair-required':'待修复',repairing:'修复中',released:'裁定放行',reported:'已回报',
@@ -1668,7 +1670,7 @@
         const tool=(label,fn,disabled=false,highlight=false)=>h('button',{type:'button',key:label,
           style:{...actionStyle,color:highlight?accent:'inherit',opacity:disabled?.55:1},disabled,onClick:fn},label)
         const fold=(label,body,key=label)=>h('details',{key,style:{padding:'7px 0'}},
-          h('summary',{style:{cursor:'pointer',fontSize:13}},label),body)
+          h('summary',{style:{cursor:'pointer',fontSize:uiFont(13)}},label),body)
         const buttonGroup=(...children)=>h('div',{style:strip},...children)
         // The composer can mount before a remote Guest restores its workspace.
         // Subscribe to the unique membership, never infer a role from a title.
@@ -1749,7 +1751,7 @@
           const explicit=fromText(input.draft)
           const chosen=explicit||mode
           useEffect(()=>()=>{if(!route.getSnapshot().pending)route.publish({mode:'architect',commandError:null})},[route])
-          return h('div',{style:{...strip,padding:'6px 9px',fontSize:12}},
+          return h('div',{style:{...strip,padding:'6px 9px',fontSize:uiFont(12)}},
             h('select',{'aria-label':'主控模式',value:chosen,disabled:busy||!!pending||!!explicit,style:actionStyle,
               onChange:e=>route.publish({mode:e.target.value})},
               ...Object.entries(modes).map(([id,name])=>h('option',{key:id,value:id},name))),
@@ -1876,7 +1878,7 @@
                 messageText(m))
             })),
             fold('运行记录 · 第 '+r.version+' 版',r.events.slice().reverse().map(e=>
-              h('div',{key:e.version,style:{...spread,padding:'3px 0',fontSize:12}},
+              h('div',{key:e.version,style:{...spread,padding:'3px 0',fontSize:uiFont(12)}},
                 h('span',null,[e.version,events[e.type]||e.type,e.task,e.command,e.decision==='approve'?'批准':e.decision==='revise'?'退回':'',
                   e.reconciled?'已核对原生回执':'',e.status&&phaseOf(e.status)].filter(Boolean).join(' · ')),
                 h('time',{style:muted},new Date(e.at).toLocaleTimeString())))),
@@ -1941,7 +1943,7 @@
             h(Timeline,{run:r}))
         }
         function Pane({sessionId}){
-          if(!useWorkspace(sessionId))return h('div',{style:{padding:16}},'请先打开项目会话。')
+          if(!useWorkspace(sessionId))return h('div',{style:{fontSize:uiFont(13),padding:16}},'请先打开项目会话。')
           return h(Workbench,{key:sessionId,route:channel(sessionId)})
         }
         function Workbench({route}){
@@ -1970,15 +1972,15 @@
           const sync=view.opening?'正在打开任务…':view.nativeSending?'原生会话正在发送…':action||
             (view.busy?'等待主机确认…':view.stale?'状态可能过期，请刷新。':view.refreshing?'正在同步…':
               view.syncedAt&&'同步于 '+new Date(view.syncedAt).toLocaleTimeString())
-          return h('section',{style:{fontSize:13,lineHeight:1.6,height:'100%',minHeight:0,minWidth:0,overflow:'auto',
+          return h('section',{style:{fontSize:uiFont(13),lineHeight:1.6,height:'100%',minHeight:0,minWidth:0,overflow:'auto',
             padding:'0 14px 28px',overflowWrap:'anywhere',userSelect:'text',WebkitUserSelect:'text'}},
             h('header',{style:{...spread,borderBottom:line,marginBottom:13,padding:'12px 0'}},
-              h('strong',{style:{fontSize:15}},history?'项目运行记录':past?'历史工作流':'工作流'),
+              h('strong',{style:{fontSize:uiFont(15)}},history?'项目运行记录':past?'历史工作流':'工作流'),
               history||past?tool('返回当前会话',back):buttonGroup(tool('历史',()=>load('list')),tool('刷新',back))),
             !past&&!history&&!view.offline&&sync&&h('div',{style:{...muted,marginBottom:6}},sync),
             (error||view.error||view.offline)&&h('p',{role:'alert'},error||view.error||'未能同步 Host。请检查连接后刷新。'),
             history?h(Fragment,null,history.runs.map(row=>h('button',{key:row.id,type:'button',onClick:()=>load('team',row.id),
-              style:{...actionStyle,width:'100%',marginBottom:8,textAlign:'left',fontSize:13,overflowWrap:'anywhere'}},
+              style:{...actionStyle,width:'100%',marginBottom:8,textAlign:'left',fontSize:uiFont(13),overflowWrap:'anywhere'}},
               h('strong',null,row.title+' · 第 '+row.round+' 轮 · '+phaseOf(row.phase)),block(row.text.slice(0,130)),
               h('span',{style:muted},new Date(row.createdAt).toLocaleString()))),
               history.history?.length>0&&fold('早期原生会话',history.history.map(row=>h('div',{key:row.id,style:{marginBottom:10}},
@@ -2034,10 +2036,10 @@
             latest.current=null;set(null)
           }
           return span && h('div',{role:'listbox','aria-label':'工作流命令',style:{
-            position:'absolute',bottom:'100%',zIndex:102,pointerEvents:'auto',left:0,
+            position:'absolute',bottom:'100%',zIndex:102,pointerEvents:'auto',left:0,maxWidth:'100%',
           }},h('button',{type:'button',role:'option','aria-selected':true,
             onPointerDown:e=>{e.preventDefault();e.stopPropagation();select(span)},
-            style:{background:'Canvas',color:'CanvasText',fontSize:13,padding:'10px 15px',borderRadius:10,border:'1px solid #8884',cursor:'pointer'}},
+            style:{background:'Canvas',color:'CanvasText',fontSize:uiFont(13),lineHeight:1.5,overflowWrap:'anywhere',maxWidth:'100%',padding:'10px 15px',borderRadius:10,border:'1px solid #8884',cursor:'pointer'}},
           '/' + command + '　'+commandDesc))
         }
         scope.sidebarRightTabs.register({id:kind,kind,title:()=>'工作流'})

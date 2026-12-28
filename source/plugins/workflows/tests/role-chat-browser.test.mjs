@@ -397,6 +397,15 @@ test('0.4.0-rc.1 submit machine and composer chain • native input ownership, d
   await page.getByText('调研',{exact:true}).waitFor()
   await page.getByText('fact · 核查材料',{exact:true}).waitFor()
   await page.getByText('1. 校对 · 已完成',{exact:true}).waitFor()
+  for (const base of [14,17,20,22,10,14]) {
+    await page.evaluate(px=>document.body.style.setProperty('--dsh-content-font-size',px+'px'),base)
+    for (const [selector,size] of [['header strong',15],['header button',12],['section:has(>header)',13]]) {
+      const actual=await page.locator(selector).first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize))
+      assert.ok(Math.abs(actual-base*size/14)<.01,selector+' at '+base+'px')
+    }
+    assert.ok(await page.locator('section:has(>header)').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  }
+  await page.evaluate(()=>document.body.style.removeProperty('--dsh-content-font-size'))
   assert.equal(await page.getByRole('progressbar').getAttribute('value'),'1')
   await page.evaluate(()=>window.verifyTurn())
   await page.getByText(/已核对 2 次。下次/u).waitFor()
