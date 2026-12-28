@@ -1,3 +1,4 @@
+import { verifyReadTool } from '../cli-bridge/readonly-proof.js'
 import { readWorkspacePath } from '../workspace-root.js'
 import { boundExecutionRoot } from '../execution-root.js'
 import { isNativeApprovalMode, isSubscriptionNativeApprovalAdapter, resolveNativeApprovalPermission, resolveSubscriptionNativeApprovalPermission } from '../../shared/native-approval-modes.js'
@@ -371,6 +372,7 @@ export function createCliAdaptersFeature(options: {
           context.resources.add(dshContext.provide('codingNsSidechat', {
             supportsNative: true,
             nativeReceipts: true,
+            verifyReadTool,
             // Use the same enabled provider catalog as the native model picker.
             models: (adapterId: 'codex' | 'antigravity') => subscriptionCatalog && registry.isEnabled(adapterId)
               ? subscriptionCatalog.read(adapterId, false) : registry.models(adapterId),

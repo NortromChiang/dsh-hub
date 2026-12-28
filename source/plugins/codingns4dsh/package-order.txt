@@ -365,6 +365,7 @@ data/build/dist/host/cli-bridge/pi-extension.js
 data/build/dist/host/cli-adapters/pi-performance-projection.js
 data/build/dist/host/cli-adapters/pi-performance.js
 data/build/dist/host/cli-bridge/plan-readonly-entry.js
+data/build/dist/host/cli-bridge/readonly-proof.js
 data/build/dist/dsh-capabilities/client/plugin-reload-adapter.js
 data/build/dist/dsh-capabilities/host/plugin-update-adapter.js
 data/build/dist/client/features/plugin-update.js
@@ -1309,7 +1310,9 @@ data/build/dist/host/cli-adapters/pi-performance-projection.js.map
 data/build/dist/host/cli-adapters/pi-performance.d.ts.map
 data/build/dist/host/cli-adapters/pi-performance.js.map
 data/build/dist/host/cli-bridge/plan-readonly-entry.d.ts.map
+data/build/dist/host/cli-bridge/readonly-proof.d.ts.map
 data/build/dist/host/cli-bridge/plan-readonly-entry.js.map
+data/build/dist/host/cli-bridge/readonly-proof.js.map
 data/build/dist/dsh-capabilities/client/plugin-reload-adapter.d.ts.map
 data/build/dist/dsh-capabilities/client/plugin-reload-adapter.js.map
 data/build/dist/dsh-capabilities/host/plugin-update-adapter.d.ts.map
@@ -2145,6 +2148,7 @@ data/build/dist/host/cli-bridge/pi-extension.d.ts
 data/build/dist/host/cli-adapters/pi-performance-projection.d.ts
 data/build/dist/host/cli-adapters/pi-performance.d.ts
 data/build/dist/host/cli-bridge/plan-readonly-entry.d.ts
+data/build/dist/host/cli-bridge/readonly-proof.d.ts
 data/build/dist/dsh-capabilities/client/plugin-reload-adapter.d.ts
 data/build/dist/dsh-capabilities/host/plugin-update-adapter.d.ts
 data/build/dist/client/features/plugin-update.d.ts

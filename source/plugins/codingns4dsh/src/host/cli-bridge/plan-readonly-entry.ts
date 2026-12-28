@@ -1,3 +1,4 @@
+import { trackReadHelper } from './readonly-proof.js'
 import { spawn } from 'node:child_process'
 import { constants } from 'node:fs'
 import { open, opendir, realpath, type FileHandle } from 'node:fs/promises'
@@ -171,7 +172,7 @@ async function searchFiles(root: string, directory: string, literal: string, max
   return matches.length ? `${matches.join('\n')}\n` : ''
 }
 
-async function execute(operation: Operation, maxBytes: number, deadline: number): Promise<string> {
+async function execute(operation: Operation, maxBytes: number, deadline: number, command?: string): Promise<string> {
   const remainingTime = deadline - performance.now()
   if (remainingTime <= 0) throw new Error('只读命令超过时间限制。')
   if (maxBytes <= 0) throw new Error('只读命令输出超过限制。')
@@ -211,6 +212,7 @@ async function execute(operation: Operation, maxBytes: number, deadline: number)
       env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
+    const stopped = trackReadHelper(process.env.CODINGNS_PLAN_TRACE, command, child.pid)
     const chunks: Buffer[] = []
     let errors = '', bytes = 0, finished = false
     const finish = (error?: Error): void => {
@@ -234,7 +236,10 @@ async function execute(operation: Operation, maxBytes: number, deadline: number)
       chunks.push(data)
     })
     child.stderr.on('data', (data: Buffer) => { if (errors.length < 8192) errors += data.toString('utf8').slice(0, 8192 - errors.length) })
-    child.on('close', (code) => finish(code === 0 ? undefined : new Error(errors.trim() || '只读沙箱执行失败。')))
+    child.on('close', (code, signal) => {
+      stopped?.(code, signal)
+      finish(code === 0 ? undefined : new Error(errors.trim() || '只读沙箱执行失败。'))
+    })
   })
 }
 
@@ -267,7 +272,8 @@ async function handle(value: unknown): Promise<void> {
       let output = ''
       for (const op of ops) {
         if (output) output += '\n'
-        output += await execute(op, limit - Buffer.byteLength(output), deadline)
+        output += await execute(op, limit - Buffer.byteLength(output), deadline,
+          ops.length === 1 && op[0] === 'cat' && typeof command === 'string' ? command : undefined)
         if (Buffer.byteLength(output) > limit) throw new Error('只读命令输出超过限制。')
       }
       reply(request.id, { content: [{ type: 'text', text: output || '(无输出)' }] })

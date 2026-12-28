@@ -1,3 +1,4 @@
+import { createReadTrace } from '../cli-bridge/readonly-proof.js'
 import { assertWorkflowTurn } from './workflow-turn.js'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -84,6 +85,7 @@ interface CodexLaunchPermission {
 interface CodexSession {
   verifyExecutionRoot?: () => Promise<void>
   nativeEvidence?: CodexTurnEvidence
+  readTrace?: ReturnType<typeof createReadTrace>
   readonly teamToken: string | undefined
   readonly resumeThreadId: string | undefined
   readonly runtimeEnvFingerprint: string
@@ -958,7 +960,7 @@ export class CodexAppServerDriver implements CodingNsCliDriver {
     const options = { signal: input.signal, killOnAbort: false, ...(input.onNativeReceipt ? {
       onDispatch: () => {
         input.onNativeReceipt?.({ kind: 'dispatching', nativeSessionId: session.threadId })
-        session.nativeEvidence = new CodexTurnEvidence(session.threadId, input.onNativeReceipt!)
+        session.nativeEvidence = new CodexTurnEvidence(session.threadId, input.onNativeReceipt!, session.readTrace?.bind(input))
       },
       awaitReplyOnAbort: () => input.onNativeReceipt?.({ kind: 'stopping' }),
     } : {}) }
@@ -1349,10 +1351,11 @@ export class CodexAppServerDriver implements CodingNsCliDriver {
       }
       if (session.planReadonly) {
         if (Object.hasOwn(scopedServers, CODEX_PLAN_READONLY_SERVER)) throw new Error('Codex 计划只读工具名称与现有 MCP 配置冲突。')
+        session.readTrace = createReadTrace(input)
         scopedServers[CODEX_PLAN_READONLY_SERVER] = {
           command: process.execPath,
           args: [CODEX_PLAN_READONLY_ENTRY],
-          env: { CODINGNS_PLAN_CWD: input.cwd },
+          env: { CODINGNS_PLAN_CWD: input.cwd, ...(session.readTrace ? { CODINGNS_PLAN_TRACE: session.readTrace.path } : {}) },
           enabled_tools: ['read_only_command'],
           default_tools_approval_mode: 'approve',
           required: true,
@@ -1903,11 +1906,12 @@ class CodexTurnEvidence {
   id: string | null = null
   outcome?: 'completed' | 'cancel' | 'error'
   interrupting?: Promise<void>
-  constructor(readonly thread: string, readonly report: NonNullable<CodingNsCliTurnInput['onNativeReceipt']>) {}
+  constructor(readonly thread: string, readonly report: NonNullable<CodingNsCliTurnInput['onNativeReceipt']>,
+    readonly trace?: ReturnType<typeof createReadTrace>) {}
 
   accept(id: string | null, replaces?: string): void {
     if (!id || (this.id && this.id !== replaces) || (this.id === id && replaces)) return
-    if (this.id && this.id !== id) { delete this.outcome; delete this.interrupting }
+    if (this.id && this.id !== id) { this.trace?.discard(); delete this.outcome; delete this.interrupting }
     this.id = id
     this.report({ kind: 'accepted', nativeSessionId: this.thread, nativeTurnId: id, ...(replaces ? { replaces } : {}) })
   }
@@ -1920,8 +1924,10 @@ class CodexTurnEvidence {
   }
 
   observe(message: JsonRpcMessage): void {
-    if (this.outcome || !this.matches(message) || !this.id || !isCodexTerminalMethod(message.method ?? '')) return
+    if (this.outcome || !this.matches(message) || !this.id) return
     const params = isRecord(message.params) ? message.params : {}
+    this.trace?.observe(message.method, params.item, params.itemId)
+    if (!isCodexTerminalMethod(message.method ?? '')) return
     const status = isRecord(params.turn) ? params.turn.status : undefined
     const outcome = status === 'completed' ? 'completed' : status === 'failed' ? 'error'
       : status === 'interrupted' || status === 'cancelled' ? 'cancel'
@@ -1930,6 +1936,7 @@ class CodexTurnEvidence {
       : message.method === 'turn/failed' ? 'error' : undefined
     if (!outcome) return
     this.outcome = outcome
+    this.trace?.finish(this.thread, this.id, outcome)
     this.report({ kind: 'terminal', nativeSessionId: this.thread, nativeTurnId: this.id, outcome })
   }
 
