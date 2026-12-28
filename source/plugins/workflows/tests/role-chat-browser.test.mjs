@@ -451,3 +451,58 @@ test('0.4.0-rc.1 submit machine and composer chain • native input ownership, d
   await page.getByText(/待独立复验 · 剩余返工 1 次/u).waitFor()
   assert.deepEqual(errors,[])
 })
+
+test('owner status survives late membership, hidden Guest startup and a workspace change during refresh',chromiumOptions,async t=>{
+  const {page,errors}=await setupPage(t)
+  await page.evaluate(()=>{
+    const {createElement:h}=libs.react
+    const slots=new libs['@deepseek-ai/dsh-client-ui-slots'].SlotCore()
+    const list={kind:'list',scope:'session'},name='conversation.input.left'
+    slots.register({name:'root',children:{[name]:list,'conversation.input.dock':list,
+      'conversation.input.overlay':list,'sidebar.right.pane.tab':{kind:'keyed',scope:'session'}}},()=>null)
+    slots.inject=(_,load)=>load()
+    let items=[]
+    const listeners=new Set(),root=libs['react-dom-client'].createRoot(document.querySelector('main'))
+    const store={getSnapshot:()=>({items}),subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn)}}
+    window.membership=(...ids)=>{
+      items=ids.map(workspaceId=>({workspaceId,sessionIds:['owner']}))
+      for(const fn of listeners)fn()
+    }
+    window.dispose=()=>{root.unmount();return listeners.size}
+    const ctx={slots,get:key=>key==='workspaces'?{list:store}:undefined,effect:fn=>fn(),inject:(_,fn)=>fn(ctx),
+      sidebarRightTabs:{register(){}},sidebarRight:{openTabIn:id=>{window.opened=id}},
+      inputTriggers:{registerSource(){}}}
+    window.calls=[]
+    Object.defineProperty(document,'hidden',{get:()=>true,configurable:true})
+    window.fetch=async(url,opts)=>{
+      const {workspaceId,sessionId,action}=JSON.parse(opts.body)
+      calls.push([workspaceId,action])
+      if(workspaceId==='old')await new Promise(resolve=>{window.reply=resolve})
+      const run={id:'run',version:4,owner:sessionId,title:'总师',phase:'blocked',mode:'architect',
+        round:1,dispatches:[],tasks:[{counted:true,status:'completed'},{counted:true},{counted:false}]}
+      return {ok:true,json:async()=>({binding:{workspaceId,session:sessionId,runId:run.id},run})}
+    }
+    libs['@local/dsh-workflows'].apply(ctx)
+    const Monitor=slots.entriesOfSlot(name).find(e=>e.options.id==='workflows-monitor').component
+    root.render(h('div',{'data-conversation-session':'owner'},h(Monitor,{sessionId:'owner'})))
+    window.ready=()=>listeners.size>0
+  })
+  await page.waitForFunction(()=>window.ready())
+  await page.evaluate(()=>membership('old'))
+  await page.waitForFunction(()=>!!window.reply)
+  await page.evaluate(()=>membership('old','new'))
+  await page.waitForFunction(()=>document.querySelector('[title^="打开工作流"]')===null)
+  await page.evaluate(()=>reply())
+  await page.evaluate(()=>membership('new'))
+  const button=page.getByRole('button',{name:'总师 · 受阻 1/2',exact:true})
+  await button.click()
+  assert.equal(await page.evaluate(()=>window.opened),'owner')
+  await page.evaluate(()=>membership())
+  await button.waitFor({state:'detached'})
+  const calls=await page.evaluate(()=>window.calls)
+  assert.equal(calls[0][0],'old')
+  assert.ok(calls.slice(1).length && calls.slice(1).every(([id])=>id==='new'))
+  assert.ok(calls.every(([,action])=>action==='workflows/team'))
+  assert.equal(await page.evaluate(()=>window.dispose()),0)
+  assert.deepEqual(errors,[])
+})
