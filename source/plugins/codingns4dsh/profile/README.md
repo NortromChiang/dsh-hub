@@ -1,6 +1,6 @@
 # Codingns4DSH Profile
 
-此目录记录 `0.2.3-beta.10.ux.8` 的版本与 Bundle 声明。实际试点使用由官方 DSH 创建的独立 profile，通过插件管理器添加本地 tarball。
+此目录记录 `0.2.3-beta.10.ux.35` 的版本与 Bundle 声明。实际试点使用由官方 DSH 创建的独立 profile，通过插件管理器添加本地 tarball。
 
 ```bash
 dsh plugin --profile desktop add /absolute/path/jingyi0605-codingns4dsh-0.2.3-beta.10.ux.35.tgz

@@ -1,12 +1,12 @@
 # Codingns4DSH 的可复现构建
 
-本目录基于 [Codingns4DSH 上游](https://github.com/jingyi0605/Codingns4DSH) 的 GPL-3.0-or-later 分支，保留 [许可证](LICENSE) 和 [第三方说明](THIRD_PARTY_NOTICES)。DSH Hub 当前导入基线是已验收的 `0.2.3-beta.10.ux.29`，含订阅、原生会话、Plan 和工作流单会话选模改动。随包发布的 README 和 profile 说明保留历史原文，仓库实际支持范围及部署方式以 Hub 根目录为准。
+本目录基于 [Codingns4DSH 上游](https://github.com/jingyi0605/Codingns4DSH) 的 GPL-3.0-or-later 分支，保留 [许可证](LICENSE) 和 [第三方说明](THIRD_PARTY_NOTICES)。DSH Hub 当前导入基线是已验收的 `0.2.3-beta.10.ux.29`，含订阅、原生会话、Plan 和工作流单会话选模改动。随包中英文说明保留上游署名、许可及基线链接，仓库实际支持范围及部署方式以 Hub 根目录为准。
 
 | 项目 | 核对值 |
 | --- | --- |
 | 本地修改所基于的上游检出 | `2dc3e6d996953ec6b4f63626f16fac5b3958ea8a` |
 | 导入时的冻结源码 SHA-256 | `6065ebe697d00ab1cd05f6a785f1d6b02d2f3c6f53a43362e9b05e893a2a27db` |
-| 验收包 SHA-256 | `7673fb2786e7c3d3ea1c5c40299d0b5752a52cb755bc347d87deb9cbbe53e076` |
+| UX29 验收包 SHA-256 | `7673fb2786e7c3d3ea1c5c40299d0b5752a52cb755bc347d87deb9cbbe53e076` |
 | 本次验证工具链 | macOS arm64、Python 3.9.6、Node 24.22.3、pnpm 10.7.1、TypeScript 5.9.3、tsdown 0.22.14 |
 
 导入范围包括 TypeScript、构建工具、依赖锁、Linux 远端 Plan 辅件的 C 源码、随包图标和必要文档。测试采用合成的账号、网络地址、目录及会话样本。旧仓库、原始截图、私有调试记录、编译归档与第三方安装目录均不进入 Git。

@@ -1,6 +1,6 @@
 # Linux Plan 的只读 Git 和文件查询
 
-此目录维护 Linux Plan 使用的 Git 查询和普通文件读取组件。UX14 发布包包含三个原生产物，只读 MCP 和适配器调用方式见[上游合并指南](../../docs/codingns4dsh-upstream-integration.md)。这些组件支持 Linux x86_64。Git 查询依赖 `/usr/bin/git`、glibc、`libseccomp.so.2` 及 Git 本身的动态库，文件读取使用 Linux `openat2`。其他平台及无法安装过滤器的环境应保留故障边界。
+此目录维护 Linux Plan 使用的 Git 查询和普通文件读取组件。三个原生产物的来源及校验方式见[构建说明](../BUILD.md#linux-辅件)。这些组件支持 Linux x86_64。Git 查询依赖 `/usr/bin/git`、glibc、`libseccomp.so.2` 及 Git 本身的动态库，文件读取使用 Linux `openat2`。其他平台及无法安装过滤器的环境应保留故障边界。
 
 接口为 `dsh-plan-sandbox ABSOLUTE_CWD status`、`status-short`、`diff`、`show-head` 或 `log COUNT`，COUNT 为 1–100。状态和差异查询范围为工作区及子模块提交指针，Git 索引串行读取。diff 与 show 使用固定参数，并关闭外部 diff、textconv、彩色输出及签名验证。标准输出和标准错误必须是由调用方创建的管道。二进制和 `dsh-plan-preload.so` 必须放在同一目录；调用方负责将工作目录绑定到已授权的会话工作区，并限制输出和墙钟时间。
 
