@@ -1,4 +1,4 @@
-import {stoppedPlanTranscript} from './stop-proof.mjs'
+import {agyWorkflow,stoppedPlanTranscript} from './stop-proof.mjs'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
@@ -223,6 +223,10 @@ export function createAgySource({
     },
     // An execution segment was created locally by the Host after its account
     // check. Recheck the official ACP listing and live CLI status before reuse.
+    async confirmWorkflow(target,event,empty) {
+      return target.nativeSessionId===event.nativeSessionId && target.cwd===event.executionRoot &&
+        await this.checkSegment(target) && await agyWorkflow(environment.HOME,target,event,empty)
+    },
     async confirmPlanExit(target,event,proof) {
       return event.nativeSessionId===target.nativeSessionId && event.executionRoot===target.cwd &&
         await stoppedPlanTranscript(environment.HOME,event,proof) && await this.checkSegment(target)

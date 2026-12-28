@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-history-catalog",
-  "version": "0.10.14",
+  "version": "0.10.16",
   "description": "Project history, native session import and independent project side conversations.",
   "type": "module",
   "main": "./src/host.mjs",

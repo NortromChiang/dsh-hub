@@ -256,6 +256,25 @@ export function openCrossStore(filename) {
         }
       })
     },
+    confirmWorkflow(original,proof) {
+      exclusive(()=>{
+        const {taskId:id,requestId}=original
+        const row=db.prepare("SELECT request,state,evidence FROM runs WHERE task=? AND role='main' ORDER BY rowid DESC LIMIT 1").get(id)
+        if(current(id)||transition(id)||original.epoch!==0||!original.localOnly||original.role!=='main'||
+          row?.request!==requestId||row.state!==(proof?'unknown':'completed')||row.evidence!==JSON.stringify(original)||
+          db.prepare("SELECT 1 FROM runs WHERE task=? AND request<>? AND state='unknown'").get(id,requestId))
+          throw Error('Workflow request changed')
+        if(!proof)return
+        const next={...original,phase:'completed',status:'completed',completedAt:original.lastObservedAt,
+          nativeOutcome:'completed',openTools:0,recovered:true,recoveryProof:proof,
+          recoveryReason:proof.read?'workflow-read-stopped':'workflow-native-completed'}
+        delete next.commandIds
+        delete next.openRead
+        const result=db.prepare("UPDATE runs SET state='completed',evidence=? WHERE request=? AND state='unknown' AND answer IS NULL")
+          .run(JSON.stringify(next),requestId)
+        if(result.changes!==1)throw Error('Stale workflow receipt')
+      })
+    },
     record(evidence, answer = null, ownerFinished = false) {
       exclusive(() => {
         const { taskId, epoch, role, nativeSessionId, status, requestId } = evidence

@@ -200,3 +200,5 @@ test('interrupted side with two open commands survives restart and waits for bot
   await f.write()
   await f.finish()
 })
+
+import './workflow-receipts.mjs'

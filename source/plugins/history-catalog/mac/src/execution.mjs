@@ -1,3 +1,4 @@
+import {readDigest} from './workflow-receipt.mjs'
 import {getterId} from './stop-proof.mjs'
 import { isCommandId } from './codex-commands.mjs'
 import { createHash } from 'node:crypto'
@@ -31,6 +32,7 @@ export function execution(event, {signal, expected, forbidden, persist, settle, 
   const tools = new Set()
   const commands = new Set()
   const discovery = new Set()
+  const reads = new Map()
   let closed=false, conflict=false, localFinish
   function save() {
     if (!closed) persist(event)
@@ -55,6 +57,8 @@ export function execution(event, {signal, expected, forbidden, persist, settle, 
     if (turn && event.nativeTurnId && turn!==event.nativeTurnId) {
       // An accepted steer may replace the native turn. Terminal evidence
       // from its predecessor is never proof of the successor's outcome.
+      reads.clear()
+      delete event.openRead
       delete event.nativeOutcome
       delete event.review
     }
@@ -105,6 +109,14 @@ export function execution(event, {signal, expected, forbidden, persist, settle, 
     else if (chunk.type==='accepted') return accepted(chunk.nativeSessionId,chunk.nativeTurnId)
     else if (chunk.type==='tool-event') {
       event.dispatched=true
+      if(event.adapterId==='codex'&&event.localOnly&&event.nativeTurnId&&chunk.callId){
+        if(['completed','failed'].includes(chunk.status))reads.delete(chunk.callId)
+        else if(['started','running'].includes(chunk.status)){
+          const hash=readDigest(chunk)
+          if(hash&&(!tools.has(chunk.callId)||reads.get(chunk.callId)===hash))reads.set(chunk.callId,hash)
+          else reads.delete(chunk.callId)
+        }
+      }
       if (chunk.callId && ['completed','failed'].includes(chunk.status)) tools.delete(chunk.callId)
       else if (['started','running'].includes(chunk.status)) tools.add(chunk.callId||null)
       event.openTools=tools.size
@@ -113,6 +125,8 @@ export function execution(event, {signal, expected, forbidden, persist, settle, 
         if(getter&&tools.has(getter))discovery.add(getter)
         if(!tools.has(chunk.callId))discovery.delete(chunk.callId)
         const only=tools.size===1&&tools.values().next().value
+        if(only&&reads.has(only))event.openRead={callId:only,commandHash:reads.get(only)}
+        else delete event.openRead
         if(only&&discovery.has(only))event.desktopGetter=only
         else delete event.desktopGetter
         // Keep only typed item IDs. Null prevents legacy reconstruction

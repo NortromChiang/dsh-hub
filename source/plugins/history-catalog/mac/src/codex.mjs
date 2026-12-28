@@ -1,4 +1,4 @@
-import {desktopAbort} from './stop-proof.mjs'
+import {codexWorkflow,desktopAbort} from './stop-proof.mjs'
 import { commandExits } from './codex-commands.mjs'
 import { candidateVersion, checkHistory } from './compatibility.mjs'
 import { execFile } from 'node:child_process'
@@ -140,6 +140,10 @@ export async function readCodexThreadCreator(codexHome, uid, row, evidence = fal
           scoped===true && text(userId) && text(workspaceId) && evidence.current?.userId===userId &&
           evidence.current.workspaceId===workspaceId
         ? { desktopAbort:await desktopAbort(canonical,info,row.id,evidence.turnId,evidence.desktop) } : {}),
+      ...(evidence?.workflow && canonical.endsWith('.jsonl') && header.payload.cwd===row.cwd &&
+          scoped===true && text(userId) && text(workspaceId) && evidence.current?.userId===userId &&
+          evidence.current.workspaceId===workspaceId
+        ? { workflow:await codexWorkflow(canonical,info,evidence.workflow) } : {}),
       ...(evidence?.commands && canonical.endsWith('.jsonl') && header.payload.cwd===row.cwd &&
           scoped===true && text(userId) && text(workspaceId) && evidence.current?.userId===userId &&
           evidence.current.workspaceId===workspaceId
@@ -321,7 +325,14 @@ export function createCodexSource({ rpc, hostId, storeId, readThreadCreator, pag
           if (!text(entry.confirmTurn) || turn?.id !== entry.confirmTurn) {
             return { mode: 'readonly', reason: 'codex-unconfirmed-turn' }
           }
-          let desktopAbort, lastExit
+          let desktopAbort, lastExit, workflow
+          if (entry.confirmWorkflow!==undefined) {
+            if (turn.status!=='completed') return {mode:'readonly',reason:'codex-unconfirmed-turn'}
+            const owner=await readThreadCreator(thread,{current,workflow:entry.confirmWorkflow})
+            if (owner?.workflow!==true || (await requireAccount()).accountScope!==current.accountScope)
+              return {mode:'readonly',reason:'codex-unconfirmed-turn'}
+            workflow=true
+          }
           if(entry.confirmDesktop!==undefined){
             if(turn.status!=='interrupted'||!text(entry.confirmDesktop))return {mode:'readonly',reason:'codex-unconfirmed-turn'}
             const owner=await readThreadCreator(thread,{current,turnId:turn.id,desktop:entry.confirmDesktop})
@@ -339,6 +350,7 @@ export function createCodexSource({ rpc, hostId, storeId, readThreadCreator, pag
             lastExit=owner.lastExit
           }
           return { mode: 'continue', confirmed: {
+            ...(workflow ? {workflow} : {}),
             ...(desktopAbort ? {desktopAbort} : {}), ...(lastExit ? {lastExit} : {}), id: turn.id, status: turn.status, completedAt: timestamp(turn.completedAt),
           } }
         }

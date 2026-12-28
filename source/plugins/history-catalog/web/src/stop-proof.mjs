@@ -181,3 +181,66 @@ export function closeInterruptedSchedule(path,rows,run){
     return matching.length
   }finally{db.close()}
 }
+
+// ACP does not expose a native turn ID. A previously completed receipt
+// additionally needs an idle owned thread and exactly one matching input
+// window. A cancelled, empty planner response proves no delivery.
+export async function agyWorkflow(home,target,run,empty){
+  if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(run.nativeSessionId))return false
+  const file=join(home,'.gemini','antigravity-cli','brain',run.nativeSessionId,'.system_generated','logs','transcript.jsonl')
+  const rows=await snapshot(file,null,32*1024*1024)
+  const index=rows?.findLastIndex(r=>r.type==='USER_INPUT')
+  if(!(index>=0)||rows[index].status!=='DONE')return false
+  const start=run.startedAt-1000,end=run.completedAt+1000,last=rows.at(-1)
+  if(rows.slice(0,index).some(r=>r.type==='USER_INPUT'&&!(Date.parse(r.created_at)<start)))return false
+  if(rows.slice(index).some(r=>!(Date.parse(r.created_at)>=start&&Date.parse(r.created_at)<=end)))return false
+  return last.type==='PLANNER_RESPONSE'&&!last.tool_calls?.length&&
+    (last.model===run.model||target.effortId&&last.model===run.model+'-'+target.effortId)&&
+    (last.status==='DONE'||last.status==='CANCELED'&&empty&&!last.content)
+}
+
+// The native last-turn anchor and the DSH stream are independent. A response
+// to the outer exec/wait is only structural pairing, never a process exit.
+export async function codexWorkflow(path,info,{event,view,effort}){
+  const rows=await snapshot(path,info,48*1024*1024,true)
+  const index=rows?.findLastIndex(r=>r.type==='event_msg'&&r.payload.type==='task_started')
+  if(!(index>=0))return false
+  const start=rows[index].payload,turn=event.nativeTurnId,thread=event.nativeSessionId
+  if(start.turn_id!==turn||start.root_turn_id!==turn||!Number.isSafeInteger(start.started_at)||
+     start.started_at*1000<event.startedAt-1000)return false
+  const pending=new Map(view.calls),seen=new Set(),outer=new Map()
+  let context=false,user=false,complete=false
+  for(const {type,payload:p} of rows.slice(index+1)){
+    if(p.turn_id&&p.turn_id!==turn||p.thread_id&&p.thread_id!==thread||p.root_turn_id&&p.root_turn_id!==turn)return false
+    if(type==='token_usage_record'||type==='event_msg'&&p.type==='token_count')continue
+    if(complete)return false
+    if(type==='world_state'||type==='event_msg'&&p.type==='thread_settings_applied')continue
+    if(type==='turn_context'){
+      if(context||p.turn_id!==turn||p.cwd!==event.executionRoot||p.model!==event.model||effort&&p.effort!==effort)return false
+      context=true
+    }else if(type==='response_item'){
+      if(['message','reasoning','additional_tools'].includes(p.type))continue
+      if(p.type==='custom_tool_call'&&p.name==='exec'||p.type==='function_call'&&p.name==='wait'){
+        if(!user||!p.call_id||outer.has(p.call_id))return false
+        outer.set(p.call_id,p.type+'_output')
+      }else if(p.type&&outer.get(p.call_id)===p.type)outer.set(p.call_id,null)
+      else return false
+    }else if(type==='event_msg'&&p.type==='item_completed'&&p.turn_id===turn&&p.thread_id===thread){
+      const item=p.item
+      if(item.type==='UserMessage'&&context&&!user){user=true;continue}
+      if(!user)return false
+      if(['AgentMessage','Reasoning','Plan'].includes(item.type))continue
+      const name=item.server+'.'+item.tool
+      if(item.type!=='McpToolCall'||!['dsh_plan_readonly.read_only_command','dsh_collaboration.dsh_collaborate'].includes(name)||
+        !item.id||seen.has(item.id)||!['completed','failed'].includes(item.status)||
+        pending.has(item.id)&&pending.get(item.id)!==name)return false
+      seen.add(item.id)
+      pending.delete(item.id)
+    }else if(type==='event_msg'&&p.type==='task_complete'&&user&&p.turn_id===turn&&p.root_turn_id===turn&&
+      p.started_at===start.started_at&&Number.isSafeInteger(p.completed_at)&&p.completed_at>=start.started_at&&
+      p.completed_at*1000<=event.lastObservedAt+1000&&p.last_agent_message?.trim()===view.answer)complete=true
+    else return false
+  }
+  if(event.openRead)pending.delete(event.openRead.callId)
+  return complete&&!pending.size&&[...outer.values()].every(value=>value===null)
+}

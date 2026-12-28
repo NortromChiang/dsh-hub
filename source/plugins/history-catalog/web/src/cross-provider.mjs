@@ -1,4 +1,5 @@
 import {desktopStopTracker,planExitTracker,closeInterruptedSchedule} from './stop-proof.mjs'
+import { workflowReconciler } from './workflow-receipt.mjs'
 import { isCommandId } from './codex-commands.mjs'
 import { executionRoot } from './worktree-access.mjs'
 import { execution, dispatchContext, phaseOf, publicReceipt, planDigest } from './execution.mjs'
@@ -837,6 +838,8 @@ export function createCrossProvider({ configured, importer, binding, persistence
 
   return {
     request, begin, ordinary, goalTarget, streamNative, recovery, afterStop,
+    reconcileWorkflow:workflowReconciler({authorize,targetFor,source,provider,getService,hasActivity,
+      store,persistence,live,waiting,switching}),
     canCompact:id=>!store.hasPending(id) && !live.has(id) && !switching.has(id) && !store.transition(id),
     planProof(id,plan,claim) {
       const project=projectFor(id)
