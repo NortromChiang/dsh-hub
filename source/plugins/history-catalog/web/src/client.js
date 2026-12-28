@@ -9,10 +9,11 @@ window.__ModuleLoader__.load({
     function sideAnswer(text) {
       return h(MarkdownText, { text, labels: markdownLabels, omitHtml: true })
     }
+    const uiFont = px => `var(--hub-ui-${px}, calc(var(--dsh-content-font-size, 14px) / 14 * ${px}))`
     const route = '/api/dsh-history-catalog'
     const loopbackHosts = new Set(['127.0.0.1', '::1', '[::1]'])
     const maxBatchSize = 25
-    const buttonStyle = { cursor: 'pointer', color: 'inherit', padding: '4px 8px', borderRadius: 5, border: '1px solid currentColor', background: 'none' }
+    const buttonStyle = { fontSize: uiFont(14), cursor: 'pointer', color: 'inherit', padding: '4px 8px', borderRadius: 5, border: '1px solid currentColor', background: 'none' }
     const rowStyle = { padding: '8px 0', borderBottom: '1px solid var(--dsw-alias-interactive-bg-hover, #bcbcbc)' }
     const textStyle = { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
     const dateFormat = new Intl.DateTimeFormat('zh-CN', {
@@ -320,6 +321,7 @@ window.__ModuleLoader__.load({
       return h('dialog', {
         ref: dialog, onClose: close, 'aria-labelledby': 'dsh-history-dialog-title',
         style: {
+          fontSize: uiFont(14), lineHeight: 1.5, overflowWrap: 'anywhere',
           width: 'min(680px, 92vw)', maxHeight: '85vh', boxSizing: 'border-box', padding: 20, borderRadius: 12,
           colorScheme: 'light dark', background: 'Canvas', color: 'CanvasText', border: '1px solid GrayText',
         },
@@ -329,7 +331,7 @@ window.__ModuleLoader__.load({
         button('关闭', () => dialog.current.close()),
       ),
       h('label', null, '工作区 ', h('select', {
-        value: projectId, onChange: (event) => selectProject(event.target.value),
+        style: { font: 'inherit', maxWidth: '100%' }, value: projectId, onChange: (event) => selectProject(event.target.value),
       }, projects.map((project) => h('option', { key: project.projectId, value: project.projectId }, project.title)))),
       h(Results, { key: projectId, projectId, importEnabled, openSession, refreshSessions, closeDialog: close }),
       )
@@ -416,43 +418,40 @@ window.__ModuleLoader__.load({
         --btw-line:color-mix(in srgb,currentColor 13%,transparent);
         --btw-accent:var(--dsw-alias-brand-default,#4878ee);
         width:100%; height:100%; min-height:0; min-width:0; display:flex; flex-direction:column;
-        box-sizing:border-box; font:inherit; color:inherit; font-size:14px; line-height:1.65;
+        box-sizing:border-box; font:inherit; color:inherit; font-size:${uiFont(14)}; line-height:1.65;
       }
       [data-dsh-btw] :is(button,textarea,select) { font:inherit; color:inherit; border:none; background:none; margin:0; }
       [data-dsh-btw] :is(button,select):enabled { cursor:pointer; }
       [data-dsh-btw] :is(button,select):disabled { opacity:.45; }
       [data-dsh-btw] header { display:flex; align-items:center; justify-content:space-between; padding:8px 16px; font-weight:600; }
-      [data-dsh-btw] header button { padding:0 6px; font-size:18px; }
+      [data-dsh-btw] header button { padding:0 6px; font-size:${uiFont(18)}; }
       [data-dsh-btw] [role=log] { flex:1; min-height:0; overflow:auto; padding:14px 18px; user-select:text; }
-      [data-dsh-btw] .btw-tools { display:flex; justify-content:flex-end; align-items:center; gap:9px; margin-bottom:14px; color:var(--btw-muted); font-size:12px; }
+      [data-dsh-btw] .btw-empty { color:var(--btw-muted); font-size:${uiFont(13)}; text-align:center; margin:28% auto 0; }
+      [data-dsh-btw] .btw-tools { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:9px; margin-bottom:14px; color:var(--btw-muted); font-size:${uiFont(12)}; }
       [data-dsh-btw] .btw-tools button { padding:3px 6px; border-radius:6px; }
       [data-dsh-btw] .btw-tools button:hover { background:var(--btw-line); color:var(--btw-accent); }
-      [data-dsh-btw] .btw-empty { color:var(--btw-muted); font-size:13px; text-align:center; margin:28% auto 0; }
-      [data-dsh-btw] .btw-tools { display:flex; justify-content:flex-end; align-items:center; gap:9px; margin-bottom:14px; color:var(--btw-muted); font-size:12px; }
-      [data-dsh-btw] .btw-tools button { padding:3px 6px; border-radius:6px; }
-      [data-dsh-btw] .btw-tools button:hover { background:var(--btw-line); color:var(--btw-accent); }
-      [data-dsh-btw] .btw-empty strong { display:block; font-size:17px; margin-bottom:6px; font-weight:500; }
+      [data-dsh-btw] .btw-empty strong { display:block; font-size:${uiFont(17)}; margin-bottom:6px; font-weight:500; }
       [data-dsh-btw] :is(.btw-user,.btw-reply,textarea) { font-size:var(--dsh-content-font-size,14px); }
       [data-dsh-btw] .btw-user, [data-dsh-btw] .btw-reply { overflow-wrap:anywhere; margin:0 0 16px; }
       [data-dsh-btw] .btw-reply { min-width:0; white-space:normal; }
       [data-dsh-btw] .btw-user { white-space:pre-wrap; }
       [data-dsh-btw] .btw-user { margin-left:auto; width:fit-content; max-width:88%; padding:8px 13px; border-radius:15px;
         background:color-mix(in srgb,var(--btw-accent) 10%,transparent); }
-      [data-dsh-btw] .btw-source { font-size:12px; color:var(--btw-muted); margin-bottom:4px; overflow-wrap:anywhere; }
-      [data-dsh-btw] footer { margin:0 12px 12px; }
+      [data-dsh-btw] .btw-source { font-size:${uiFont(12)}; color:var(--btw-muted); margin-bottom:4px; overflow-wrap:anywhere; }
+      [data-dsh-btw] footer { margin:0 12px 12px; overflow-wrap:anywhere; }
       [data-dsh-btw] form { border:1px solid var(--btw-line); padding:10px 11px 8px; border-radius:20px; box-shadow:0 3px 14px #0000000a; }
       [data-dsh-btw] form:focus-within { border-color:color-mix(in srgb,var(--btw-accent) 45%,transparent); }
       [data-dsh-btw] textarea { outline:none; resize:none; width:100%; display:block; padding:0 3px; box-sizing:border-box; }
       [data-dsh-btw] textarea::placeholder { color:var(--btw-muted); }
       [data-dsh-btw] .btw-bar { display:flex; gap:4px; align-items:center; margin-top:6px; }
-      [data-dsh-btw] select { min-width:0; max-width:36%; border-radius:8px; padding:3px; font-size:12px; text-overflow:ellipsis; }
+      [data-dsh-btw] select { min-width:0; max-width:36%; border-radius:8px; padding:3px; font-size:${uiFont(12)}; text-overflow:ellipsis; }
       [data-dsh-btw] [data-btw-target] { flex:1; max-width:none; }
       [data-dsh-btw] [data-btw-refresh] { display:flex; padding:5px; color:var(--btw-muted); border-radius:50%; }
       [data-dsh-btw] [data-btw-refresh]:hover { background:var(--btw-line); color:var(--btw-accent); }
       [data-dsh-btw] select:hover { background-color:var(--btw-line); }
       [data-dsh-btw] [data-btw-send] { display:grid; place-items:center; flex:none; border-radius:50%; width:31px; height:31px;
         background:var(--btw-accent); color:white; padding:0; }
-      [data-dsh-btw] [role=alert] { font-size:12px; margin:5px 0; color:inherit; overflow-wrap:anywhere; }
+      [data-dsh-btw] [role=alert] { font-size:${uiFont(12)}; margin:5px 0; color:inherit; overflow-wrap:anywhere; }
       [data-dsh-btw] [role=alert] button { color:var(--btw-accent); }
     `
 
@@ -466,11 +465,11 @@ window.__ModuleLoader__.load({
 const pickerCss = `
       [data-dsh-btw] form{position:relative;border-radius:17px;padding:10px}
       [data-dsh-btw] .btw-bar{flex-wrap:wrap;gap:3px;align-items:center}
-      [data-dsh-btw] .btw-pick{border-radius:8px;padding:4px 6px;font-size:12px;color:var(--btw-muted);max-width:100%;display:flex;align-items:center;gap:4px}
+      [data-dsh-btw] .btw-pick{border-radius:8px;padding:4px 6px;font-size:${uiFont(12)};color:var(--btw-muted);max-width:100%;display:flex;align-items:center;gap:4px}
       [data-dsh-btw] .btw-pick>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:17em}
       [data-dsh-btw] .btw-pick:enabled:hover,[data-dsh-btw] [aria-expanded=true]{background:var(--btw-line);color:inherit}
       [data-dsh-btw] .btw-menu{position:absolute;z-index:9;bottom:calc(100% + 6px);left:0;min-width:min(214px,100%);max-width:100%;box-sizing:border-box;max-height:min(48vh,360px);overflow:auto;padding:6px;border-radius:14px;background:var(--dsw-alias-background-default,Canvas);color:CanvasText;box-shadow:0 6px 30px #0003;border:1px solid var(--btw-line)}
-      [data-dsh-btw] .btw-menu button{display:flex;align-items:center;justify-content:space-between;padding:7px 9px;width:100%;gap:12px;text-align:left;border-radius:8px;font-size:13px}
+      [data-dsh-btw] .btw-menu button{display:flex;overflow-wrap:anywhere;align-items:center;justify-content:space-between;padding:7px 9px;width:100%;gap:12px;text-align:left;border-radius:8px;font-size:${uiFont(13)}}
       [data-dsh-btw] .btw-menu button:enabled:hover,[data-dsh-btw] [aria-checked=true]{background:var(--btw-line)}
       [data-dsh-btw] .btw-images{display:flex;flex-wrap:wrap;gap:8px;padding:5px}
       [data-dsh-btw] .btw-images button{position:relative;display:grid;place-items:center}
@@ -563,10 +562,10 @@ const pickerCss = `
     const taskStatusCss = `
       .hub-task-status{position:fixed;inset:0;margin:auto;width:min(660px,92vw);max-height:80vh;overflow:auto;box-sizing:border-box;color:CanvasText;
         background:Canvas;border:1px solid color-mix(in srgb,currentColor 14%,transparent);padding:16px 18px;border-radius:18px;
-        box-shadow:0 12px 50px #0003;font:inherit;font-size:14px;line-height:1.6;overflow-wrap:anywhere;user-select:text}
+        box-shadow:0 12px 50px #0003;font:inherit;font-size:${uiFont(14)};line-height:1.6;overflow-wrap:anywhere;user-select:text}
       .hub-task-status::backdrop{background:#0004}
       .hub-task-status .task-status-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0}
-      .hub-task-status p{margin:8px 0}.hub-task-status small{opacity:.75;font-size:12px}
+      .hub-task-status p{margin:8px 0}.hub-task-status small{opacity:.75;font-size:${uiFont(12)}}
       .hub-task-status button{font:inherit;color:inherit;background:color-mix(in srgb,currentColor 8%,transparent);
         border:0;border-radius:8px;padding:5px 9px;cursor:pointer;max-width:100%}
       .hub-task-status button:disabled{opacity:.5;cursor:default}
@@ -609,7 +608,7 @@ const pickerCss = `
       if(!row||row.state==='empty'||(row.state==='accepted'&&!shown))return null
       const resend=row.first&&['prepared','rejected'].includes(row.state)
       return h(Fragment,null,
-        h('button',{type:'button',style:{color:'light-dark(#92400e,#fbc587)',fontSize:12,cursor:'pointer'},
+        h('button',{type:'button',style:{color:'light-dark(#92400e,#fbc587)',fontSize:uiFont(12),cursor:'pointer'},
           onClick:()=>show(true)},resend?'未发送':'核对发送'),
         shown&&h('dialog',{ref,className:'hub-submission',onClose:()=>show(false)},
           h('h3',null,row.first?'首次续聊':'发送记录'),
@@ -730,7 +729,7 @@ const pickerCss = `
       const phase=taskPhases[info?.mainPhase]
       const active=info?.approvals?'待审批':info?.questions?'等你回复':phase||(info?.running?'宿主运行中':'暂无原生执行凭据')
       return h(Fragment,null,h('button',{type:'button','aria-label':'任务状态',title:'查看派发、队列、执行与通知',
-        style:{background:'none',border:0,color:'inherit',font:'inherit',fontSize:12,padding:'4px',cursor:'pointer'},
+        style:{background:'none',border:0,color:'inherit',font:'inherit',fontSize:uiFont(12),padding:'4px',cursor:'pointer'},
         onClick:()=>show('status')},'状态'),open&&h('dialog',{className:'hub-task-status',ref:modal,'aria-label':'任务状态详情',
         onCancel:()=>show(null),onKeyDown:e=>e.stopPropagation()},h('style',null,taskStatusCss),
         h('div',{className:'task-status-row'},h('strong',{style:{flex:1}},'任务状态'),button('刷新',()=>load(),busy),button('关闭',()=>show(null))),
@@ -1205,7 +1204,7 @@ const pickerCss = `
                   h('button',{type:'button',disabled:loading,onClick:resolveSide},'我已核对，释放侧聊')):
                   h('button',{type:'button',disabled:loading,onClick:()=>confirm(waiting.requestId)},'处理未确认请求')),
             h('button',{type:'button',disabled:loading,onClick:load},'刷新')),
-          !loading&&chosen&&h('div',{style:{fontSize:12,marginBottom:6}},
+          !loading&&chosen&&h('div',{style:{fontSize:uiFont(12),marginBottom:6}},
             h('div',{'data-btw-selection':'',style:{marginBottom:3}},
               desk.dirty?'待保存':desk.preferences?'本任务侧聊设置':bound.current?'沿用主任务':'原会话订阅默认',
               ' · ',chosen.title,' · ',effort||'默认',
@@ -1606,11 +1605,11 @@ function shellFor(ctx,id){
         scope.effect(()=>{
           const style=document.createElement('style')
           style.textContent=`
-            .hub-source{color:color-mix(in srgb,currentColor 70%,transparent);font-size:13px;margin:5px 0}.hub-source summary{cursor:pointer}.hub-submission{color:inherit;background:Canvas;max-width:min(520px,85vw);margin:auto;padding:20px;border:1px solid #8884;border-radius:16px}
-            .hub-submission footer{display:flex;justify-content:flex-end;gap:12px;margin-top:16px}
-            .hub-submission button{padding:6px 10px;cursor:pointer;background:#8882;border-radius:10px}
-            .hub-plan,.hub-modes{--hub-rule:color-mix(in srgb,currentColor 13%,transparent);font-size:13px;border:1px solid var(--hub-rule);border-radius:16px;padding:12px 14px;margin:9px 0;line-height:1.6}
-            .hub-plan header,.hub-choice{display:flex;align-items:center;gap:10px}
+            .hub-source{color:color-mix(in srgb,currentColor 70%,transparent);font-size:${uiFont(13)};margin:5px 0}.hub-source summary{cursor:pointer}.hub-submission{font-size:${uiFont(14)};line-height:1.6;overflow-wrap:anywhere;color:inherit;background:Canvas;max-width:min(520px,85vw);margin:auto;padding:20px;border:1px solid #8884;border-radius:16px}
+            .hub-submission footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:12px;margin-top:16px}
+            .hub-submission button{font:inherit;padding:6px 10px;cursor:pointer;background:#8882;border-radius:10px}
+            .hub-plan,.hub-modes{--hub-rule:color-mix(in srgb,currentColor 13%,transparent);font-size:${uiFont(13)};border:1px solid var(--hub-rule);border-radius:16px;padding:12px 14px;margin:9px 0;line-height:1.6}
+            .hub-plan header,.hub-choice{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
             .hub-plan small{opacity:.62;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
             .hub-plan button,.hub-modes button{background:none;color:inherit;cursor:pointer;border:none;font:inherit;padding:6px 10px;border-radius:9px}
             .hub-plan button:hover,.hub-modes button:hover,.hub-modes [aria-selected=true]{background:var(--hub-rule)}
@@ -1618,8 +1617,8 @@ function shellFor(ctx,id){
             .hub-plan .hub-choice{border-top:1px solid var(--hub-rule);padding-top:10px}
             .hub-plan .hub-run{background:#2467dc;color:white}.hub-plan .hub-run:hover{background:#1955bf}
             .hub-plan textarea{background:transparent;color:inherit;font:inherit;width:100%;box-sizing:border-box;border-radius:10px;padding:9px;margin-top:10px;border:1px solid var(--hub-rule)}
-            .hub-modes{position:absolute;bottom:100%;left:0;background:Canvas;color:CanvasText;max-height:45vh;overflow:auto;padding:5px;min-width:min(320px,95%);box-shadow:0 7px 25px #0002;z-index:102;pointer-events:auto}
-            .hub-modes button{display:flex;width:100%;gap:15px;text-align:left}.hub-modes span{opacity:.63}
+            .hub-modes{position:absolute;bottom:100%;left:0;background:Canvas;color:CanvasText;max-height:45vh;overflow:auto;padding:5px;min-width:min(320px,95%);box-sizing:border-box;max-width:100%;box-shadow:0 7px 25px #0002;z-index:102;pointer-events:auto}
+            .hub-modes button{display:flex;overflow-wrap:anywhere;width:100%;gap:15px;text-align:left}.hub-modes span{opacity:.63}
           `
           document.head.append(style)
           return ()=>{style.remove();waitingPlans.clear()}
