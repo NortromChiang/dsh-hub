@@ -79,14 +79,14 @@ window.__ModuleLoader__.load({
         --btw-line:color-mix(in srgb,currentColor 13%,transparent);
         --btw-accent:var(--dsw-alias-brand-default,#4878ee);
         width:100%; height:100%; min-height:0; min-width:0; display:flex; flex-direction:column;
-        box-sizing:border-box; font:inherit; color:inherit; font-size:${uiFont(14)}; line-height:1.65;
+        box-sizing:border-box; overflow:auto; font:inherit; color:inherit; font-size:${uiFont(14)}; line-height:1.65;
       }
       [data-dsh-btw] :is(button,textarea,select) { font:inherit; color:inherit; border:none; background:none; margin:0; }
       [data-dsh-btw] :is(button,select):enabled { cursor:pointer; }
       [data-dsh-btw] :is(button,select):disabled { opacity:.45; }
       [data-dsh-btw] header { display:flex; align-items:center; justify-content:space-between; padding:8px 16px; font-weight:600; }
       [data-dsh-btw] header button { padding:0 6px; font-size:${uiFont(18)}; }
-      [data-dsh-btw] [role=log] { flex:1; min-height:0; overflow:auto; padding:14px 18px; user-select:text; }
+      [data-dsh-btw] [role=log] { flex:1; min-height:min(30%,6em); box-sizing:border-box; overflow:auto; padding:14px 18px; user-select:text; }
       [data-dsh-btw] .btw-empty { color:var(--btw-muted); font-size:${uiFont(13)}; text-align:center; margin:28% auto 0; }
       [data-dsh-btw] .btw-tools { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:9px; margin-bottom:14px; color:var(--btw-muted); font-size:${uiFont(12)}; }
       [data-dsh-btw] .btw-tools button { padding:3px 6px; border-radius:6px; }

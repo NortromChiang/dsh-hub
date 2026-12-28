@@ -44,6 +44,11 @@ for (const role of ['mac', 'web']) test(role + ' side chat and Plan controls fol
     assert.ok(await page.locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth + 1), selector)
   }
   await page.locator('[data-btw-draft]').fill('草稿')
+  await page.setViewportSize({ width: 320, height: 440 })
+  assert.ok(await page.locator('[role=log]').evaluate(el => el.clientHeight >= 120))
+  await page.locator('[data-btw-send]').scrollIntoViewIfNeeded()
+  assert.ok(await page.locator('[data-btw-send]').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight))
+  await page.setViewportSize({ width: 350, height: 760 })
   await page.addStyleTag({ content: 'body { --hub-ui-12: 15px }' })
   assert.equal(await page.locator('[data-btw-target]').evaluate(el => getComputedStyle(el).fontSize), '15px')
   assert.equal(await page.locator('[data-btw-draft]').inputValue(), '草稿')
