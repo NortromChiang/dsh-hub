@@ -11,7 +11,7 @@ const script = (names, tail) => '(() => {const require = () => ({});\n' +
 test('project list and popups keep their hierarchy without clipping two-line titles', browserOptions, async t => {
   const page = await panelPage(t,{width:260,react:false})
   await page.addScriptTag({content:script(['menu','common','view','sidebar'],`
-    installTypography({effect(fn){window.dispose=fn()}})
+    installTypography({slots:{inject(){}},effect(fn){window.dispose=fn()}})
     const sheet=document.createElement('style')
     sheet.textContent=css+quotaCss+finderCss+editStyle
     document.head.append(sheet)
@@ -72,4 +72,32 @@ test('paired guest tracks mounted and restored settings without changing its own
   })
   assert.equal(values.pop(),'16px')
   for(const value of values) assert.ok(Math.abs(value-16*13/14)<.01)
+})
+
+test('native shell adapts without re-scaling conversation, Markdown, terminal or editor content', browserOptions, async t=>{
+  const page=await panelPage(t,{react:false})
+  await page.locator('main').evaluate(el=>el.innerHTML=`
+    <div data-shortcut-modal="settings">
+      <button class="a9_navCell xx_active">通用</button><div class="w3_desc">字体说明</div>
+    </div>
+    <div data-composer-card><button class="b1_trigger">权限</button><textarea>正文</textarea></div>
+    <div data-menu-material role="menu"><button role="menuitem">打开</button></div>
+    <div data-files-row>读取中</div><div data-testid="task-manager-page"><h1>任务</h1></div>
+    <div data-chat-flow><span class="x_desc">Markdown</span><code>code</code></div><pre>terminal</pre>`)
+  await page.addStyleTag({content:`
+    .a9_navCell{font-size:14px;height:40px;padding:9px 0}
+    .w3_desc{font-size:12px}
+    body{--dsh-code-font-size:11px;--dsh-terminal-font-size:15px}
+    textarea,.x_desc{font-size:var(--dsh-content-font-size,14px)}
+    code{font-size:var(--dsh-code-font-size)}pre{font-size:var(--dsh-terminal-font-size)}`})
+  await page.addScriptTag({content:script(['common'],`
+    installTypography({slots:{inject(){}},effect(fn){window.dispose=fn()}})
+  `)})
+  await checkSizes(page,{'.a9_navCell':14,'.w3_desc':12,'.b1_trigger':13,'[role=menuitem]':13,
+    '[data-files-row]':12,h1:20,textarea:14,'.x_desc':14})
+  await page.evaluate(()=>document.body.style.setProperty('--dsh-content-font-size','22px'))
+  assert.deepEqual(await page.evaluate(()=>['code','pre'].map(q=>getComputedStyle(document.querySelector(q)).fontSize)),['11px','15px'])
+  assert.ok(await page.locator('.a9_navCell').evaluate(el=>el.scrollHeight<=el.clientHeight))
+  await page.evaluate(()=>window.dispose())
+  assert.equal(await page.locator('.a9_navCell').evaluate(el=>getComputedStyle(el).fontSize),'14px')
 })

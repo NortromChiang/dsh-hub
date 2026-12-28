@@ -5,11 +5,80 @@
     const hubTypeCss='body{'+hubTypeScale.map(px=>
       '--hub-ui-'+String(px).replace('.','-')+':calc(var(--dsh-content-font-size,14px) / 14 * '+px+')'
     ).join(';')+'}'
+    // Target Host UI only. CSS Modules have different generated prefixes on Mac
+    // and Web, but the local class names and semantic ancestors are the same.
+    // Never change the global Markdown, code, editor or terminal font variables.
+    function nativeTypography(){
+      const local=name=>':is([class$="_'+name+'"],[class*="_'+name+' "])'
+      const font=(px,leading=1.5)=>'font-size:var(--hub-ui-'+px+');line-height:'+leading
+      const rules=[]
+      function group(scope,px,names,extra=''){
+        const selector=names.split(' ').map(name=>scope+' '+local(name)).join(',')
+        rules.push(selector+'{'+font(px)+';'+extra+'}')
+      }
+      const settings='[data-shortcut-modal="settings"]'
+      const tasks='[data-testid="task-manager-page"]'
+      const menu='[data-menu-material]'
+      const sidebar=local('root')+':has(> div [data-sidebar-toggle])'
+      group(settings,14,'title value unit name linkButton signedOutTitle')
+      group(settings,14,'navCell','min-height:40px;height:auto')
+      group(settings,16,'navTitle')
+      group(settings,13,'groupTitle label accountInfo')
+      group(settings,12,'desc description hint help error invalid signedOutDescription')
+      group(sidebar,14,'newSession panelRow')
+      group(sidebar,12,'panelTrailing')
+      group('[data-composer-card]',13,'trigger chip select','min-height:28px;height:auto')
+      group('[data-composer-card]',12,'notice retry')
+      group('[data-model-menu]',13,'cell modelName')
+      group('[data-model-menu]',12,'status empty')
+      group(menu,11,'label heading shortcutKeys')
+      group(menu,13,'searchStatus')
+      group('[data-plan-card]',13,'cardTitle')
+      group('[data-plan-card]',12,'cardOpen')
+      group('[data-plan-preview]',14,'message')
+      group(tasks,20,'readonlyName')
+      group(tasks,14,'editorField empty ruleLabel ruleValue delivery deliveryTime')
+      group(tasks,13,'headerAction rowSummary metadata nextRun detailTab savedPrompt confirmPrompt recommendationsHeading recommendationDescription recommendationWhen')
+      group(tasks,12,'notice retentionEnd saveNotice saveFailure detailNotice')
+      group('[data-activity-row]',13,'text')
+      group('[data-activity-row]',12,'time')
+      group('[data-session-panel-details]',12,'line status facts')
+      return rules.join('\n')+`
+        ${settings} h2${local('title')}{${font(18)}}
+        ${settings} ${local('navLabel')}{white-space:normal;overflow-wrap:anywhere}
+        ${settings} ${local('stepper')}{min-height:36px;height:auto}
+        ${settings} :is(input,select,textarea):not([type=checkbox],[type=radio],[type=range]){${font(14)}}
+        ${settings} button${local('button')},${tasks} button${local('button')}{${font(14)};height:auto;min-height:2em}
+        ${settings} button${local('sm')},${tasks} button${local('sm')}{${font(12)}}
+        ${sidebar} ${local('newSession')}{height:auto;min-height:38px}
+        [data-slot="sidebar.settings"] ${local('trigger')}{${font(14)}}
+        [data-conversation-tabs] ${local('tab')}{${font(13)}}
+        [data-window-drag] ${local('crumb')}{${font(14)}}
+        [data-session-panel-row]{${font(13)}}
+        [data-session-panel-row] [data-row-part="detail"]{${font(12)}}
+        [data-files-row],[data-files-search-status],[data-files-search-hint]{${font(12)}}
+        [data-files-search-settings] ${local('settingsDescription')}{${font(12)}}
+        ${menu}:is([role=menu],[data-menu-popup]){--dsh-menu-row-height:max(34px,calc(var(--hub-ui-13) * 1.5 + 12px))}
+        ${menu} [role=menuitem],${menu} [role=menuitemradio]{${font(13)}}
+        ${menu}${local('compactList')} [role=menuitem],[data-menu-group-heading]{${font(11)}}
+        ${menu} input[role=searchbox],[data-model-menu] input{${font(12)}}
+        ${tasks}{${font(14,1.6)}}
+        ${tasks} h1{${font(20,1.4)}}
+        ${tasks} :is(input,select,textarea){${font(14)}}
+        ${tasks} :is(${local('headerAction')},${local('detailTab')}){height:auto;min-height:32px}
+        [role=tooltip]${local('bubble')}{${font(13)}}
+        [role=dialog][data-shortcut-modal] h2${local('title')}:not(${settings} h2){${font(16)}}
+      `
+    }
     function installTypography(ctx){
+      const name='settings.general.item'
+      ctx.slots.inject(name,()=>ctx.slots.register({name,id:'hub-typography',order:12,inject:()=>({})},
+        ()=>h('div',{style:{fontSize:'var(--hub-ui-12,12px)',lineHeight:1.5,paddingBlock:8,opacity:.75}},
+          'DSH Hub 的项目列表、菜单和面板跟随会话字号。代码和终端可单独调整。')))
       ctx.effect(()=>{
         const sheet=document.createElement('style')
         sheet.dataset.hubTypography=''
-        sheet.textContent=hubTypeCss
+        sheet.textContent=hubTypeCss+nativeTypography()
         document.head.append(sheet)
         return ()=>sheet.remove()
       },'desktop and guest typography')
