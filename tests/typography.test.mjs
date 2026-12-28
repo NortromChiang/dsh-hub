@@ -80,13 +80,35 @@ test('native shell adapts without re-scaling conversation, Markdown, terminal or
     <div data-shortcut-modal="settings">
       <button class="a9_navCell xx_active">通用</button><div class="w3_desc">字体说明</div>
     </div>
+    <div class="shell_root"><div><button data-sidebar-toggle></button></div>
+      <span class="nav_sectionLabel nav_wide">工作区</span>
+      <div role="treeitem" class="web_sessionRow web_selected">
+        <span class="scroll_text web_title"><span class="scroll_travel">隔离验收</span></span>
+        <span class="web_time web_timestamp">5分钟</span>
+      </div>
+    </div>
+    <div class="root_composerHero">
+      <div class="hero_headline"><span class="hero_previewBadge">预览版</span></div>
+      <div class="root_heroWorkspaceRow">
+        <button class="a_workspace"><span class="a_workspaceLabel">工作区</span></button>
+        <button class="b_seat"><span class="b_seatLabel">标准模式</span></button>
+      </div>
+    </div>
+    <button role="option" id="dsh-slash-option-inline-0" class="cmd_item">
+      <span class="cmd_itemName">计划</span><span class="cmd_itemAlias">plan</span>
+      <span class="cmd_itemDescription">进入计划模式</span>
+    </button>
     <div data-composer-card><button class="b1_trigger">权限</button><textarea>正文</textarea></div>
     <div data-menu-material role="menu"><button role="menuitem">打开</button></div>
     <div data-files-row>读取中</div><div data-testid="task-manager-page"><h1>任务</h1></div>
     <div data-chat-flow><span class="x_desc">Markdown</span><code>code</code></div><pre>terminal</pre>`)
   await page.addStyleTag({content:`
     .a9_navCell{font-size:14px;height:40px;padding:9px 0}
-    .w3_desc{font-size:12px}
+    .w3_desc,.cmd_itemAlias,.cmd_itemDescription,.hero_previewBadge{font-size:12px}
+    .nav_sectionLabel,.web_title{font-size:14px}
+    .web_time{font-size:10px}
+    .cmd_item,.a_workspace,.b_seat{font-size:13px;height:28px}
+    .web_sessionRow{height:32px}
     body{--dsh-code-font-size:11px;--dsh-terminal-font-size:15px}
     textarea,.x_desc{font-size:var(--dsh-content-font-size,14px)}
     code{font-size:var(--dsh-code-font-size)}pre{font-size:var(--dsh-terminal-font-size)}`})
@@ -94,10 +116,14 @@ test('native shell adapts without re-scaling conversation, Markdown, terminal or
     installTypography({slots:{inject(){}},effect(fn){window.dispose=fn()}})
   `)})
   await checkSizes(page,{'.a9_navCell':14,'.w3_desc':12,'.b1_trigger':13,'[role=menuitem]':13,
+    '.nav_sectionLabel':14,'.scroll_travel':14,'.web_time':10,
+    '.a_workspaceLabel':13,'.b_seatLabel':13,'.hero_previewBadge':12,
+    '.cmd_itemName':13,'.cmd_itemAlias':12,'.cmd_itemDescription':12,
     '[data-files-row]':12,h1:20,textarea:14,'.x_desc':14})
   await page.evaluate(()=>document.body.style.setProperty('--dsh-content-font-size','22px'))
   assert.deepEqual(await page.evaluate(()=>['code','pre'].map(q=>getComputedStyle(document.querySelector(q)).fontSize)),['11px','15px'])
-  assert.ok(await page.locator('.a9_navCell').evaluate(el=>el.scrollHeight<=el.clientHeight))
+  for(const selector of ['.a9_navCell','.web_sessionRow','.a_workspace','.b_seat','.cmd_item'])
+    assert.ok(await page.locator(selector).evaluate(el=>el.scrollHeight<=el.clientHeight),selector)
   await page.evaluate(()=>window.dispose())
   assert.equal(await page.locator('.a9_navCell').evaluate(el=>getComputedStyle(el).fontSize),'14px')
 })

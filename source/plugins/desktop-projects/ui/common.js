@@ -26,7 +26,19 @@
       group(settings,13,'groupTitle label accountInfo')
       group(settings,12,'desc description hint help error invalid signedOutDescription')
       group(sidebar,14,'newSession panelRow')
-      group(sidebar,12,'panelTrailing')
+      group(sidebar,12,'panelTrailing key')
+      // The standalone Web workspace tree and the empty-session hero live
+      // outside both the custom project tree and the composer card.
+      group(sidebar,14,'sectionLabel')
+      group(sidebar,14,'sessionRow projectRow','height:auto;min-height:32px')
+      group(sidebar+' [role=treeitem]',14,'title')
+      group(sidebar+' [role=treeitem]',10,'timestamp')
+      const hero=local('composerHero')
+      group(hero,13,'workspace seat','height:auto;min-height:28px')
+      group(hero,12,'previewBadge')
+      const option='[role=option][id^="dsh-slash-option-"]'
+      rules.push(option+'{'+font(13)+';height:auto;min-height:34px}')
+      group(option,12,'itemAlias itemDescription')
       group('[data-composer-card]',13,'trigger chip select','min-height:28px;height:auto')
       group('[data-composer-card]',12,'notice retry')
       group('[data-model-menu]',13,'cell modelName')
