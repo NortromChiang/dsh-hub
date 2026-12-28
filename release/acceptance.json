@@ -3,7 +3,10 @@
     "2026-12-28"
   ],
   "host": "0.4.0-rc.1",
-  "limitations": [],
+  "limitations": [
+    "The desktop owner view lacked a workflow button. The workspace subscription lost its controller receiver. The initial browser fixture did not model this dependency.",
+    "No production model messages were sent."
+  ],
   "linux": {
     "r1": {
       "cli": {
@@ -143,9 +146,54 @@
   "runtimeLockSha256": "74d465e427d2ba72120585ac3a705057350019bbd29fa21af898a035ffaa48a6",
   "runtimeSha256": "2af469252ddb5b2ec4b394ecb77233a7037d64355fe815da8110ca129462ddd2",
   "sourceCommit": "6fbf65fd4fd362fe234ca0bdec8189c07b139be5",
-  "status": "pending-activation",
+  "status": "superseded-ui-defect",
+  "tests": {
+    "hub": {
+      "nodePass": [
+        48,
+        330,
+        9,
+        9,
+        64
+      ],
+      "pythonPass": [
+        58,
+        14,
+        9
+      ]
+    },
+    "runtime": {
+      "linuxRuntime": {
+        "cancelled": 0,
+        "fail": 0,
+        "pass": 374,
+        "skipped": 1,
+        "tests": 375,
+        "todo": 0
+      },
+      "macRuntime": {
+        "cancelled": 0,
+        "fail": 0,
+        "pass": 46,
+        "skipped": 0,
+        "tests": 46,
+        "todo": 0
+      },
+      "ordinaryGoal": {
+        "cancelled": 0,
+        "fail": 0,
+        "pass": 43,
+        "skipped": 0,
+        "tests": 43,
+        "todo": 0
+      }
+    }
+  },
   "validation": {
+    "activeProfiles": 7,
     "archivesMatchedAcrossBuilds": 8,
-    "baseline": "70c539e502894a4f84723a299815373c464718043fe841a2876f4c805bdb20dc"
+    "baseline": "70c539e502894a4f84723a299815373c464718043fe841a2876f4c805bdb20dc",
+    "blockedWorkflowPreserved": true,
+    "desktopOwnerIndicator": false
   }
 }
