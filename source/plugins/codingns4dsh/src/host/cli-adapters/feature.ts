@@ -30,6 +30,7 @@ import { AntigravityDriver } from './antigravity-driver.js'
 import { AntigravitySubscriptionService } from './antigravity-subscription.js'
 import { DoubaoAppDriver } from './doubao-driver.js'
 import { CodingNsCliAdapterRegistry } from './registry.js'
+import { subscriptionRoute } from './subscription-launch.js'
 import { createSubscriptionModelCatalog } from './subscription-model-catalog.js'
 import { CliManagementService } from './management.js'
 import { CliUpdateCheckService, type CliUpdateCheckOptions } from './update-check.js'
@@ -284,7 +285,8 @@ export function createCliAdaptersFeature(options: {
         magpieCommand: () => magpieCommand,
         onPlanTypeObserved: planType => antigravitySubscription.observePlanType(planType),
       })
-      const registry = options.registry ?? new CodingNsCliAdapterRegistry(subscriptionOnly ? [codex, antigravity] : [
+      const subscriptionsAvailable = [codex, antigravity].filter(driver => subscriptionRoute(driver.descriptor.id) !== 'disabled')
+      const registry = options.registry ?? new CodingNsCliAdapterRegistry(subscriptionOnly ? subscriptionsAvailable : [
         new CommandCodeDriver({ enableAcp: true }),
         new ClaudeCodeDriver(),
         new KimiCliDriver(),
@@ -844,7 +846,8 @@ export function createCliAdaptersFeature(options: {
               }
             }
             requestSignal.throwIfAborted()
-            const providerUsage = await subscriptions.read(subscription.adapterId, subscription.providerId, subscription.modelId)
+            const providerUsage = subscriptionOnly && subscriptionRoute(subscription.adapterId) === 'disabled'
+              ? null : await subscriptions.read(subscription.adapterId, subscription.providerId, subscription.modelId)
             return { providerUsage, magpie: null }
           }
           case 'subscription/reset': {

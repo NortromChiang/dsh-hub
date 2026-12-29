@@ -1,6 +1,7 @@
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import type { CodingNsCliDetection } from '../../shared/contracts/cli-adapter.js'
 import { commandEnvironment, resolveCommandPath, resolvePosixCommandPath, runAsyncCommand, WINDOWS } from './process-utils.js'
+import { directEnvironment, subscriptionRoute } from './subscription-launch.js'
 import { missingOverrideDiagnostic, readAdapterInstallLocationOverride, resolveOverrideBinaries } from './install-location-override.js'
 
 export interface RpcBinaryOptions {
@@ -31,6 +32,8 @@ export function failedDetection(reason: NonNullable<CodingNsCliDetection['detect
 
 /** 所有命令型适配器共用探测与兜底规则；一个别名失败不会掩盖后续可用入口。 */
 export async function detectBinary(options: RpcBinaryOptions): Promise<CodingNsCliDetection> {
+  const route = subscriptionRoute(options.adapterId)
+  if (route === 'disabled') return { ...absent }
   const run = options.spawnSync ?? spawnSync
   const parseVersion = options.parseVersion ?? ((output: string) => output.match(/\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?/u)?.[0] ?? null)
   const override = options.adapterId === undefined
@@ -70,7 +73,7 @@ export async function detectBinary(options: RpcBinaryOptions): Promise<CodingNsC
       // Retain the executable that actually supplied this version, even if a later login shell changes PATH.
       if (run === spawnSync && !WINDOWS) command = await resolvePosixCommandPath(command, environment.PATH ?? '') ?? command
       result = await runAsyncCommand(run, command, options.versionArgs ?? ['--version'], {
-        timeout: options.timeout ?? 3_000, shell: WINDOWS, env: environment,
+        timeout: options.timeout ?? 3_000, shell: WINDOWS, env: route === 'direct' ? directEnvironment(environment) : environment,
       })
     } catch (error) {
       result = { status: null, stdout: '', stderr: '', error: error as Error } as SpawnSyncReturns<string>

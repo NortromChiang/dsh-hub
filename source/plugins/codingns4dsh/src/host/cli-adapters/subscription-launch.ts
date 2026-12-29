@@ -21,8 +21,21 @@ function withoutRouteOverrides(environment: NodeJS.ProcessEnv, routeKeys: Readon
 
 const PROXY_ENV = new Set(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'])
 
+export function subscriptionRoute(adapterId?: string): string | undefined {
+  if (adapterId === 'codex') return process.env.CODINGNS_CODEX_PROXY?.trim()
+  if (adapterId === 'antigravity') return process.env.CODINGNS_ANTIGRAVITY_PROXY?.trim()
+  return undefined
+}
+
+export function directEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return withoutRouteOverrides(environment, PROXY_ENV)
+}
+
 function subscriptionProxy(environment: NodeJS.ProcessEnv, key: string): NodeJS.ProcessEnv {
-  const value = environment[key]?.trim()
+  // A turn may supply additional environment values. It cannot override the host's route.
+  const value = process.env[key]?.trim() || environment[key]?.trim()
+  if (value === 'disabled') throw new Error(`${key} is disabled by this host`)
+  if (value === 'direct') return directEnvironment(environment)
   if (!value) return environment
   const url = URL.parse(value)
   if (url === null || url.protocol !== 'http:' || url.username || url.password
