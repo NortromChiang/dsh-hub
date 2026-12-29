@@ -4,9 +4,19 @@
 
 **支持边界**　当前只验证 Apple silicon、macOS 27.0.1（26A434）、DSH 0.4.0-rc.1。其他 macOS 版本和架构未验证。Linux 是受管的 Web 执行端。工具版本见 [requirements/toolchain.json](requirements/toolchain.json)。
 
-启动时自动登录六个已登记远端，并行同步工作区与会话列表。无需先展开项目。正文在点选后读取，后台同步不会新建会话或清除未读标记。
+启动时自动登录已登记的远端，并行同步工作区与会话列表。无需先展开项目。正文在点选后读取，后台同步不会新建会话或清除未读标记。
 
 [六端启动与首点实测](docs/verification/desktop-1.9.1.md) · [0.4.0-rc.1 发布说明](release/notes/dsh-0.4.0-rc.1.md) · [升级时的原始验收](docs/verification/dsh-0.4.0-rc.1.md)
+
+## 接入自己的项目
+
+`develop` 源码支持纯本地、纯远端和混合配置。一个 Linux Web Host 可以登记多个项目。项目数量按私有配置读取。Codex 和 AGY 可以分别停用、直连或使用回环代理。
+
+- 只使用本机时，从[单项目示例](config/local.example.toml)开始，不需要 SSH 或订阅代理。
+- 连接已有远端时，参考[同一主机多个项目](config/projects.example.toml)。先核对工作区 UUID 和真实路径。
+- 按[配置指南](docs/project-registration.md)生成供核对的私有配置。现有 v1 登记可以继续使用。图形化管理和新主机自动部署见[后续设计](docs/design/project-registry.md)。
+
+当前提供源码和离线构建步骤。下表的版本与原验收记录保持对应。本阶段没有发布新的安装包。
 
 ## 调整字号
 
@@ -58,10 +68,10 @@ node --test source/plugins/workflows/tests/atlas-gate.test.mjs
 
 ## 本机连接与发布
 
-公开源码在仓库上一级的 `_tmp/dsh-runtime/` 下查找 `node/bin/node`、`agy/bin/agy` 和 `tools/bin/`。桌面插件从私有目录配置的 `sources` 读取 `codex`、`agy` 各自唯一的 HTTP 回环代理。两个地址必须不同，缺失或冲突时会拒绝使用通用代理。准备升级旧安装时，请先核对工具位置和私有配置，并在隔离环境验收。
+公开源码在仓库上一级的 `_tmp/dsh-runtime/` 下查找 `node/bin/node`、`agy/bin/agy` 和 `tools/bin/`。旧版 v1 继续校验两个独立的订阅代理。新版 v2 默认停用未配置的订阅。远端入口依赖已准备好的 Linux Web 环境。
 
-1. 根据 [示例](config/dsh.example.toml) 在仓库根创建权限为 0600 的 `dsh.local.toml`。先确认文件不存在，避免覆盖已有登记。填写路径、工作区、主机映射与凭据引用。实际密钥、令牌和配对资料保留在原私有存储。
-2. 运行 `python3 -B scripts/hub_config.py` 和 `python3 -B scripts/project_runtime.py` 验证映射。生成运行配置前核对项目根、登录身份、桌面安装和原入口权限。使用 `--output` 只会创建新文件，禁止覆盖现有映射。
+1. 根据[项目接入指南](docs/project-registration.md)在仓库根准备权限为 0600 的 `dsh.local.toml`。已有安装保留原登记、密钥及历史目录。
+2. 用 `python3 -B scripts/hub_config.py` 检查声明。首次准备使用 `scripts/prepare_projects.py`，核对已有安装使用 `scripts/project_runtime.py`。两者只向新目标导出。
 3. 依照[验收与回退手册](scripts/dsh_guard/README.md)检查安装、选择模型和工作流。授权的四个桌面入口维持原位置，模板位于 [scripts/entrypoints](scripts/entrypoints/)。正式 profile 引用仓库外按摘要保管的包，切换 Git 分支不会回滚运行中的插件。
 4. 从本地 `develop` 逐补丁提交，参阅 [CONTRIBUTING.md](CONTRIBUTING.md)、[版本清单](release/manifest.json)、[验收数据](release/acceptance.json) 和 [SHA-256](release/SHA256SUMS)。公开分发前检查[第三方声明](THIRD_PARTY_NOTICES.md)及自有部分的授权范围。
 

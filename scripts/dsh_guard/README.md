@@ -4,7 +4,7 @@
 
 仅需在干净检出中重建并核对安装包时，按[离线构建指引](../../docs/reproducible-build.md)操作。以下完整验收从包含 `dsh-hub/` 的工程根目录执行。使用 Python 3.9 或更高版本、Git 及本机已核验的依赖。先让 `PATH` 中的 Node 和 npm 匹配[已验证的工具链](../../requirements/toolchain.json)，版本检查失败时先切换工具链。
 
-真实路径、主机和账号映射只放在权限为 `0600` 的 `dsh-hub/dsh.local.toml` 与私有存储中，结构见[示例](../../config/dsh.example.toml)。运行日志、候选目录、包缓存和数据备份不提交 Git。
+真实路径、主机和账号映射只放在权限为 `0600` 的 `dsh-hub/dsh.local.toml` 与私有存储中，结构见[配置指南](../../docs/project-registration.md)。运行日志、候选目录、包缓存和数据备份不提交 Git。
 
 ```sh
 umask 077
@@ -31,7 +31,7 @@ python3 -B "$guard/check.py" --fleet
 python3 -B "$guard/replay.py" --fleet
 ```
 
-每条命令都要检查退出码。带 `--fleet` 的命令会访问六个登记的远端，回放会在那里创建和清理临时测试。以上命令不向模型发送任务。
+每条命令都要检查退出码。带 `--fleet` 的命令会访问当前配置中的全部远端，回放会在那里创建和清理临时测试。以上命令不向模型发送任务。完整发布验收依赖已安装的默认 Mac profile、签名应用和私有构建输入。缺少这些条件时可先做离线测试，不能据此认定实装通过。项目配置中禁用的订阅不执行在线 CLI 探测。
 
 ### 发布时核对 Skill
 
@@ -42,7 +42,7 @@ python3 -B "$guard/replay.py" --fleet
 | 入口 | 覆盖范围 |
 | --- | --- |
 | [check_hub.py](../check_hub.py) | 分角色清单、八个包、签名桌面、实装字节、外层四个入口、工作区绑定与远端登记。加 `--tests` 跑脚本、客户端、工作流及回执测试。加 `--candidate` 会跳过日常安装核对，不能用于交付签收。 |
-| [check.py](check.py) | 读取实际 Host 和 CLI，复查本机两工作区、远端配置、历史归属和模型选择器。 |
+| [check.py](check.py) | 读取实际 Host 和 CLI，复查已登记的本机工作区、远端配置、历史归属和模型选择器。 |
 | [replay.py](replay.py) | 在临时目录重建 Codingns4DSH，核对安装包与 Linux 锁文件。在真实运行库上回放压缩、历史接手、Plan、附件、权限及选模，附带 [Hub 扩展回放](hub/README.md)。 |
 | [verify.py](verify.py) | 单独核对候选 Mac、Linux 运行库与分角色安装包。 |
 | [deploy.py](deploy.py) | 对已有 Mac 安装执行同卷冷切与回退。不会退出、启动或热加载日常应用。 |
@@ -53,14 +53,15 @@ python3 -B "$guard/replay.py" --fleet
 
 Workflows 1.1 起需配套 Codingns4DSH UX31 或兼容更新版本。核对 `workflows/health` 的 `workflowPlan`。在隔离环境演练原生 Plan、退回改稿和同线程批准实施，验证协作工具能使用、写操作被拒绝。再验证调整范围及返工上限、独立复核、从后台恢复和线程不符时的保护。适配器声明只能证明可用性，实际执行仍要查原生日志。
 
-检查两个本地工作区和每个远端项目的授权 `workflows/health`，确认登记的工作区一致，执行模式为 `native` 且 `sessionModels`、`workflowTools` 均为真。用 `workflows/team` 的 `includeSkills` 和 `workflows/preview` 核对角色权限、流程摘要、订阅、模型和强度。正式预设缺失时应明确提示，不能自动改用默认值。
+检查所有本地工作区和每个远端项目的授权 `workflows/health`，确认登记的工作区一致，执行模式为 `native` 且 `sessionModels`、`workflowTools` 均为真。用 `workflows/team` 的 `includeSkills` 和 `workflows/preview` 核对角色权限、流程摘要、订阅、模型和强度。正式预设缺失时应明确提示，不能自动改用默认值。
 
 按[协作验收清单](../../docs/design/universal-workflows/acceptance.md)区分总师直接写入、调度员只读与委派、中途请示和独立检查。模拟一项一提交时，逐项复核开发者最终说明、变更集、分支和父链。恢复前检查未决请求及原生回执，确认没有重复派工或重复提交。
 
-模型或思考强度只剩默认项时，先核对两类代理隧道及对应 Mac 的登记，再复查 `cli/models` 的预览与实时结果。只有缓存、占位或超时结果均需要继续排查。空白验收会话分别选择两种订阅的具名模型和最低可用档，关闭菜单后重开检查回显，保留日常任务选择。
+模型或思考强度只剩默认项时，先核对已启用订阅的直连或代理路由及对应 Mac 的登记，再复查 `cli/models` 的预览与实时结果。只有缓存、占位或超时结果均需要继续排查。空白验收会话分别选择已启用订阅的具名模型和最低可用档，关闭菜单后重开检查回显，保留日常任务选择。
 
 ```sh
-python3 -B "$guard/picker.py" 1 2 3 4 5 6
+# 仅对已登记的远端运行，以第一个远端为例
+python3 -B "$guard/picker.py" 1
 python3 -B "$guard/workflows_mac.py" inspect
 python3 -B "$guard/workflows_mac.py" verify
 python3 -B "$guard/workflows_mac.py" audit
@@ -79,7 +80,7 @@ python3 -B "$guard/workflows_mac.py" audit
 
 ## 新版验收顺序
 
-1. 记录 Mac、两个本地工作区、六个远端的实际版本、运行路径、架构和 CLI 构建号。核验官方来源、更新通道、签名、团队标识、安装包摘要、Linux npm 完整性和锁文件。核对已登记的长连接开关，仅传递白名单字段，禁止复制进程的完整环境。
+1. 记录 Mac、各本地工作区和已登记远端的实际版本、运行路径、架构和 CLI 构建号。核验官方来源、更新通道、签名、团队标识、安装包摘要、Linux npm 完整性和锁文件。核对已登记的长连接开关，仅传递白名单字段，禁止复制进程的完整环境。
 2. 在独立候选目录重建。冻结 Codingns4DSH 源码与配套依赖，补齐故障复现测试。只重建当前基线时可以使用以下命令。用私有配置读取已校验的 Codingns 依赖目录，并将 `sandbox` 指向配套沙箱依赖目录。
 
    ```sh
@@ -117,10 +118,10 @@ python3 -B "$guard/workflows_mac.py" audit
 
 ### 远端核对
 
-编号按私有配置的 `profile` 映射，不能按侧栏的展示顺序猜测。先核对远端身份、授权、队列和会话状态，再通过该 Host 已验收的部署流程切换。下列命令只负责检查。对暂存实例使用 `--staged` 时，清单父目录名必须匹配远端暂存标识；只暂存插件且沿用原 Host 时另加 `--plugin-only`。
+编号按私有配置的 `profile` 映射，不能按侧栏的展示顺序猜测。先核对远端身份、授权、队列和会话状态，再通过该 Host 已验收的部署流程切换。下列命令只负责检查，示例中的 1 表示第一个已登记的远端，可按实际配置传入多个编号。纯本地配置跳过指定远端的命令。对暂存实例使用 `--staged` 时，清单父目录名必须匹配远端暂存标识；只暂存插件且沿用原 Host 时另加 `--plugin-only`。
 
 ```sh
-python3 -B "$guard/fleet.py" "$release/manifest.json" 1 2 3 4 5 6 --source "$C"
+python3 -B "$guard/fleet.py" "$release/manifest.json" 1 --source "$C"
 ```
 
 ## 分角色验收和历史检索
@@ -133,7 +134,7 @@ for role in mac linux; do
   DSH_CODINGNS_MODULES="$coding_modules" DSH_GUARD_ROLE="$role" node --test "$guard/receipt-replay.mjs"
 done
 python3 -B "$guard/search_fleet.py" --offline
-python3 -B "$guard/search_fleet.py" --require-branch 1 2 3 4 5 6
+python3 -B "$guard/search_fleet.py" --require-branch 1
 ```
 
 搜索耗时只代表抽样范围。扩展回放的八工作区传输使用夹具，真实桌面搜索与系统通知须另外验证。
