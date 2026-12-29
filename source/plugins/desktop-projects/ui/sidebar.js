@@ -292,7 +292,10 @@
     `
     const hues=['#249dd6','#a762d6','#25a689','#d28748','#697ce7','#ab69cc']
     const caption=p=>local(p)?(p.primary?p.path.split('/').pop():p.title||p.path.split('/').pop()):
-      p.primary?p.host:p.host+' · '+p.profile.toUpperCase()+' · '+(p.title||p.projectId)
+      p.primary?(p.multiple?p.host+' · '+p.projectId:p.host):p.host+' · '+p.profile.toUpperCase()+' · '+(p.title||p.projectId)
+    // Display names can collide. Keep a single-host placeholder expanded when
+    // its first snapshot arrives, while siblings retain separate identities.
+    const branchKey=p=>!local(p)&&p.primary&&!p.multiple?JSON.stringify([p.host,p.profile]):projectKey(p)
     const sortName=p=>Number.isSafeInteger(p.displayOrder)?p.displayOrder:0
     const labelStatus={ready:'工作区就绪',connecting:'连接中',offline:'连接已断开',conflict:'登记不匹配'}
     const selectionVendor=choice=>{
@@ -379,7 +382,7 @@
       const approvals=rows.filter(s=>s.pending)
       const running=rows.some(s=>s.running||s.facts?.side==='active'||s.facts?.main==='active')
       const count=approvals.reduce((n,s)=>n+Number(s.pending),0)
-      const staleRoutes=Object.entries(p.providers||{}).filter(([,ok])=>!ok).map(([k])=>k==='codex'?'Codex':'AGY')
+      const staleRoutes=Object.entries(p.providers||{}).filter(([kind,ok])=>!ok&&!p.disabledProviders?.includes(kind)).map(([k])=>k==='codex'?'Codex':'AGY')
       const selected=s=>local(p)&&current!==undefined?s.sessionId===current:target&&key===projectKey(target.p)&&
         (target.s.sessionId?s.sessionId===target.s.sessionId:target.s.entryKey&&s.entryKey===target.s.entryKey)
       const selectedIndex=open?rows.findIndex(selected):-1
@@ -434,7 +437,7 @@
         h('div',{className:'dt-line','data-expanded':open,'data-attention':ready&&p.sessions.some(s=>attention(p,s)),onContextMenu:context,
           onPointerEnter:()=>prepareRemote(p),onFocus:()=>prepareRemote(p),
           onKeyDown:e=>{if(e.key==='ContextMenu'||e.key==='F10'&&e.shiftKey)context(e)}},
-          h('button',{onClick:toggle,'aria-expanded':open,'aria-label':name,title:name+' · '+(labelStatus[p.status]||'')},
+          h('button',{onClick:toggle,'aria-expanded':open,'aria-label':name,title:[name,p.path,labelStatus[p.status]].filter(Boolean).join(' · ')},
             h(Folder,{p,open}),h('span',{className:'dt-host'},name),
             !local(p)&&p.primary&&!count?h('span',{className:'dt-tag'},p.host):null,
             running?h('span',{className:'dt-live',title:'运行中'}):null,
@@ -483,14 +486,14 @@
       const {primary,other,alerts}=projectGroups(all)
       const othersPending=other.some(p=>p.sessions.some(s=>s.pending))
       function row(p){
-        const key=p.primary?caption(p):projectKey(p)
+        const key=branchKey(p)
         const toggle=()=>expand(prev=>{const copy=new Set(prev);if(!copy.delete(key))copy.add(key);return copy})
         return h(Branch,{p,key,ctx,siblings:primary,target:panel===nativePanel?target:null,current,open:expanded.has(key),toggle})
       }
       const label=(title,open,fn)=>h('button',{className:'dt-label','aria-expanded':open,onClick:()=>fn(!open)},title,h('span',{'aria-hidden':true},open?'⌄':'›'))
       const jump=(p,s)=>{
         if(!p.hiddenValidation){
-          const key=p.primary?caption(p):projectKey(p)
+          const key=branchKey(p)
           if(p.primary)show(true);else showMore(true)
           expand(prev=>new Set([...prev,key]))
         }

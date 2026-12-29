@@ -103,7 +103,8 @@
       if(!/^[0-9a-f]{64}$/.test(eventId))return
       window.dispatchEvent(new CustomEvent('dsh-focus-task',{detail:{sessionId,eventId}}))
     }
-    const scope=p=>[p.host,p.profile,p.workspaceId,p.projectId]
+    const scope=p=>p.registryHostId?['@host-v2',p.registryHostId,p.workspaceId,p.projectId]:
+      [p.host,p.profile,p.workspaceId,p.projectId]
     const projectKey=p=>JSON.stringify(scope(p))
     const lineKey=(p,s)=>JSON.stringify([...scope(p),s.sessionId?'session':'entry',s.sessionId||s.entryKey])
     const realSessionId=id=>typeof id==='string'&&/^session-[a-f0-9]{8}-[a-f0-9]{4}-[45][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id)

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { readFileSync, statSync, realpathSync, lstatSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, isAbsolute } from 'node:path'
+import { join, isAbsolute, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { createTree, registeredProfiles } from './tree.mjs'
 import { weeklyCache, weeklySource } from './weekly.mjs'
@@ -15,46 +15,71 @@ function check(path,privateOnly=false){
   if(!isAbsolute(path)||realpathSync(path)!==path||s.uid!==process.getuid()||(s.mode&(privateOnly?0o077:0o022)))throw Error('Untrusted project path')
   return path
 }
+const providers=['codex','agy']
+const id=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(value)
+const hostId=value=>id(value)&&!['mac','localhost','local'].includes(value.toLowerCase())
+const workspace=value=>typeof value==='string'&&/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value)
+const unique=(rows,key)=>new Set(rows.map(row=>row[key])).size===rows.length
+function bindings(rows,v2){
+  return Array.isArray(rows)&&rows.every(p=>p&&
+    (v2?id(p.projectId)&&workspace(p.workspaceId):p.projectId&&p.workspaceId)&&
+    typeof p.path==='string'&&isAbsolute(p.path)&&resolve(p.path)===p.path&&!/[\x00-\x1f\x7f]/.test(p.path))&&
+    ['path','projectId','workspaceId'].every(k=>unique(rows,k))
+}
+
 // The installation lists display order, which is unrelated to the signed
 // window's numeric stage. Never derive a stage from that order.
 export function projectMap(storage,repo){
   const file=join(storage,'hub-runtime.json')
   const meta=lstatSync(file,{throwIfNoEntry:false})
   if(!meta)return null
-  if(!meta.isFile()||meta.nlink!==1||(meta.mode&0o777)!==0o600||meta.size>65536)
+  if(!meta.isFile()||meta.nlink!==1||(meta.mode&0o777)!==0o600||meta.size>4*1024*1024)
     throw Error('Invalid private project map')
   const map=JSON.parse(readFileSync(check(file,true),'utf8'))
-  if(map?.version!==1||map.repo!==repo||!Array.isArray(map.local)||map.local.length!==2||
-    !map.local.some(p=>p.path===repo)||map.local.some(p=>!p.projectId||!p.workspaceId||!isAbsolute(p.path))||
-    ['path','projectId','workspaceId'].some(k=>new Set(map.local.map(p=>p[k])).size!==map.local.length)||
-    !Array.isArray(map.remote)||!map.remote.length)
+  const v2=map?.version===2
+  if((map?.version!==1&&!v2)||map.repo!==repo||!bindings(map.local,v2)||!Array.isArray(map.remote)||
+    (!map.local.length&&!map.remote.length)||(!v2&&!map.local.some(p=>p.path===repo)))
     throw Error('Project map does not match the installation')
+  registeredProfiles({hosts:map.remote.map(p=>p?.host),remote:map.remote})
+  if(v2){
+    if(!map.providers||Object.keys(map.providers).length!==2||
+       providers.some(key=>!['direct','proxy','disabled'].includes(map.providers[key])))
+      throw Error('Invalid subscription modes')
+    if(!unique(map.remote,'hostId')||map.remote.some(p=>!hostId(p.hostId)||!hostId(p.host)||
+        !bindings(p.projects,true)||!p.projects.length))throw Error('Invalid remote bindings')
+  }
   return map
 }
 // Both launchers consume the same owner-only catalog as native history.
-// Non-HTTP values are rejected by the subscription adapter before launch.
+// Only a v2 map can explicitly authorize a direct connection.
 const blockedRoutes={CODINGNS_CODEX_PROXY:'disabled',CODINGNS_ANTIGRAVITY_PROXY:'disabled'}
 class CatalogRouteError extends Error {}
-function subscriptionRoutes(file,verifyOnly){
+function subscriptionRoutes(file,verifyOnly,modes){
   try{
     const meta=lstatSync(file)
     if(!meta.isFile()||meta.nlink!==1)throw Error()
     const {sources}=JSON.parse(readFileSync(check(file,true),'utf8'))
-    if(verifyOnly&&Array.isArray(sources)&&!sources.some(s=>s.kind==='codex'||s.kind==='agy'))return blockedRoutes
-    function proxy(kind){
+    if(!Array.isArray(sources))throw Error()
+    if(!modes&&verifyOnly&&!sources.some(s=>providers.includes(s.kind)))return blockedRoutes
+    function route(kind){
       const rows=sources.filter(s=>s.kind===kind)
-      const value=rows.length===1&&rows[0].proxy
-      if(typeof value!=='string'||!/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):[1-9][0-9]{0,4}\/?$/u.test(value))
+      const mode=modes?.[kind]??'proxy'
+      if(rows.length!==(mode==='disabled'?0:1))throw Error()
+      if(mode==='disabled')return mode
+      const value=rows[0].proxy
+      if(mode==='direct'&&value===undefined)return mode
+      if(mode!=='proxy'||typeof value!=='string'||!/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):[1-9][0-9]{0,4}\/?$/u.test(value))
         throw Error()
       return new URL(value).origin
     }
-    const codex=proxy('codex'),agy=proxy('agy')
-    if(codex===agy)throw Error()
+    const codex=route('codex'),agy=route('agy')
+    if(codex===agy&&codex.startsWith('http:'))throw Error()
     return {CODINGNS_CODEX_PROXY:codex,CODINGNS_ANTIGRAVITY_PROXY:agy}
   }catch{
-    throw new CatalogRouteError('Expected separate Codex and AGY loopback HTTP proxies in the private catalog.')
+    throw new CatalogRouteError('Check subscription modes and distinct loopback HTTP proxies in the private catalog.')
   }
 }
+
 export function configure(home){
   const storage=check(join(home,'desktop-projects'),true)
   const data=JSON.parse(readFileSync(check(join(storage,'installation.json'),true)))
@@ -66,21 +91,28 @@ export function configure(home){
   const path=[bin,codex,join(runtime,'node/bin'),'/opt/homebrew/bin','/usr/local/bin','/usr/bin','/bin','/usr/sbin','/sbin'].join(':')
   const verifyOnly=data.verifyOnly===true&&home!==join(homedir(),'.dsh')
   const catalog=join(storage,'catalog/config.json')
+  const map=projectMap(storage,repo)
+  const v2=map?.version===2
   const env={DSH_HISTORY_CATALOG_CONFIG:catalog,
     DSH_USAGE_LEDGER_DIRECTORY:check(join(storage,'ledger'),true),
     CODINGNS_AUTOMATIC_TURN_DB:join(storage,'automatic-turns.sqlite'),
-    ...subscriptionRoutes(catalog,verifyOnly),
+    ...subscriptionRoutes(catalog,verifyOnly,v2?map.providers:undefined),
     AGY_CLI_DISABLE_AUTO_UPDATE:'true',PATH:bin+':'+codex+':'+(process.env.PATH||path)}
-  const runner=check(join(repo,'scripts/dsh_open.py'))
-  const report=check(join(repo,'scripts/open_dsh_usage.command'))
+  const viewer=join(repo,'scripts/dsh_open.py')
+  const usage=join(repo,'scripts/open_dsh_usage.command')
+  const needsViewer=map?map.remote.length>0:lstatSync(viewer,{throwIfNoEntry:false})
+  const runner=needsViewer?check(viewer):null
+  const report=lstatSync(usage,{throwIfNoEntry:false})?check(usage):null
   let weekly
-  if(process.platform==='darwin'&&data.macWeekly!==false){
+  if(process.platform==='darwin'&&data.macWeekly!==false&&(!v2||providers.some(k=>map.providers[k]!=='disabled'))){
     try{weekly=check(join(repo,'scripts/dsh_f1/source.py'))}catch{/* The project tree can run without the optional quota reader. */}
   }
-  const map=projectMap(storage,repo)
   // A fresh isolated profile can run local services before the optional map
   // exists. No remote connector or indexed launch is allowed in that state.
-  const tree=data.tree && (map?{...data.tree,remote:map.remote}:{hosts:[],localOnly:true})
+  const tree=(data.tree||map) && (map?{...data.tree,remote:map.remote}:{hosts:[],localOnly:true})
+  if(map&&!map.remote.length&&tree.hosts===undefined)tree.hosts=[]
+  if(v2&&(tree.hosts===undefined||Array.isArray(tree.hosts)&&!tree.hosts.length))
+    tree.hosts=map.remote.map(p=>p.host)
   if(tree)registeredProfiles(tree,verifyOnly||!map)
   const connector=tree?.hosts.length?check(join(repo,'scripts/dsh_tree/connect.py')):null
   return {env,repo,runner,report,home,tree,connector,weekly,verifyOnly,map,child:{PATH:path,HOME:homedir(),USER:process.env.USER,LANG:'zh_CN.UTF-8',TMPDIR:join(runtime,'f2/tmp'),PYTHONDONTWRITEBYTECODE:'1'}}
@@ -188,6 +220,7 @@ export function routes(settings,allowed,launch=spawn,tree=null,weekly=weeklyCach
     }
     if(data.action==='list')return send({names,active:[...children].filter(([,x])=>x.ready).map(([n])=>n)})
     if(data.action==='report'&&typeof data.refresh==='boolean'){
+      if(!settings.report)return send({disabled:true},404)
       if(reportBusy)return send({},409)
       reportBusy=true
       try{
@@ -209,11 +242,9 @@ export function apply(ctx){
   let settings
   try{settings=configure(process.env.DSH_HOME||join(homedir(),'.dsh'))}
   catch(error){
-    if(error instanceof CatalogRouteError){
-      // Refuse inherited HTTP proxies if the registered subscription routes fail validation.
-      Object.assign(process.env,blockedRoutes)
-      ctx.logger.warn(error.message)
-    }else ctx.logger.warn('Missing desktop project settings.')
+    // A bad map must never restore inherited routing for either subscription.
+    Object.assign(process.env,blockedRoutes)
+    ctx.logger.warn(error instanceof CatalogRouteError?error.message:'Missing or invalid desktop project settings.')
     return
   }
   // This dedicated desktop Host owns only its own CLI child launch configuration.

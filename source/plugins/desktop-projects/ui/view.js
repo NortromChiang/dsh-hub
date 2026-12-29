@@ -19,7 +19,8 @@
     let prepareRemote=()=>{}
     // A guarded document subscribes to the Host without opening a session.
     // Never evict a mounted foreground draft or treat a second workspace as
-    // a second Host. The supported fleet has six independent profiles.
+    // a second Host. This budget limits idle WebViews only. Every registered
+    // Host still connects and lists its sessions, and opens on demand.
     const standbyLimit=6
     function prepareDocument(p){
       if(local(p)||!p.primary||!epochOK(p))return false
@@ -258,7 +259,7 @@
       if(!next||local(next.p))return showPreview(ctx,pending)
       return h('div',{className:'dt-main','data-tree-host':next.p.host},
         h('div',{className:'dt-head'},h('strong',null,next.p.host),
-          h('span',null,next.p.primary?'':next.p.title),h('span',null,next.s.title||(next.s.blank||!next.s.sessionId?'新会话':'未命名会话'))),
+          h('span',null,next.p.primary&&!next.p.multiple?'':next.p.title||next.p.projectId),h('span',null,next.s.title||(next.s.blank||!next.s.sessionId?'新会话':'未命名会话'))),
         h('div',{'data-tree-frame-area':'',style:{flex:1,minHeight:0}}))
     }
     function HostView({ctx,intent,active}){

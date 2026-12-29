@@ -19,21 +19,22 @@ const sessionIdPattern = /^session-[a-f0-9]{8}-[a-f0-9]{4}-[45][a-f0-9]{3}-[89ab
 
 const slug = x => typeof x==='string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(x)
 export function registeredProfiles(config, verifyOnly=false) {
-  if (verifyOnly === true && config?.localOnly === true && Array.isArray(config.hosts) &&
-      !config.hosts.length) return []
   const remote=config?.remote
-  if (!object(config) || !Array.isArray(config.hosts) || !config.hosts.length ||
-      !Array.isArray(remote) || !remote.length || remote.length>999 ||
+  if (verifyOnly===true && config?.localOnly===true && Array.isArray(config.hosts) &&
+      !config.hosts.length && remote===undefined) return []
+  if (!object(config) || !Array.isArray(config.hosts) || !Array.isArray(remote) ||
+      remote.length!==config.hosts.length || remote.length>999 || (config.localOnly&&remote.length) ||
       remote.some(p=>!object(p)||!slug(p.host)||['Mac','localhost','local'].includes(p.host)||
         !slug(p.state)||!slug(p.validationPrefix)||!p.validationPrefix.startsWith(p.profile+'-')||
         !p.validationPrefix.endsWith('-')||!/^r[1-9][0-9]{0,2}$/.test(p.profile)) ||
-      new Set(remote.map(p=>p.host)).size !== remote.length ||
-      !remote.every((_,i)=>remote.some(p=>p.profile==='r'+(i+1))) ||
-      new Set(config.hosts).size !== config.hosts.length) fail('invalid-tree-settings')
+      new Set(config.hosts).size!==config.hosts.length) fail('invalid-tree-settings')
+  const hosts=new Map(remote.map(p=>[p.host,p.profile]))
+  const profiles=new Set(hosts.values())
+  if(!remote.every((_,i)=>profiles.has('r'+(i+1))))fail('invalid-tree-settings')
   return config.hosts.map(host=>{
-    const spec=remote.find(p=>p.host===host)
-    if(!spec)fail('invalid-tree-settings')
-    return {host,profile:spec.profile}
+    const profile=hosts.get(host)
+    if(!profile)fail('invalid-tree-settings')
+    return {host,profile}
   })
 }
 
@@ -145,6 +146,9 @@ async function browserTicket(valid,tickets,ttl,reply){
 }
 
 export function localProjects(settings) {
+  const registry=settings.map?.version===2?settings.map:null
+  if(registry&&!registry.local.length)return []
+  const disabledProviders=registry?Object.keys(registry.providers).filter(k=>registry.providers[k]==='disabled'):[]
   const config = read(settings.env.DSH_HISTORY_CATALOG_CONFIG)
   const tables = read(join(settings.home,'storages/workspace.json')).tables
   let rows=[]
@@ -158,23 +162,46 @@ export function localProjects(settings) {
     const ws = tables.workspaces[p.workspaceId]
     const path = p.roots[0]
     if (!ws || !path || storedDirectory(tables,p.workspaceId)!==path) return []
+    const primary=settings.map?p.roots.length===1&&settings.map.local.some(x=>sameProject(x,p,path)):path===settings.repo
+    // Native workspaces still appear in the sidebar. Never attach a catalog
+    // history to a stale or ambiguous v2 workspace binding.
+    if(registry&&(!primary||config.projects.some(other=>other!==p&&
+        (other.projectId===p.projectId||other.workspaceId===p.workspaceId||other.roots.includes(path)))))return []
     let status='ready'
     try {if(realpathSync(path)!==path)status='conflict'} catch {status='offline'}
     const ids = new Set(ws.sessionIds)
     const bindings = rows.filter(row=>row.project_id===p.projectId && row.workspace_id===p.workspaceId &&
       ids.has(row.session_id)).map(row=>({sessionId:row.session_id,entryKey:row.entry_key,vendor:row.vendor}))
     return [{host:'local',profile:'desktop',projectId:p.projectId,workspaceId:p.workspaceId,
-      primary:settings.map ? settings.map.local.some(x=>x.projectId===p.projectId&&
-        x.workspaceId===p.workspaceId&&p.roots.length===1&&x.path===path) : path===settings.repo,
-      title:ws.title,path,generation:'desktop',status,sessions:[],bindings,
-      providers:{codex:status==='ready',agy:status==='ready'}}]
+      primary,title:ws.title,path,generation:'desktop',status,sessions:[],bindings,disabledProviders,
+      providers:{codex:status==='ready'&&!disabledProviders.includes('codex'),
+                 agy:status==='ready'&&!disabledProviders.includes('agy')}}]
   })
+}
+
+function sameProject(a,b,path=b.path){
+  return a.projectId===b.projectId&&a.workspaceId===b.workspaceId&&a.path===path
+}
+
+function matchesRegistration(expected,data){
+  const primary=data.projects.filter(p=>p.primary===true)
+  if(!expected)return primary.length===1
+  if(data.projects.some(p=>typeof p.primary!=='boolean'))return false
+  if(data.hostId!==expected.hostId||!Array.isArray(data.disabledProviders)||
+      data.disabledProviders.some(k=>!['codex','agy'].includes(k)||data.providers[k]!==false))return false
+  if(['workspaceId','projectId','path'].some(k=>new Set(data.projects.map(p=>p[k])).size!==data.projects.length))
+    return false
+  return primary.length===expected.projects.length&&expected.projects.every(row=>primary.some(p=>sameProject(p,row)))
 }
 
 export class RemoteProfile {
   constructor(settings, spec, launch=spawn) {
     this.settings=settings
     this.spec=spec
+    if(settings.map?.version===2){
+      this.registration=settings.map.remote.find(p=>p.profile===spec.profile&&p.host===spec.host)
+      if(!this.registration)fail('invalid-tree-settings')
+    }
     this.launch=launch
     this.tickets=new Set()
     this.closed=false
@@ -239,14 +266,16 @@ export class RemoteProfile {
       const data=await this.call(conn,{action:'tree'})
       if(this.active!==conn)return
       if(!Array.isArray(data.projects)||!data.projects.length||!object(data.providers))return this.drop(conn)
-      if(data.projects.filter(p=>p.primary).length!==1 ||
-         data.projects.some(p=>!wire(p.projectId)||!wire(p.workspaceId)||!wire(p.path,4096)||
-           !Array.isArray(p.sessions)||!Array.isArray(p.bindings))) return this.drop(conn,'conflict')
+      if(data.projects.some(p=>!object(p)||!wire(p.projectId)||!wire(p.workspaceId)||!wire(p.path,4096)||
+           !Array.isArray(p.sessions)||!Array.isArray(p.bindings))||!matchesRegistration(this.registration,data))
+        return this.drop(conn,'conflict')
       const {host,profile}=this.spec
-      this.entries=data.projects.map(p=>({host,profile,projectId:p.projectId,workspaceId:p.workspaceId,
+      this.entries=data.projects.map(p=>({host,profile,registryHostId:this.registration?.hostId,projectId:p.projectId,workspaceId:p.workspaceId,
         hiddenValidation:validationWorkspace({...p,host,profile},this.settings.tree.remote)&&
           !(this.settings.verifyOnly===true && this.settings.tree.showValidation===true),
         title:p.title,path:p.path,primary:p.primary===true,generation:conn.generation,status:'ready',
+        multiple:this.registration?.projects.length>1,
+        disabledProviders:this.registration?data.disabledProviders:[],
         providers:{codex:data.providers.codex===true,agy:data.providers.agy===true},
         sessions:p.sessions,bindings:p.bindings}))
       this.state='ready'
@@ -285,8 +314,12 @@ export class RemoteProfile {
       const loss=this.active?.endpoint?.lost
       return loss?this.entries.map(p=>({...p,operatorLoss:loss})):this.entries
     }
-    if(!this.entries.length)return [{...this.spec,primary:true,title:this.spec.host,
-      status:this.state,providers:{codex:false,agy:false},sessions:[],bindings:[]}]
+    if(!this.entries.length){
+      const rows=this.registration?.projects||[{}]
+      return rows.map(({projectId,workspaceId,path})=>({...this.spec,registryHostId:this.registration?.hostId,projectId,workspaceId,path,
+        primary:true,title:projectId||this.spec.host,multiple:rows.length>1,
+        status:this.state,providers:{codex:false,agy:false},sessions:[],bindings:[]}))
+    }
     return this.entries.map(p=>({...p,status:this.state,providers:{codex:false,agy:false},
       sessions:p.sessions.map(s=>({...s,running:null,pending:null}))}))
   }

@@ -12,7 +12,7 @@ const project=(n,changes={})=>({host:'test'+n,profile:'test'+n,workspaceId:'w'+n
 const panel={activePanelId:'local-project-tree'}
 const ctx={layout:{panelInfo:{getSnapshot:()=>panel}}}
 function fixture(){
-  return runInNewContext(code+'\n;({frames,catalog,selection,prepareDocument,remoteWarmup,alreadyOpen,confirmedViews,frameId})',
+  return runInNewContext(code+'\n;({lineKey,frames,catalog,selection,prepareDocument,remoteWarmup,alreadyOpen,confirmedViews,frameId})',
     {crypto,require:()=>({}),AbortController,clearTimeout})
 }
 
@@ -493,4 +493,29 @@ test('a loss before the next poll can re-pair an existing session, never create,
     }
     f.close()
   }
+})
+
+test('sibling projects retain distinct sidebar keys but share one standby document per Host',()=>{
+  const text=['menu','common','view','sidebar'].map(file=>readFileSync(new URL('../ui/'+file+'.js',import.meta.url),'utf8')).join('\n')
+  const u=runInNewContext(text+'\n;({branchKey,caption,frames,catalog,remoteWarmup})',
+    {crypto,require:()=>({}),AbortController,clearTimeout})
+  const local=[1,2].map(i=>project(i,{host:'local',path:'/mount/'+i+'/repo',profile:'desktop'}))
+  assert.equal(u.caption(local[0]),u.caption(local[1]))
+  assert.notEqual(u.branchKey(local[0]),u.branchKey(local[1]))
+  const remote=[1,2].map(i=>project(i,{host:'box',profile:'r1',multiple:true}))
+  assert.notEqual(u.caption(remote[0]),u.caption(remote[1]))
+  assert.notEqual(u.branchKey(remote[0]),u.branchKey(remote[1]))
+  const warmer=u.remoteWarmup()
+  u.catalog.set(remote)
+  warmer.initial(remote)
+  assert.equal(u.frames.get().length,1)
+  warmer.close()
+})
+
+test('project links distinguish stable hosts and survive slot changes',()=>{
+  const {lineKey}=fixture()
+  const row=project(1,{registryHostId:'compute'})
+  assert.equal(lineKey(row,active),lineKey({...row,host:'rename',profile:'r12'},active))
+  assert.notEqual(lineKey(row,active),lineKey({...row,registryHostId:'another'},active))
+  assert.notEqual(lineKey(row,active),lineKey(project(1),active))
 })
