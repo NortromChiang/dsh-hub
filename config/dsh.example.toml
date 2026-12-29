@@ -2,6 +2,9 @@
 [desktop]
 data_dir = "~/.dsh"
 store = "~/Example/private"
+# The two CLI entries in this private catalog must have distinct loopback HTTP
+# proxy origins, one for each kind ("codex" and "agy"). The proxy below is
+# checked separately against the AGY reverse tunnel registration.
 catalog = "~/.dsh/desktop-projects/catalog/config.json"
 installation = "~/.dsh/desktop-projects/installation.json"
 local_ids = ["local-a", "local-b"]

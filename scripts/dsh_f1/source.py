@@ -76,10 +76,30 @@ console.log(JSON.stringify({events:data.events.slice(summary.events.length),
     return {**bundle,'events':bundle['events']+delta['events'],'tasks':bundle['tasks']+delta['tasks'],
             'ordinary':delta['ordinary']}
 
+def local_catalog():
+    import stat
+    file=home/'.dsh/desktop-projects/catalog/config.json'
+    check(file.resolve(strict=True)==file)
+    with os.fdopen(os.open(file,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as inp:
+        meta=os.fstat(inp.fileno())
+        check(stat.S_ISREG(meta.st_mode) and meta.st_nlink==1 and meta.st_uid==os.getuid() and not meta.st_mode&0o077)
+        return json.load(inp)
+
+def local_proxy(vendor):
+    import re
+    sources=local_catalog()['sources']
+    routes={}
+    for kind in ('codex','agy'):
+        row,=(item for item in sources if item['kind']==kind)
+        value=row['proxy']
+        match=re.fullmatch(r'http://(127\.0\.0\.1|localhost|\[::1\]):([1-9][0-9]{0,4})/?',value)
+        check(match and int(match[2])<=65535)
+        routes[kind]='http://'+match[1]+(':'+match[2] if match[2]!='80' else '')
+    check(routes['codex']!=routes['agy'])
+    return routes[vendor]
+
 def cli_env(vendor):
-    k=vendor+'Port'
-    port=int(os.environ[k]) if n else (18001 if vendor=='codex' else 18002)
-    url='http://127.0.0.1:'+str(port)
+    url='http://127.0.0.1:'+str(int(os.environ[vendor+'Port'])) if n else local_proxy(vendor)
     return dict(HOME=str(home),USER=os.environ['USER'],PATH=os.environ['PATH'],TMPDIR=os.environ['TMPDIR'],
         NO_COLOR='1',LANG='en_US.UTF-8',AGY_CLI_DISABLE_AUTO_UPDATE='true',HTTP_PROXY=url,HTTPS_PROXY=url,
         http_proxy=url,https_proxy=url,NO_PROXY='localhost,127.0.0.1,::1',no_proxy='localhost,127.0.0.1,::1')
@@ -250,11 +270,13 @@ if __name__=='__main__':
             settings=json.loads(flag.read_text())
             check(settings.get('version')==1 and settings.get('repo')==str(Path.cwd()))
             inputs.append(('desktop',desktop))
+        ledger_host=local_catalog()['hostId']
+        check(isinstance(ledger_host,str) and ledger_host.strip())
     result={'stage':n,'profiles':{},'quotas':[],'unavailable':[]}
     for tag,folder in inputs:
         bundle=augment_usage(read_ledger(folder),folder)
         if n>1:check(all(e['hostId']==os.environ['hostId'].split(':')[-1] for e in bundle['events']))
-        if not n:check(all(e['hostId']=='desktop-example' for e in bundle['events']))
+        if not n:check(all(e['hostId']==ledger_host for e in bundle['events']))
         if n==1:
             verify_pilot_sources(bundle['events'],folder,tag,os.environ['hostId'])
         result['profiles'][tag]=bundle

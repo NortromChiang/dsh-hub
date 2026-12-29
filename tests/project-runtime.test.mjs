@@ -25,7 +25,9 @@ function fixture(t){
   const projects=local.map(({projectId,workspaceId,path})=>({projectId,workspaceId,roots:[path]}))
   projects.push({projectId:'other',workspaceId:'three',roots:[ownerHome]})
   save(join(storage,'installation.json'),settings)
-  save(join(storage,'catalog/config.json'),{projects})
+  save(join(storage,'catalog/config.json'),{projects,sources:[
+    {kind:'codex',proxy:'http://127.0.0.1:18001'},
+    {kind:'agy',proxy:'http://127.0.0.1:18002'}]})
   save(join(home,'storages/workspace.json'),{tables:{workspaces:Object.fromEntries(
     projects.map(p=>[p.workspaceId,{path:p.roots[0],sessionIds:[]}]))}})
   const target=join(storage,'hub-runtime.json')
@@ -79,4 +81,35 @@ test('hide only known non-primary validation project roots',t=>{
   for(const change of [{host:'east'},{profile:'r2'},{projectId:'r1-codex'},{workspaceId:''},
     {primary:true},{path:'/fixture/.local/state/state-east/codex-workspace'}])
     assert.equal(validationWorkspace({...lab,...change},map.remote),false)
+})
+
+test('desktop CLI routes use the private catalog and installed relative entry points',t=>{
+  const f=fixture(t)
+  const cfg=configure(f.home)
+  assert.equal(cfg.env.CODINGNS_CODEX_PROXY,'http://127.0.0.1:18001')
+  assert.equal(cfg.env.CODINGNS_ANTIGRAVITY_PROXY,'http://127.0.0.1:18002')
+  assert.equal(cfg.runner,join(f.repo,'scripts/dsh_open.py'))
+  assert.equal(cfg.report,join(f.repo,'scripts/open_dsh_usage.command'))
+  const runtime=join(f.repo,'_tmp/dsh-runtime')
+  assert.equal(cfg.child.TMPDIR,join(runtime,'f2/tmp'))
+  assert.ok(cfg.child.PATH.split(':').includes(join(runtime,'node/bin')))
+  assert.ok(cfg.child.PATH.split(':').includes(join(runtime,'agy/bin')))
+  const file=join(f.storage,'catalog/config.json')
+  const set=sources=>writeFileSync(file,JSON.stringify({sources}))
+  const codex={kind:'codex',proxy:'http://localhost:18003'}
+  const agy={kind:'agy',proxy:'http://[::1]:18004/'}
+  set([agy,codex])
+  assert.equal(configure(f.home).env.CODINGNS_ANTIGRAVITY_PROXY,'http://[::1]:18004')
+  for(const rows of [[],[codex],[agy,codex,codex],[codex,{...agy,proxy:codex.proxy}],
+    ...['http://example.invalid:1234','http://127.0.0.1:0','http://127.0.0.1:65536',
+      'http://localhost:1234/path','http://localhost:1234?x','https://localhost:1234',null]
+      .map(proxy=>[codex,{...agy,proxy}])]){
+    set(rows)
+    assert.throws(()=>configure(f.home),/loopback HTTP proxies/)
+  }
+  writeFileSync(join(f.storage,'installation.json'),JSON.stringify({...f.settings,verifyOnly:true}))
+  set([{kind:'agy-app-other'}])
+  const offline=configure(f.home)
+  assert.equal(offline.env.CODINGNS_CODEX_PROXY,'disabled')
+  assert.equal(offline.env.CODINGNS_ANTIGRAVITY_PROXY,'disabled')
 })

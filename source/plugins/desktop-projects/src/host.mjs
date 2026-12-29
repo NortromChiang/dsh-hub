@@ -31,6 +31,30 @@ export function projectMap(storage,repo){
     throw Error('Project map does not match the installation')
   return map
 }
+// Both launchers consume the same owner-only catalog as native history.
+// Non-HTTP values are rejected by the subscription adapter before launch.
+const blockedRoutes={CODINGNS_CODEX_PROXY:'disabled',CODINGNS_ANTIGRAVITY_PROXY:'disabled'}
+class CatalogRouteError extends Error {}
+function subscriptionRoutes(file,verifyOnly){
+  try{
+    const meta=lstatSync(file)
+    if(!meta.isFile()||meta.nlink!==1)throw Error()
+    const {sources}=JSON.parse(readFileSync(check(file,true),'utf8'))
+    if(verifyOnly&&Array.isArray(sources)&&!sources.some(s=>s.kind==='codex'||s.kind==='agy'))return blockedRoutes
+    function proxy(kind){
+      const rows=sources.filter(s=>s.kind===kind)
+      const value=rows.length===1&&rows[0].proxy
+      if(typeof value!=='string'||!/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):[1-9][0-9]{0,4}\/?$/u.test(value))
+        throw Error()
+      return new URL(value).origin
+    }
+    const codex=proxy('codex'),agy=proxy('agy')
+    if(codex===agy)throw Error()
+    return {CODINGNS_CODEX_PROXY:codex,CODINGNS_ANTIGRAVITY_PROXY:agy}
+  }catch{
+    throw new CatalogRouteError('Expected separate Codex and AGY loopback HTTP proxies in the private catalog.')
+  }
+}
 export function configure(home){
   const storage=check(join(home,'desktop-projects'),true)
   const data=JSON.parse(readFileSync(check(join(storage,'installation.json'),true)))
@@ -40,10 +64,12 @@ export function configure(home){
   const bin=join(runtime,'agy/bin')
   const codex='/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS'
   const path=[bin,codex,join(runtime,'node/bin'),'/opt/homebrew/bin','/usr/local/bin','/usr/bin','/bin','/usr/sbin','/sbin'].join(':')
-  const env={DSH_HISTORY_CATALOG_CONFIG:check(join(storage,'catalog/config.json'),true),
+  const verifyOnly=data.verifyOnly===true&&home!==join(homedir(),'.dsh')
+  const catalog=join(storage,'catalog/config.json')
+  const env={DSH_HISTORY_CATALOG_CONFIG:catalog,
     DSH_USAGE_LEDGER_DIRECTORY:check(join(storage,'ledger'),true),
     CODINGNS_AUTOMATIC_TURN_DB:join(storage,'automatic-turns.sqlite'),
-    CODINGNS_CODEX_PROXY:'http://127.0.0.1:18001',CODINGNS_ANTIGRAVITY_PROXY:'http://127.0.0.1:18002',
+    ...subscriptionRoutes(catalog,verifyOnly),
     AGY_CLI_DISABLE_AUTO_UPDATE:'true',PATH:bin+':'+codex+':'+(process.env.PATH||path)}
   const runner=check(join(repo,'scripts/dsh_open.py'))
   const report=check(join(repo,'scripts/open_dsh_usage.command'))
@@ -51,7 +77,6 @@ export function configure(home){
   if(process.platform==='darwin'&&data.macWeekly!==false){
     try{weekly=check(join(repo,'scripts/dsh_f1/source.py'))}catch{/* The project tree can run without the optional quota reader. */}
   }
-  const verifyOnly=data.verifyOnly===true&&home!==join(homedir(),'.dsh')
   const map=projectMap(storage,repo)
   // A fresh isolated profile can run local services before the optional map
   // exists. No remote connector or indexed launch is allowed in that state.
@@ -183,7 +208,14 @@ export function apply(ctx){
   if(process.platform!=='darwin')return
   let settings
   try{settings=configure(process.env.DSH_HOME||join(homedir(),'.dsh'))}
-  catch{ctx.logger.warn('Missing desktop project settings.');return}
+  catch(error){
+    if(error instanceof CatalogRouteError){
+      // Refuse inherited HTTP proxies if the registered subscription routes fail validation.
+      Object.assign(process.env,blockedRoutes)
+      ctx.logger.warn(error.message)
+    }else ctx.logger.warn('Missing desktop project settings.')
+    return
+  }
   // This dedicated desktop Host owns only its own CLI child launch configuration.
   Object.assign(process.env,settings.env)
   ctx.inject(['connection','webServer'],c=>{

@@ -48,6 +48,35 @@ def read(*items, long_stream=False):
 
 
 class ProfileTests(unittest.TestCase):
+    def test_subscription_proxies_match_local_catalog_and_remote_registration(self):
+        spec = importlib.util.spec_from_file_location("activity_source", Path(activity.__file__).with_name("source.py"))
+        source = importlib.util.module_from_spec(spec)
+        with patch.object(sys, "argv", [spec.origin, "0"]):
+            spec.loader.exec_module(source)
+        with tempfile.TemporaryDirectory() as folder:
+            source.home = Path(folder).resolve()
+            path = source.home / ".dsh/desktop-projects/catalog/config.json"
+            path.parent.mkdir(parents=True)
+            codex = dict(kind="codex", proxy="http://127.0.0.1:18001")
+            agy = dict(kind="agy", proxy="http://127.0.0.1:18002")
+            path.write_text(json.dumps(dict(sources=[agy, codex])))
+            path.chmod(0o600)
+            self.assertEqual(source.cli_env("codex")["HTTP_PROXY"], codex["proxy"])
+            self.assertEqual(source.cli_env("agy")["HTTPS_PROXY"], agy["proxy"])
+            path.chmod(0o644)
+            with self.assertRaises(ValueError):
+                source.cli_env("codex")
+            path.chmod(0o600)
+            for rows in ([codex], [codex, agy, agy], [codex, dict(agy, proxy=codex["proxy"])],
+                         [codex, dict(agy, proxy="http://example.invalid:1234")]):
+                path.write_text(json.dumps(dict(sources=rows)))
+                with self.assertRaises(ValueError):
+                    source.cli_env("agy")
+            source.n = 1
+            with patch.dict(os.environ, codexPort="18003", agyPort="18004"):
+                self.assertEqual(source.cli_env("codex")["HTTP_PROXY"], "http://127.0.0.1:18003")
+                self.assertEqual(source.cli_env("agy")["HTTP_PROXY"], "http://127.0.0.1:18004")
+
     def test_rpc_verifies_account_even_when_profile_is_unavailable(self):
         spec = importlib.util.spec_from_file_location("activity_source", Path(activity.__file__).with_name("source.py"))
         source = importlib.util.module_from_spec(spec)
