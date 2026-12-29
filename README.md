@@ -42,23 +42,23 @@
 
 ## 从干净检出开始
 
-从仓库根目录运行。按[工具版本](requirements/toolchain.json)准备 Node 24.22.3、npm 11.19.1、Python 3.9 或更高版本。没有 tomllib 时需要 tomli 或含对应模块的 pip。使用锁定的依赖树和三个已核准的 Linux Plan 辅件。输入目录、校验方法和限制见[八个安装包的重建步骤](docs/reproducible-build.md)。依赖、安装器及个人运行资料不会随 Git 分发。
+`develop` 保留逐次提交的开发历史，公开版将业务样例换成虚构的图册项目，并移除个人环境标识。历史验收记录只保留核验结果与测试覆盖。发布清单中的 `sourceCommit` 和包摘要对应当时实际验收的构建。公开历史经过脱敏，提交哈希与原始发布历史可能不同。
+
+以下命令检查源码与测试样例，使用 [工具版本](requirements/toolchain.json) 中的 Node 和 Python，无需部署插件。需要构建时，参见[离线构建步骤](docs/reproducible-build.md)。个人配置、依赖和安装包均在 Git 之外维护。
 
 ```sh
 umask 077
 mkdir -p "$PWD/../_tmp"
 export TMPDIR="$(cd ../_tmp && pwd -P)" PYTHONDONTWRITEBYTECODE=1
 python3 -B scripts/privacy.py history
-out="$(mktemp -d "$TMPDIR/hub-build.XXXXXXXX")/out"
-python3 -B scripts/build.py "$out" --node-modules "$MODULES" --sandbox-dir "$SANDBOX" --verify
-python3 -B scripts/promote.py "$out"
-python3 -B scripts/check_hub.py --tests
-python3 -B scripts/dsh_guard/search_fleet.py --offline
+python3 -B -m unittest discover -s tests -p 'test*.py'
+node --test source/plugins/desktop-projects/test/*.test.mjs
+node --test source/plugins/workflows/tests/atlas-gate.test.mjs
 ```
 
-`MODULES` 和 `SANDBOX` 使用绝对路径。也可按构建说明用 `--store-dir` 代替 `--node-modules`。离线检查不依赖个人配置。工具只从清单匹配的构建恢复本机 `release/latest/`，不会启动或改动 DSH。使用 `(cd release/latest && shasum -a 256 -c ../SHA256SUMS)` 逐包复核。
-
 ## 本机连接与发布
+
+公开源码在仓库上一级的 `_tmp/dsh-runtime/` 下查找 `node/bin/node`、`agy/bin/agy` 和 `tools/bin/`。桌面插件从私有目录配置的 `sources` 读取 `codex`、`agy` 各自唯一的 HTTP 回环代理。两个地址必须不同，缺失或冲突时会拒绝使用通用代理。准备升级旧安装时，请先核对工具位置和私有配置，并在隔离环境验收。
 
 1. 根据 [示例](config/dsh.example.toml) 在仓库根创建权限为 0600 的 `dsh.local.toml`。先确认文件不存在，避免覆盖已有登记。填写路径、工作区、主机映射与凭据引用。实际密钥、令牌和配对资料保留在原私有存储。
 2. 运行 `python3 -B scripts/hub_config.py` 和 `python3 -B scripts/project_runtime.py` 验证映射。生成运行配置前核对项目根、登录身份、桌面安装和原入口权限。使用 `--output` 只会创建新文件，禁止覆盖现有映射。

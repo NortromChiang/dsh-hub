@@ -1,6 +1,6 @@
 # 离线重建 DSH Hub 的八个安装包
 
-用包含[发布清单](../release/manifest.json)和[摘要表](../release/SHA256SUMS)的干净检出复核发布包。以下命令从仓库根目录执行，无需个人配置、订阅账号或远端连接。准备好本地输入后，构建和验证均可离线进行。
+开发分支可以独立构建并比对两次输出。[发布清单](../release/manifest.json)和[摘要表](../release/SHA256SUMS)记录上次验收的安装包。以下命令从仓库根目录执行，无需个人配置、订阅账号或远端连接。准备好本地输入后，构建和验证均可离线进行。
 
 ## 确认源码和工具
 
@@ -15,12 +15,7 @@ python3 --version
 node --version
 npm --version
 cat requirements/toolchain.json
-source_commit="$(node -p "require('./release/manifest.json').sourceCommit")"
-git rev-parse --verify "$source_commit^{commit}"
-git diff --exit-code "$source_commit" -- source/plugins requirements/guest.json
 ```
-
-`sourceCommit` 指向用于打包的源码提交。发布清单和验收记录可以在后续提交中更新，所以保留当前发布检出，核对插件目录与 Guest 版本文件是否一致。若克隆缺少该源码提交，先补齐对应历史。
 
 ## 准备两个输入目录
 
@@ -43,7 +38,31 @@ export MODULES="$deps/node_modules"
 
 [单独构建 Codingns4DSH](../source/plugins/codingns4dsh/BUILD.md) 时，`build-codingns.py --reference` 只接受固定的 UX29 参考包，从中取出并验证上述三项。下方的整套构建命令直接读取 `SANDBOX`。
 
-## 重建并比对
+## 验证开发分支
+
+公开历史中的源码、样例和路径已做脱敏。使用相同的锁定输入在两个空目录中构建，比较输出。此过程只在指定临时目录生成文件，保留已安装版本和发布清单。
+
+```sh
+work="$(mktemp -d "$TMPDIR/hub-compare.XXXXXXXX")"
+for pass in one two; do
+  python3 -B scripts/build.py "$work/$pass" --node-modules "$MODULES" --sandbox-dir "$SANDBOX" || exit 1
+  (cd "$work/$pass" && shasum -a 256 -c SHA256SUMS) || exit 1
+done
+diff -qr "$work/one" "$work/two"
+python3 -B scripts/privacy.py files "$work/one"/*.tgz
+```
+
+## 核对已发布版本
+
+以下步骤仅适用于保留原始构建提交的发布检出。公开副本的历史已改写，遇到无法解析的提交或摘要差异时，请停在开发分支验证步骤。保留正式校验规则和已有的发布记录。
+
+```sh
+source_commit="$(node -p "require('./release/manifest.json').sourceCommit")"
+git rev-parse --verify "$source_commit^{commit}"
+git diff --exit-code "$source_commit" -- source/plugins requirements/guest.json
+```
+
+`sourceCommit` 指向用于打包的源码提交。发布清单和验收记录可以在后续提交中更新，所以保留当前发布检出，核对插件目录与 Guest 版本文件是否一致。
 
 ```sh
 out="$(mktemp -d "$TMPDIR/hub-build.XXXXXXXX")/out"
@@ -57,7 +76,7 @@ python3 -B scripts/privacy.py files "$out"/*.tgz
 
 `--verify` 比较 Host、两端插件成员、文件名、版本和摘要。应得到八个不同的 TGZ，逐包校验均为 `OK`。Mac 和 Linux 各用五个包，其中 Codingns4DSH 和 Workflows 两端共用。输出目录的 `manifest.json` 只含 `host` 和 `profiles`，仓内清单另有 `sourceCommit`。核查第三方代码和图标时，按[第三方说明](../THIRD_PARTY_NOTICES.md)对照实包和源码。
 
-## 可选的本地回归
+## 已发布版本的可选本地回归
 
 仅在独立检出中执行以下步骤。[promote.py](../scripts/promote.py) 将已核对的八个包恢复到 Git 忽略的 `release/latest/`，不会切换运行中的插件。若该目录含有其他版本或未知文件，保留原目录并换用干净检出。
 
