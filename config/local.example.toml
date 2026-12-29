@@ -1,0 +1,12 @@
+# Put the private copy in dsh.local.toml (0600). Use a real DSH workspace ID.
+version = 2
+[desktop]
+data_dir = "~/.dsh"
+# Both subscriptions are optional. Omitted providers are disabled.
+providers = { codex = "disabled", agy = "disabled" }
+
+[[projects]]
+id = "atlas"
+host = "local"
+path = "~/Projects/atlas"
+workspace_id = "00000000-0000-4000-8000-000000000001"

@@ -10,7 +10,10 @@ from pathlib import Path
 import re
 import stat
 
-from dsh_tree.observer import registered_directory
+if __package__:
+    from .dsh_tree.observer import registered_directory
+else:
+    from dsh_tree.observer import registered_directory
 
 
 def require(value, reason):
@@ -32,22 +35,46 @@ def slug(value):
     return isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', value)
 
 
+def check_routes(providers, sources):
+    origins = set()
+    for kind, mode in providers.items():
+        rows = [s for s in sources if s['kind'] == kind]
+        require(len(rows) == (0 if mode == 'disabled' else 1), 'Source registration mismatch')
+        if mode == 'disabled':
+            continue
+        if mode == 'direct':
+            require('proxy' not in rows[0], 'Unexpected proxy on direct source')
+            continue
+        match = re.fullmatch(r'http://(127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0,4})/?',
+                             rows[0].get('proxy', ''))
+        require(match and int(match[2]) < 65536 and match.groups() not in origins,
+                'Expected distinct loopback HTTP proxies')
+        origins.add(match.groups())
+
+
 def projection(cfg):
     desktop = cfg['desktop']
     root = Path(desktop['data_dir'])
     store = root / 'desktop-projects'
     installation = private_json(desktop['installation'], store / 'installation.json')
-    projects = private_json(desktop['catalog'], store / 'catalog/config.json')['projects']
-    spaces = private_json(root / 'storages/workspace.json', root / 'storages/workspace.json')
+    version = cfg.get('version', 1)
+    catalog = private_json(desktop['catalog'], store / 'catalog/config.json')
+    projects = catalog['projects']
+    ids = desktop['local_ids']
+    if ids:
+        spaces = private_json(root / 'storages/workspace.json', root / 'storages/workspace.json')
+    if version == 2:
+        require(catalog['hostId'] not in {r['catalog_id'] for r in cfg['remote']},
+                'Duplicate history Host identity')
+        check_routes(desktop['providers'], catalog['sources'])
     repo = Path(installation['repo'])
-    tree = installation['tree']
+    tree = installation.get('tree', {})
     require(installation['version'] == 1 and not installation.get('verifyOnly')
-            and not tree.get('showValidation') and not tree.get('localOnly')
+            and not tree.get('showValidation') and not (tree.get('localOnly') and cfg['remote'])
             and repo.is_absolute() and repo.resolve(strict=True) == repo and repo.is_dir(),
             'Expected a daily desktop installation')
-    ids = desktop['local_ids']
-    require(isinstance(ids, list) and len(ids) == len(set(ids)) == 2 and all(map(slug, ids)),
-            'Expected two distinct local projects')
+    require(isinstance(ids, list) and len(ids) == len(set(ids)) and all(map(slug, ids))
+            and (ids or version == 2 and cfg['remote']), 'Expected distinct local projects')
     local = []
     for project_id in ids:
         matches = [p for p in projects if p['projectId'] == project_id]
@@ -60,7 +87,10 @@ def projection(cfg):
                 and sum(p['workspaceId'] == wid or str(path) in p['roots'] for p in projects) == 1,
                 'Local project binding mismatch')
         local.append(dict(projectId=project_id, workspaceId=wid, path=str(path)))
-    require(str(repo) in {p['path'] for p in local}, 'Missing main local project')
+    if version == 2:
+        require(local == cfg['local'], 'Local workspace differs from project registration')
+    else:
+        require(str(repo) in {p['path'] for p in local}, 'Missing main local project')
     remote = []
     for item in cfg['remote']:
         host, profile, state = item['label'], item['profile'], item['state']
@@ -69,17 +99,24 @@ def projection(cfg):
         # The first pilot used a namespaced fixture ID. Other registered
         # hosts use the profile directly. Neither can select a new workspace.
         prefix = item.get('validation_prefix', profile + '-' + (
-            host.split('.')[0] + '-' if profile == 'r1' else ''))
+            host.split('.')[0] + '-' if version == 1 and profile == 'r1' else ''))
         require(slug(prefix) and prefix.startswith(profile + '-') and prefix.endswith('-'),
                 'Bad fixture prefix')
         remote.append(dict(host=host, profile=profile, state=state, validationPrefix=prefix))
-    hosts = tree['hosts']
-    require(isinstance(hosts, list) and hosts and len(remote) == len(set(hosts)) == len(hosts)
+        if version == 2:
+            remote[-1].update(hostId=item['hostId'], projects=item['projects'])
+    hosts = tree.get('hosts', [])
+    if version == 2 and hosts == []:
+        hosts = [r['host'] for r in remote]
+    require(isinstance(hosts, list) and len(remote) == len(set(hosts)) == len(hosts)
             and {p['host'] for p in remote} == set(hosts)
             and {p['profile'] for p in remote} == {'r%d' % (i+1) for i in range(len(hosts))},
             'Remote profiles do not match the installation')
     remote.sort(key=lambda p: hosts.index(p['host']))
-    return dict(version=1, repo=str(repo), local=local, remote=remote)
+    result = dict(version=version, repo=str(repo), local=local, remote=remote)
+    if version == 2:
+        result['providers'] = desktop['providers']
+    return result
 
 
 def write_projection(path, data):
@@ -95,8 +132,10 @@ if __name__ == '__main__':
     from hub_config import load
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--config', type=Path)
     args = parser.parse_args()
-    data = projection(load())
+    data = projection(load(args.config))
     if args.output:
         write_projection(args.output, data)
-    print('Validated %d local and %d remote projects.' % (len(data['local']), len(data['remote'])))
+    print('Validated %d local projects, %d remote projects on %d Hosts.' %
+          (len(data['local']), sum(len(r.get('projects', [r])) for r in data['remote']), len(data['remote'])))

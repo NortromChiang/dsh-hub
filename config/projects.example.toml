@@ -1,0 +1,32 @@
+# One desktop project, two workspaces on an existing Linux Web Host.
+version = 2
+[desktop]
+data_dir = "~/.dsh"
+providers = { codex = "direct" }
+
+[[hosts]]
+id = "compute"
+label = "lab"
+port = 38101
+state = "compute-web"
+ssh = { address = "compute.example.invalid", port = 22, user = "developer", identity_file = "~/.ssh/id_ed25519" }
+providers = { codex = "proxy", agy = "direct" }
+proxy_ports = { codex = 18101 }
+
+[[projects]]
+id = "atlas"
+host = "local"
+path = "~/Projects/atlas"
+workspace_id = "00000000-0000-4000-8000-000000000001"
+
+[[projects]]
+id = "training"
+host = "compute"
+path = "/workspace/training"
+workspace_id = "00000000-0000-4000-8000-000000000002"
+
+[[projects]]
+id = "evaluation"
+host = "compute"
+path = "/workspace/evaluation"
+workspace_id = "00000000-0000-4000-8000-000000000003"
