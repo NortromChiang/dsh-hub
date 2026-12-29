@@ -62,7 +62,8 @@ function runtimeEnvironment(env) {
     if (typeof env[key] === 'string' && env[key].trim()) result[key] = env[key]
   }
   const configuredProxy = env.CODINGNS_ANTIGRAVITY_PROXY?.trim()
-  if (configuredProxy) {
+  if (configuredProxy === 'disabled') throw new Error('History route is disabled')
+  if (configuredProxy && configuredProxy !== 'direct') {
     const proxy = URL.parse(configuredProxy)
     if (proxy?.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(proxy.hostname)
       || proxy.username || proxy.password

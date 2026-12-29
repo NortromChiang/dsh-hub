@@ -8,7 +8,7 @@ import { openCodexSource } from './codex.mjs'
 const alias = value => typeof value === 'string' && /^[a-z0-9][a-z0-9._-]{0,119}$/i.test(value)
 const workspaceId = value => typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value)
 
-async function readConfig(configPath) {
+async function readConfig(configPath, sizeLimit = 16_384) {
   if (typeof configPath !== 'string' || !isAbsolute(configPath)) throw new Error('History configuration unavailable')
   const directory = await lstat(dirname(configPath))
   const uid = process.getuid()
@@ -18,7 +18,7 @@ async function readConfig(configPath) {
   const file = await open(configPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const info = await file.stat()
-    if (!info.isFile() || info.uid !== uid || info.nlink !== 1 || (info.mode & 0o077) || info.size > 16_384) {
+    if (!info.isFile() || info.uid !== uid || info.nlink !== 1 || (info.mode & 0o077) || info.size > sizeLimit) {
       throw new Error('History configuration file must be private to its OS owner')
     }
     return JSON.parse(await file.readFile('utf8'))
@@ -63,10 +63,11 @@ function lazyCodex(options, hint) {
 
 /** Desktop pilot configuration stays on the owning machine and is never accepted over HTTP. */
 export async function createConfiguredCatalog(configPath, taskLookup) {
-  const config = await readConfig(configPath)
+  // Bound the private document size instead of imposing a project count.
+  const config = await readConfig(configPath, 1_048_576)
   const { hostId, version, projects, sources, enableImport } = config
-  if (version !== 1 || !alias(hostId) || !Array.isArray(projects) || projects.length === 0 || projects.length > 32
-      || !Array.isArray(sources) || sources.length === 0 || sources.length > 3
+  if (version !== 1 || !alias(hostId) || !Array.isArray(projects)
+      || !Array.isArray(sources) || sources.length > 3
       || new Set(sources.map(source => source.kind)).size !== sources.length) throw new Error('Invalid history pilot configuration')
 
   const allowed = []
@@ -106,14 +107,19 @@ export async function createConfiguredCatalog(configPath, taskLookup) {
     }
     const env = { ...process.env }
     const proxyKey = kind === 'codex' ? 'CODINGNS_CODEX_PROXY' : 'CODINGNS_ANTIGRAVITY_PROXY'
+    const route = env[proxyKey]?.trim()
     if (proxy !== undefined) {
       const url = URL.parse(proxy)
       if (!url || url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
           || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
         throw new Error('Invalid local history proxy')
       }
+      if (route && URL.parse(route)?.origin !== url.origin) throw new Error('Conflicting history proxy route')
       env[proxyKey] = url.origin
-    } else delete env[proxyKey]
+    } else {
+      if (route && route !== 'direct') throw new Error('Conflicting direct history route')
+      delete env[proxyKey]
+    }
     const hint = { vendor: kind, hostId, origin: kind === 'codex' ? 'codex-local' : 'cli' }
     const adapter = kind === 'codex'
       ? lazyCodex({ hostId, command, cwd, pageSize, codexHome, env }, hint)
@@ -123,7 +129,8 @@ export async function createConfiguredCatalog(configPath, taskLookup) {
         } : {}),
       })
     if (kind === 'agy') adapter.hint = hint
-    nativeSources.push({ id, adapter })
+    // A desktop with only remote projects must never inventory the local account.
+    if (allowed.length) nativeSources.push({ id, adapter })
   }
   const folder = dirname(configPath)
   let usageEvidence = []

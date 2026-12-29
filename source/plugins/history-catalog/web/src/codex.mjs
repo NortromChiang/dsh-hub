@@ -403,7 +403,8 @@ function launchEnvironment(environment, codexHome) {
     if (text(environment[key])) env[key] = environment[key]
   }
   const proxy = text(environment.CODINGNS_CODEX_PROXY)
-  if (proxy) {
+  if (proxy === 'disabled') throw new Error('History route is disabled')
+  if (proxy && proxy !== 'direct') {
     const url = URL.parse(proxy)
     if (!url || url.protocol !== 'http:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
       throw new Error('Invalid Codex history proxy')
