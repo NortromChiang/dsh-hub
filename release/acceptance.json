@@ -5,10 +5,16 @@
   ],
   "host": "0.4.0-rc.1",
   "limitations": [
-    "Activation is pending."
+    "Live font scaling, main chat, side chat and Plan revision used the earlier font candidate with Workflows 1.2.4. The other plugin archives matched the final build.",
+    "The Workflows 1.2.5 cold-start follow-up exercise used synthetic rounds without a live model.",
+    "The signed Web test used a synthetic workspace. The paired-document size bridge was checked in a browser fixture.",
+    "Native macOS notification presentation, alternate subscriptions and live multi-role dispatch were not exercised in this UI smoke test.",
+    "The Linux-only runtime case was skipped on macOS. The installed Linux entry checks ran separately.",
+    "The remote search sample included Codex history on six hosts and side chats on four. No AGY text sample was available in the search probe. AGY catalog access was checked separately. One file search used the fallback path query."
   ],
   "linux": {
     "r1": {
+      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -23,9 +29,18 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      }
+      },
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
     },
     "r2": {
+      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -40,9 +55,18 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      }
+      },
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
     },
     "r3": {
+      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -57,9 +81,18 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      }
+      },
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
     },
     "r4": {
+      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -74,9 +107,18 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      }
+      },
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
     },
     "r5": {
+      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -91,9 +133,18 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      }
+      },
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
     },
     "r6": {
+      "activePlugins": 5,
       "cli": {
         "agy": {
           "acpList": true,
@@ -108,10 +159,20 @@
           "resumableChecks": 3,
           "version": "0.180.0"
         }
-      }
+      },
+      "installedEntryPass": 8,
+      "journalsPreserved": 3,
+      "queueClear": true,
+      "status": "verified",
+      "unauthenticatedStatus": 401,
+      "workspaceChecks": 3,
+      "originalContentPreserved": true,
+      "allFilesByteExact": true
     }
   },
   "mac": {
+    "activePlugins": 5,
+    "attachedJournals": 2,
     "cli": {
       "agy": {
         "acpList": true,
@@ -126,7 +187,22 @@
         "resumableChecks": 3,
         "version": "0.180.0-alpha.5.1"
       }
-    }
+    },
+    "continuity": {
+      "originalContentPreserved": true,
+      "allFilesByteExact": false
+    },
+    "entryPoints": 4,
+    "localWorkspaces": 2,
+    "preserved": {
+      "config": true,
+      "queue": true,
+      "receipts": true,
+      "schedules": true,
+      "workspaces": true
+    },
+    "queueClear": true,
+    "status": "verified"
   },
   "macSha256": "22a32eee02d4d61c4d5349da15d9701eae8495de85a4995c9090195acc5e3a19",
   "macSha256Source": "Signed arm64 build from the stable Mac feed. The feed provides SHA-512 and byte length.",
@@ -146,8 +222,172 @@
   "runtimeLockSha256": "74d465e427d2ba72120585ac3a705057350019bbd29fa21af898a035ffaa48a6",
   "runtimeSha256": "2af469252ddb5b2ec4b394ecb77233a7037d64355fe815da8110ca129462ddd2",
   "sourceCommit": "eade988dad6b19e0254c940dc8b4e4ef35d8f643",
-  "status": "pending-activation",
+  "status": "verified",
   "tests": {
+    "beforeActivation": {
+      "fleetReplay": {
+        "installedEntryPassPerLinuxHost": 8,
+        "nodePass": 252,
+        "pickerPass": 4,
+        "pythonPass": 4,
+        "selectorPass": 3
+      },
+      "hub": {
+        "nodePass": [
+          48,
+          334,
+          9,
+          9,
+          64
+        ],
+        "pythonPass": [
+          58,
+          14,
+          9
+        ]
+      },
+      "workflows": "1.2.3"
+    },
+    "candidateHub": {
+      "nodePass": [
+        51,
+        344,
+        9,
+        9,
+        64
+      ],
+      "pythonPass": [
+        58,
+        14,
+        9
+      ]
+    },
+    "deployment": {
+      "faultChecksPerLinuxHost": 8,
+      "isolatedEntryTestsPerLinuxHost": 8,
+      "linuxPlanWorkspaceCheckPassedHosts": 6
+    },
+    "fleetReplay": {
+      "installedEntryPassPerLinuxHost": 8,
+      "nodePass": 252,
+      "pickerPass": 4,
+      "pythonPass": 4,
+      "selectorPass": 3
+    },
+    "followup": {
+      "browserObservation": {
+        "completedProgress": "8/8",
+        "fullPageReload": true,
+        "panelRefresh": true,
+        "source": "Operator confirmation in the isolated Web fixture"
+      },
+      "installedDesktopObservation": {
+        "answerVisible": true,
+        "panelRefresh": true,
+        "sameConversation": true,
+        "allGoalsCompleted": true,
+        "composerMatchesPanel": true
+      },
+      "syntheticColdStart": {
+        "displayDone": 8,
+        "displayTotal": 8,
+        "modelTurns": 0,
+        "rounds": [
+          "completed",
+          "cancelled",
+          "completed"
+        ],
+        "webReady": true
+      },
+      "workflowTestsPassed": 344,
+      "workflows": "1.2.5"
+    },
+    "fontCandidate": {
+      "browserBasesPx": [
+        14,
+        17,
+        20,
+        22,
+        10,
+        14
+      ],
+      "editorAndTerminalIsolation": "browser fixture",
+      "liveScaleMeasured": [
+        "workspace",
+        "session",
+        "preset",
+        "model",
+        "history",
+        "usage",
+        "workflow",
+        "slash-options"
+      ],
+      "liveSmoke": {
+        "effort": "low",
+        "mainTurns": 4,
+        "markdown": [
+          "h2",
+          "li",
+          "strong",
+          "code"
+        ],
+        "model": "gpt-6.1-terra",
+        "planExited": true,
+        "planRevision": true,
+        "previewUpdated": true,
+        "provider": "codex",
+        "restoredDefaultPx": 14,
+        "revisionFileMatched": true,
+        "sampleVerified": true,
+        "sideCursorUnchanged": true,
+        "sideTurns": 1,
+        "writesBeforeApproval": 0
+      },
+      "modeChangeAndCancel": true,
+      "offlineBrowserPass": 7,
+      "pairedDocument": "browser fixture",
+      "reloadRetainedPx": 22,
+      "signedWebBasesPx": [
+        14,
+        17,
+        22,
+        10,
+        14
+      ],
+      "singleSlashMenuCases": 3,
+      "workflows": "1.2.4"
+    },
+    "hub": {
+      "nodePass": [
+        51,
+        344,
+        9,
+        9,
+        64
+      ],
+      "pythonPass": [
+        58,
+        14,
+        9
+      ]
+    },
+    "liveSearchHosts": {
+      "agySample": 0,
+      "all": 6,
+      "branch": 6,
+      "dshAnchor": 6,
+      "file": 6,
+      "fileSample": 5,
+      "native": 6,
+      "nativeAnchor": 6,
+      "sideAnchor": 4,
+      "sideSample": 4,
+      "text": 6
+    },
+    "offlineSearch": {
+      "aliasReplay": 2,
+      "titleReplay": 1
+    },
     "runtime": {
       "linuxRuntime": {
         "cancelled": 0,
@@ -177,6 +417,10 @@
   },
   "validation": {
     "archivesMatchedAcrossBuilds": 8,
-    "baseline": "848e3717b184e2db8481568216c7494e5eabe713e167faff519c3a7a32743e85"
+    "baseline": "848e3717b184e2db8481568216c7494e5eabe713e167faff519c3a7a32743e85",
+    "completeProfiles": 7,
+    "fleetUniform": true,
+    "partialProfiles": 0,
+    "servedWorkflowClientSha256": "4ed5421c79a34584aba60427262d4343ff421df8a777d2c29b8c3815cf5385c3"
   }
 }
