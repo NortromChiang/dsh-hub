@@ -3,7 +3,7 @@ import {unconfirmed,checking,startCheck,pendingCheck,checkFiles} from './team-re
 import {inPlan,readOnlyTurn} from './team-design.mjs'
 import {pending,terminal} from './team-journal.mjs'
 import {dispatchById,inactive} from './team-plan.mjs'
-import {acknowledge,batch,claimable,markUnknown,openLease,settle} from './team-mailbox.mjs'
+import {acknowledge,batch,claimable,markUnknown,observedOwnerQuestion,openLease,settle} from './team-mailbox.mjs'
 
 export const itemById=(run,id)=>run.outbox.find(x=>x.id===id)
 export const sessionLease=(run,sessionId)=>run?.outbox.find(o=>o.sessionId===sessionId&&openLease(o))
@@ -221,8 +221,9 @@ export function runner({book,workspaceId,root,driver,member,bind,release,delay=1
       if(verify)check(guard(),'派工状态已变化')
       const proof=verify?{check:guard,readOnly:safeRead,
         signal:AbortSignal.any([lifetime.signal,AbortSignal.timeout(30000)])}:{}
+      const observedOwnerPrompt=observedOwnerQuestion(r,o)?o.prompt:undefined
       result=await driver.inspect(session,key,o.binding,o.attachments?.length||o.observed?undefined:o.prompt,
-        undefined,{managed:true,explicit,thread:o.thread,plan:o.plan,nativeHash:o.nativeHash,...proof})
+        undefined,{managed:true,explicit,observedOwnerPrompt,thread:o.thread,plan:o.plan,nativeHash:o.nativeHash,...proof})
       if(o.plan!==undefined&&result.status==='completed')check(result.nativeHash&&
         (!o.nativeHash||result.nativeHash===o.nativeHash)&&driver.planMatches(session,o.plan,result.nativeHash),
         '不能核实原生 Plan 或同一执行线程')
@@ -232,6 +233,8 @@ export function runner({book,workspaceId,root,driver,member,bind,release,delay=1
     r=book.read(id)
     o=itemById(r,key)
     if(!openLease(o)||verify&&r.version!==version)return
+    if(result.code==='ADMISSION_BLOCKED'&&result.undelivered&&
+      (r.version!==version||book.binding(session)?.runId!==id||!member(session)))return
     if(!verify&&result.retryable&&result.code===unconfirmed&&r.phase==='running'&&
         !o.observed&&!o.attachments?.length&&o.phase!=='unknown'){
       edit(id,'receipt_check',next=>startCheck(itemById(next,key),Date.now()),{request:key,session})

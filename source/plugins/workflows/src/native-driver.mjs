@@ -197,17 +197,21 @@ function claimedInput({state,user,events},requestId,prompt) {
   return user ? events.at(-4)?.type === 'turn/end' : events.slice(0,-3).every(e=>e.type === 'model/selection')
 }
 
+// A Host admission guard can reject after claim, before user/message or
+// request/header. Match the exact enqueue/claim and blocked turn only.
+function refusedClaim(view,requestId,prompt) {
+  const {state,events}=view
+  const end=events.at(-1)
+  return !activity(state) && end?.type==='turn/end' && end.data.reason?.kind==='blocked' &&
+    events.at(-3)?.data.turn===end.data.turn &&
+    claimedInput({...view,state:{...state,running:true},events:events.slice(0,-1)},requestId,prompt)
+}
+
 function classify(view, requestId, route, prompt) {
   const {state, user, events} = view
   const queued = state.queue?.filter(q => q.placement !== 'context') ?? []
   if (queued.some(q => q.rpcId !== requestId) || queued.length > 1) return conflict('OTHER_INPUT')
-  // A Host admission guard can reject after claim, before user/message or
-  // request/header. Match the exact enqueue/claim and blocked turn only.
-  const end=events.at(-1)
-  if (!activity(state) && end?.type==='turn/end' && end.data.reason?.kind==='blocked' &&
-      events.at(-3)?.data.turn===end.data.turn &&
-      claimedInput({...view,state:{...state,running:true},events:events.slice(0,-1)},requestId,prompt))
-    return {status:'failed',code:'ADMISSION_BLOCKED'}
+  if (refusedClaim(view,requestId,prompt)) return {status:'failed',code:'ADMISSION_BLOCKED'}
   if (!queued.length && claimedInput(view,requestId,prompt)) return {status:'queued'}
   const last = lastInput(view)
   if (last.requestId === requestId && prompt !== undefined) {
@@ -772,6 +776,24 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
     return {...result,verified:true}
   }
 
+  // An observed composer input can be rewritten by translation or include
+  // attachments. Use its text only to prove non-delivery, never to verify
+  // an answer. A gap in the filtered suffix could hide a step or tool event.
+  function refusedOwner(sessionId,requestId,route,view,prompt) {
+    if (!route || !own(prompt) || view.state.running!==false || !refusedClaim(view,requestId,prompt)) return false
+    const tail=view.events.slice(-5)
+    const [previous,put,start]=tail
+    if (tail.length!==5 || previous.type!=='turn/end' || !Number.isSafeInteger(start.data.turn) ||
+        previous.data.turn!==start.data.turn-1 || tail.some((e,i)=>e.seq!==view.state.cursor-4+i)) return false
+    const cross=get('historyImport')?.crossProvider
+    if (cross?.supports?.(sessionId)!==true ||
+        cross.receipt(sessionId,{rpcId:requestId,dshMessageId:put.data.inserted[0].id})!==null ||
+        cross.receipt(sessionId,{dshTurn:start.data.turn})!==null) return false
+    const {workspaceId,path}=routes.get(sessionId)
+    const {config,current}=ownerHere(workspaceId,path,sessionId,view)
+    return get('agents').get(sessionId)?.status==='idle' && sameBinding(config,route) && sameModel(current,route)
+  }
+
   async function inspect(sessionId, requestId, binding, prompt, ownerState, workflow={}) {
     const ids = {sessionId,requestId}
     try {
@@ -784,6 +806,9 @@ export function nativeDriver(ctx, {readIdentity,waitForCatalog=ms=>new Promise(r
       const view = await suffix(ctl,sessionId,route?.adapterId === 'codex')
       if (ownerState) ownerIdentity(sessionId,route,ownerState)
       let result = classify(view,requestId,route,prompt)
+      if (workflow.managed===true && !ownerState && prompt===undefined && result.status==='unknown' &&
+          refusedOwner(sessionId,requestId,route,view,workflow.observedOwnerPrompt))
+        return {...ids,status:'failed',code:'ADMISSION_BLOCKED',undelivered:true}
       if(workflow.explicit===true&&!ownerState&&result.code==='MODEL_CHANGED')
         result=reconcileSelection(sessionId,requestId,route,view,prompt,workflow.thread)??result
       if (result.status === 'completed') {

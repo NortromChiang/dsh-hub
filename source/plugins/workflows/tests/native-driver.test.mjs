@@ -1,8 +1,13 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
+import {mkdtempSync,realpathSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {nativeDriver} from '../src/native-driver.mjs'
 import {normalize} from '../src/plan.mjs'
+import {teamEngine} from '../src/team-engine.mjs'
+import {settle} from '../src/team-mailbox.mjs'
 
 const agy = {provider:'agy',model:'Gemini Neon',effort:'xhigh'}
 const codex = {provider:'codex',model:'GPT-6.2 Sol',effort:'ultra'}
@@ -985,6 +990,108 @@ test('a blocked pre-step with an exact inbox claim is a refusal, never a lost or
     assert.notEqual((await f.d.inspect(sessionId,requestId,agy,'other')).code,'ADMISSION_BLOCKED')
     f.events.at(-1).data.turn=7
     assert.notEqual((await f.d.inspect(sessionId,requestId,agy,prompt)).code,'ADMISSION_BLOCKED')
+  }
+})
+
+test('only a contiguous refused owner follow-up with no conflicting native evidence is undelivered',async()=>{
+  for(const change of ['none','text','source','attachment','turn','claim','step','tool','late','busy','active',
+    'agent','approval','queued','cursor','route','unsupported','rpc','message','turn receipt']){
+    const f=await claimed(true)
+    const m=f.events.at(-3).data.inserted[0]
+    if(change==='text')m.content[0].text+='!'
+    if(change==='source')m.source.kind='retry'
+    if(change==='attachment')m.content.push({type:'file',receiptId:'file'})
+    if(change==='claim')f.events.at(-1).data.removedCount=2
+    if(change==='step')f.emit('step/start',{turn:2,step:1})
+    if(change==='tool')f.emit('tool/call',{turn:2,step:1})
+    f.end('blocked',change==='turn'?3:2)
+    if(change==='late')f.emit('session/title',{})
+    if(change==='busy')f.services.codingNsSidechat.busy=()=>true
+    if(change==='active')f.state.running=true
+    if(change==='agent')f.agent.status='running'
+    if(change==='approval')f.state.pendingInput.push({kind:'approval'})
+    if(change==='queued')f.state.queue.push({rpcId:'other'})
+    if(change==='cursor')f.agent.session.seq++
+    f.services.historyImport={crossProvider:{
+      route:()=>change==='route'?{}:null,supports:()=>change!=='unsupported',
+      receipt:(_,q)=>(change==='rpc'&&q.rpcId===requestId||change==='message'&&q.dshMessageId===m.id||
+        change==='turn receipt'&&q.dshTurn===2)?{phase:'not-dispatched'}:null}}
+    const result=await f.d.inspect(sessionId,requestId,agy,undefined,undefined,
+      {managed:true,observedOwnerPrompt:prompt})
+    if(change==='none')assert.deepEqual(result,{sessionId,requestId,status:'failed',code:'ADMISSION_BLOCKED',undelivered:true})
+    else{
+      assert.notEqual(result.code,'ADMISSION_BLOCKED',change)
+      assert.notEqual(result.undelivered,true,change)
+    }
+  }
+})
+
+test('a rejected direct question ends alone, never resends and leaves the eight completed tasks intact',async t=>{
+  const f=setup()
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'owner-followup-')))
+  f.project.path=f.agent.session.header.cwd=root
+  f.services.codingNsSessionModels.workflowTools=1
+  f.services.sandboxPolicy={resolve:()=>({mode:'workspace-write'})}
+  await f.create()
+  const engine=teamEngine({root,workspaceId:'w',hostId:'local',directory:join(root,'journal'),auto:false,
+    driver:f.d,workspace:()=>f.project})
+  t.after(async()=>{await engine.close();rmSync(root,{recursive:true,force:true})})
+  const rpc=(action,args)=>engine.rpc('workflows/'+action,{workspaceId:'w',sessionId,...args})
+  const run=async runId=>(await rpc('team',{runId})).run
+  const call=(action,data)=>engine.scope({sessionId}).invoke({action,data})
+  const first=await rpc('activate',{requestId:'first',text:prompt})
+  await engine.step()
+  const key=f.state.queue[0].rpcId
+  f.begin(key)
+  engine.observe(sessionId,[user(key)])
+  const tasks=Array.from({length:8},(_,i)=>({id:'task'+i}))
+  call('create_run',{workflow:'investigation',tasks})
+  for(const task of tasks)call('update_task',{task:task.id,status:'completed',summary:'done'})
+  call('finish',{summary:'done'})
+  f.answer();f.end()
+  await engine.step()
+  const prior=await run(first.id)
+  assert.equal(prior.phase,'completed')
+  assert.equal(prior.done,8)
+  f.services.historyImport={crossProvider:{supports:()=>true,receipt:()=>null}}
+  await f.send()
+  f.state.queue=[]
+  f.emit('turn/start',{turn:2})
+  f.emit('agent/inbox/spliced',{target:'next-turn',start:0,removedCount:1,inserted:[]})
+  engine.observe(sessionId,[user()])
+  f.end('blocked',2)
+  await engine.step()
+  const followup=await run()
+  assert.equal(followup.previous,first.id)
+  assert.deepEqual((await rpc('team')).displayRun,prior)
+  assert.equal(followup.phase,'cancelled')
+  assert.match(followup.reason,/未送达.*重新发送/u)
+  assert.deepEqual(followup.outbox,[])
+  await engine.step()
+  assert.equal(engine.health().unsettled,0)
+  assert.equal(f.calls.filter(x=>x==='prompt').length,2)
+  assert.deepEqual(await run(first.id),prior)
+})
+
+test('a refusal cannot dismiss work, another input or an unconfirmed delivery',()=>{
+  for(const change of ['workflow','task','dispatch','message','queued','fresh','activation','wake','other','uncertain']){
+    const item={id:requestId,sessionId,observed:true,kind:'owner',phase:'sent'}
+    const run={owner:sessionId,previous:'prior',phase:'running',authority:{},tasks:[],dispatches:[],
+      messages:[],patches:[],decisions:[],outbox:[item]}
+    const result={sessionId,requestId,status:'failed',code:'ADMISSION_BLOCKED',undelivered:true}
+    if(change==='workflow')run.workflow='investigation'
+    if(change==='task')run.tasks.push({id:'target'})
+    if(change==='dispatch')run.dispatches.push({id:'worker',phase:'running'})
+    if(change==='message')run.messages.push({state:'pending'})
+    if(change==='queued')run.outbox.push({id:'later',phase:'queued'})
+    if(change==='fresh')delete run.previous
+    if(change==='activation')delete item.observed
+    if(change==='wake')item.kind='wake'
+    if(change==='other')result.requestId='other'
+    if(change==='uncertain')delete result.undelivered
+    settle(run,item,result)
+    assert.equal(run.phase,'blocked',change)
+    if(change==='queued')assert.equal(run.outbox[1].phase,'queued')
   }
 })
 

@@ -169,6 +169,16 @@ function holdUnsentWorker(run,d,item,receipt){
   return true
 }
 
+// Only the first direct composer input of a fresh, otherwise empty round
+// can be dismissed on a proven refusal. Never close a dispatch or a wake.
+export function observedOwnerQuestion(run,item){
+  return !!run.previous&&['running','blocked'].includes(run.phase)&&!run.workflow&&!run.delivery&&
+    !run.authority.delivery&&!run.requestFinish&&!run.tasks.length&&!run.dispatches.length&&
+    !run.messages.length&&!run.patches.length&&!run.decisions.length&&
+    run.outbox.length===1&&run.outbox[0]===item&&item.kind==='owner'&&item.observed===true&&
+    item.sessionId===run.owner&&!item.dispatchId&&!item.attachments?.length
+}
+
 // A tool response alone never closes a dispatch. Native completion, tool
 // result and optional repository evidence have to agree on the same attempt.
 export function settle(run,item,receipt) {
@@ -197,6 +207,14 @@ export function settle(run,item,receipt) {
     return true
   }
   if(receipt.status!=='completed'||receipt.executionIssue){
+    if(receipt.status==='failed'&&receipt.code==='ADMISSION_BLOCKED'&&receipt.undelivered===true&&
+      !receipt.executionIssue&&receipt.requestId===item.id&&receipt.sessionId===item.sessionId&&
+      observedOwnerQuestion(run,item)){
+      item.undelivered=true
+      run.phase='cancelled'
+      run.reason='追问未送达模型。请在当前会话重新发送原问题。'
+      return true
+    }
     if(item.kind==='wake'&&receipt.status==='failed'&&receipt.undelivered===true)item.undelivered=true
     run.phase='blocked'
     run.reason=receipt.code||receipt.executionIssue||'主会话被停止，请核对执行状态'
