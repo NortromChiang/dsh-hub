@@ -1,6 +1,7 @@
 """Open the signed DSH guest with a private SSH forward and no public listener."""
 from pathlib import Path
-import os, subprocess, sys, time, socket
+import os, subprocess, sys, time, socket, inspect
+from dsh_tree.observer import registered_roots, require
 from dsh_remote import Remote, checked, repo
 from dsh_deploy import run
 args=sys.argv[2:]
@@ -8,18 +9,24 @@ checked(args in ([],['--check'],['--tree'],['--tree','--check']),'Unknown window
 scoped='--tree' in args
 check='--check' in args
 r=Remote(int(sys.argv[1]))
+checks=inspect.getsource(require)+inspect.getsource(registered_roots)
 ready=r.read("""cd "$base"
 test -O .
 test "$(stat -c %a .)" = 700
 test "$(realpath .)" = "$base"
 test -e catalog/imports.sqlite
 test -f catalog/config.json
-if test "$stage" != r1; then test "$(cat stage-id)" = "$hostId"; fi
+if test "$stage" != r1 || test "$DSH_PROJECT_SCHEMA" = 2; then test "$(cat stage-id)" = "$hostId"; fi
 python3 -B - <<'PY'
 import json,os
+from pathlib import Path
+class ConfigurationError(Exception):
+    pass
+"""+checks+"""
 cfg=json.load(open('catalog/config.json'))
-expected=os.environ['DSH_CATALOG_ID'] if os.environ['stage']=='r1' else os.environ['hostId'].split(':')[-1]
-assert cfg['hostId']==expected and sum(p['roots']==[os.environ['worktree']] for p in cfg['projects'])==1
+expected=os.environ['DSH_CATALOG_ID'] if os.environ['stage']=='r1' or os.environ['DSH_PROJECT_SCHEMA']=='2' else os.environ['hostId'].split(':')[-1]
+require(cfg['hostId']==expected)
+registered_roots(cfg)
 PY
 if test -f runtime/web.pid; then
  if kill -0 "$(cat runtime/web.pid)" 2>/dev/null; then echo active; else echo stale; fi

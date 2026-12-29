@@ -238,6 +238,41 @@ def connect_api(origin, launch, cookies):
     return api_lifetime(origin, cookies)
 
 
+def enabled_routes_ready(routes):
+    return all(ok for kind, ok in routes.items()
+               if os.environ.get('DSH_' + kind.upper() + '_MODE', 'proxy') != 'disabled')
+
+
+def registered_roots(cfg):
+    """Bind the exact remote catalog before a launch, including all primary roots."""
+    if os.environ.get('DSH_PROJECT_SCHEMA', '1') == '1':
+        require(sum(p['roots'] == [os.environ['worktree']] for p in cfg['projects']) == 1)
+        return {os.environ['worktree']}
+    require(os.environ['DSH_PROJECT_SCHEMA'] == '2')
+    bindings = json.loads(os.environ['DSH_PROJECT_BINDINGS'])
+    by_id = {p['projectId']: p for p in cfg['projects']}
+    require(bindings and len(by_id) == len(cfg['projects']))
+    roots = set()
+    for item in bindings:
+        row = by_id.get(item['projectId'])
+        root = item['path']
+        require(row and row['workspaceId'] == item['workspaceId'] and row['roots'] == [root])
+        require(Path(root).is_dir() and str(Path(root).resolve()) == root)
+        require(root not in roots and sum(p['roots'] == [root] for p in cfg['projects']) == 1)
+        roots.add(root)
+    for kind in ('codex', 'agy'):
+        mode = os.environ['DSH_' + kind.upper() + '_MODE']
+        rows = [row for row in cfg['sources'] if row['kind'] == kind]
+        if mode == 'disabled':
+            require(not rows)
+        elif mode == 'direct':
+            require(len(rows) == 1 and 'proxy' not in rows[0])
+        else:
+            require(mode == 'proxy' and len(rows) == 1 and
+                    rows[0].get('proxy') == 'http://127.0.0.1:' + os.environ[kind+'Port'])
+    return roots
+
+
 class Observer:
     def __init__(self, profile):
         self.stage = os.environ['stage']
@@ -245,7 +280,7 @@ class Observer:
         self.profile = profile
         self.standby = False
         base = Path(os.environ['base'])
-        if self.stage != 'r1':
+        if self.stage != 'r1' or os.environ.get('DSH_PROJECT_SCHEMA') == '2':
             require((base/'stage-id').read_text().strip() == os.environ['hostId'])
         self.root = base
         self.runtime = self.root/'runtime'
@@ -260,9 +295,9 @@ class Observer:
 
     def checked_config(self):
         cfg = read_json(self.config_path)
-        expected = os.environ['DSH_CATALOG_ID'] if self.stage == 'r1' else os.environ['hostId'].split(':')[-1]
+        expected = os.environ['DSH_CATALOG_ID'] if self.stage == 'r1' or os.environ.get('DSH_PROJECT_SCHEMA') == '2' else os.environ['hostId'].split(':')[-1]
         require(cfg['hostId'] == expected)
-        require(sum(p['roots'] == [os.environ['worktree']] for p in cfg['projects']) == 1)
+        self.primary_roots = registered_roots(cfg)
         return cfg
 
     def close(self):
@@ -333,6 +368,11 @@ class Observer:
                 self.launch_env[key] = value.decode()
         require(self.launch_env.get('DSH_HOME') == str(self.root/'dsh-home'))
         require(self.launch_env.get('DSH_HISTORY_CATALOG_CONFIG') == str(self.config_path))
+        if os.environ.get('DSH_PROJECT_SCHEMA') == '2':
+            for kind, key in [('codex','CODINGNS_CODEX_PROXY'),('agy','CODINGNS_ANTIGRAVITY_PROXY')]:
+                mode = os.environ['DSH_' + kind.upper() + '_MODE']
+                expected = 'http://127.0.0.1:' + os.environ[kind+'Port'] if mode == 'proxy' else mode
+                require(self.launch_env.get(key) == expected)
 
     def post(self, path, body, timeout=15):
         request = Request(self.origin + path, data=json.dumps(body).encode(), method='POST',
@@ -499,7 +539,11 @@ class Observer:
         for kind, key in [('codex', 'CODINGNS_CODEX_PROXY'), ('agy', 'CODINGNS_ANTIGRAVITY_PROXY')]:
             url = 'http://127.0.0.1:'+str(int(os.environ[kind+'Port']))
             routes = [s.get('proxy') for s in self.config['sources'] if s['kind'] == kind]
-            configured[kind] = self.launch_env.get(key) == url and routes == [url]
+            mode = os.environ.get('DSH_' + kind.upper() + '_MODE', 'proxy')
+            if mode == 'direct':
+                configured[kind] = self.launch_env.get(key) == 'direct' and routes == [None]
+            else:
+                configured[kind] = mode == 'proxy' and self.launch_env.get(key) == url and routes == [url]
         return configured
 
     def routes(self):
@@ -508,6 +552,9 @@ class Observer:
         endpoints = {}
         refresh = time.monotonic() >= self.probe_due
         for kind in health:
+            if os.environ.get('DSH_' + kind.upper() + '_MODE', 'proxy') != 'proxy':
+                endpoints[kind] = None
+                continue
             port = int(os.environ[kind+'Port'])
             url = 'http://127.0.0.1:'+str(port)
             endpoints[kind] = url
@@ -519,7 +566,7 @@ class Observer:
                     self.proxy_up[kind] = False
             health[kind] &= self.proxy_up.get(kind,False)
         if refresh:
-            self.probe_due = time.monotonic() + (15 if all(health.values()) else 3)
+            self.probe_due = time.monotonic() + (15 if enabled_routes_ready(health) else 3)
         # Only inspect proxy variables on the CLI processes launched by this DSH.
         for group in (Path('/proc')/self.pid/'task').glob('*/children'):
             try:
@@ -536,6 +583,10 @@ class Observer:
                     data = {key.lower(): value for key, _, value in
                             (pair.partition(b'=') for pair in (folder/'environ').read_bytes().split(b'\0'))
                             if key.lower() in {b'http_proxy', b'https_proxy', b'all_proxy'}}
+                    if endpoints[kind] is None:
+                        if data:
+                            health[kind] = False
+                        continue
                     expected = endpoints[kind].encode()
                     if data.get(b'http_proxy') != expected or data.get(b'https_proxy') != expected or data.get(b'all_proxy'):
                         health[kind] = False
@@ -564,7 +615,7 @@ class Observer:
             require(directory and [directory] == p['roots'] and Path(directory).resolve() == Path(directory))
             ids = set(workspace['sessionIds'])
             projects.append(dict(projectId=p['projectId'], workspaceId=p['workspaceId'],
-                                 primary=directory == os.environ['worktree'],
+                                 primary=directory in self.primary_roots,
                                  title=workspace['title'], path=directory,
                                  ids=ids, archivedIds=ids & archived))
         require(len(projects) == len({p['workspaceId'] for p in projects}) == len({p['projectId'] for p in projects}))
@@ -676,7 +727,12 @@ class Observer:
                 if (isinstance(pulse, dict) and pulse.get('kind') in ('done', 'plan', 'approval', 'question', 'failed')
                         and type(pulse.get('seq')) is int):
                     s['pulse'] = dict(kind=pulse['kind'], seq=pulse['seq'])
-        return dict(projects=projects, providers=self.routes())
+        state = dict(projects=projects, providers=self.routes())
+        if os.environ.get('DSH_PROJECT_SCHEMA') == '2':
+            state['hostId'] = os.environ['hostId']
+            state['disabledProviders'] = [k for k in ('codex','agy')
+                                          if os.environ['DSH_' + k.upper() + '_MODE'] == 'disabled']
+        return state
 
     def can_park(self):
         # Read again at handoff. A blank can become busy between publishing
@@ -707,7 +763,7 @@ class Observer:
             # Listing checks the source identity of all adapters in the installed catalog.
             # A configuration conflict is unsafe. A transiently unavailable listener
             # can still yield a verified partial page from other catalog sources.
-            if not all(self.configured_routes().values()):
+            if not enabled_routes_ready(self.configured_routes()):
                 return {'error':'route-unavailable'}
             if 'search' in data:
                 query = data['search']
@@ -734,7 +790,7 @@ class Observer:
                 request['finder'] = True
             if data.get('cursor'):
                 request['cursor'] = data['cursor']
-            elif data.get('refresh') is True and all(self.routes().values()):
+            elif data.get('refresh') is True and enabled_routes_ready(self.routes()):
                 request['refresh'] = True
             page = self.post('/api/dsh-history-catalog', request, timeout=65)
             if found.get('archivedIds'):

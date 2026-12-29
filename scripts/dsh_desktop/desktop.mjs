@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const stage=process.env.DSH_STAGE
-assert.match(stage??'',/^[1-6]$/)
-export const root = join(import.meta.dirname, '../../../_tmp/dsh-runtime/r'+stage, 'desktop-profile')
+assert.match(stage??'',/^[1-9][0-9]{0,2}$/)
+const slots=JSON.parse(execFileSync('python3',['-B',join(import.meta.dirname,'../hub_config.py'),'guest-slots'],{encoding:'utf8'}))
+assert.ok(Number(stage)<slots.length,'Unregistered remote project')
+const slot=slots[Number(stage)]
+assert.ok(slot==='r'+stage||/^host-[0-9a-f]{64}$/.test(slot))
+export const root = join(import.meta.dirname, '../../../_tmp/dsh-runtime',slot, 'desktop-profile')
 export const workspace = join(root, 'workspace')
 for (const path of [root, workspace, join(root, 'tmp'), join(root, 'dsh-home')]) {
   mkdirSync(path, {recursive:true,mode:0o700})

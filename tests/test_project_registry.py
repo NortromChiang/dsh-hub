@@ -8,7 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from hub_config import validate, tomllib
+from hub_config import validate, tomllib, guest_slot
 from project_runtime import check_routes, projection
 
 
@@ -71,6 +71,10 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(first[0]['projects'], second[1]['projects'])
         self.assertEqual(first[0]['hostId'], second[1]['hostId'])
         self.assertNotEqual(first[0]['profile'], second[1]['profile'])
+        before = dict(version=2,remote=first)
+        after = dict(version=2,remote=second)
+        self.assertEqual(guest_slot(before,1), guest_slot(after,2))
+        self.assertNotEqual(guest_slot(before,1), guest_slot(after,1))
         for key in ('id','label','state','port'):
             dup = copy.deepcopy(c)
             dup['hosts'][0][key] = dup['hosts'][1][key]

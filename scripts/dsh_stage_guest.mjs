@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {join} from 'node:path'
 export const stage=Number(process.env.DSH_STAGE)
-assert.ok(Number.isInteger(stage)&&stage>=1&&stage<=6)
+// desktop.mjs checks the selected stage against the actual registration before creating a window.
+assert.ok(Number.isInteger(stage)&&stage>=1)
 assert.equal(process.argv[2],'view')
 const historyApi='/api/dsh-history-catalog'
 const port=Number(process.env.DSH_VIEW_PORT)

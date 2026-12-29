@@ -1,4 +1,5 @@
 """Load the local control-plane mapping. Never read it when building packages."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -72,14 +73,24 @@ def load(path=None):
                 and not st.st_mode&0o077 and st.st_size<4*1024*1024,'owner or mode')
         return validate(tomllib.loads(fp.read().decode('utf-8')))
 
+def guest_slot(cfg, number):
+    row = cfg['remote'][number - 1]
+    if cfg.get('version', 1) == 1:
+        return row['profile']
+    # A reordered list must never lend a browser profile to another SSH target.
+    identity = [row[k] for k in ('hostId', 'catalog_id', 'state', 'ssh')]
+    return 'host-' + hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
 if __name__=='__main__':
     import argparse
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',nargs='?',choices=['labels','local-ids','summary'],default='summary')
+    parser.add_argument('action',nargs='?',choices=['labels','local-ids','summary','guest-slots'],default='summary')
     parser.add_argument('--config',type=Path)
     args=parser.parse_args()
     cfg=load(args.config)
     if args.action=='labels':print(json.dumps(['Mac',*[r['label'] for r in cfg['remote']]]))
+    elif args.action=='guest-slots':
+        print(json.dumps([None]+[guest_slot(cfg,i+1) for i in range(len(cfg['remote']))]))
     elif args.action=='local-ids':print(json.dumps(cfg['desktop']['local_ids']))
     else:
         print('Local mapping valid: v%d, %d local projects, %d remote projects on %d Hosts' %

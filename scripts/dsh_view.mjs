@@ -142,8 +142,10 @@ async function navigate(line) {
 }
 try {
   const {projects}=view
+  if (!Array.isArray(projects) || !projects.length ||
+      projects.some(p=>typeof p?.projectId!=='string'||!p.projectId.trim()) ||
+      new Set(projects.map(p=>p.projectId)).size!==projects.length) throw new Error('远端工作区登记无效或重复')
   if (process.env.DSH_PROJECT_MENU==='1') {
-    if (!scoped&&projects.length!==3) throw new Error('远端登记工作区数量不符')
     console.log('DSH_PROJECT_READY '+process.env.DSH_STAGE)
   }
   if(!scoped)console.log('已打开签名 Mac App 内的远端工作台。请在右侧远端页面点击「选择工作区」。退出该窗口会断开本地入口。')

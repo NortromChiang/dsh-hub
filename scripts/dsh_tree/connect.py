@@ -16,6 +16,8 @@ def registered(host, profile):
     stage = names.index(host)
     checked(profile == 'r'+str(stage), 'Invalid profile')
     remote = Remote(stage)
+    if not remote.legacy:
+        return remote
     registry = json.loads(Path(desktop['registry']).read_text())['projects']
     agy = json.loads(Path(desktop['routes']).read_text())
     p, = (p for p in registry if p['name'] == host)
@@ -31,7 +33,7 @@ def registered(host, profile):
 def startup(r, profile):
     # These registered launchers create web.pid exclusively and exec the service.
     checked(profile=='r'+str(r.stage),'Unregistered profile')
-    if r.stage != 1:
+    if r.stage != 1 and getattr(r, 'legacy', True):
         return 'bash "$base/launch-remote-web.sh"'
     return 'bash -c '+shlex.quote((here.parent/'dsh_desktop/launch-remote-web.sh').read_text())
 

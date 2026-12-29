@@ -51,6 +51,14 @@ else:print(list(x.keys()))
 PY
 '''
 def run(r,action):
+    if not r.legacy:
+        checked(action in ('start','stop'),'Only existing profiles are managed here')
+        if action=='start':
+            inline=shlex.quote((scripts/'dsh_desktop/launch-remote-web.sh').read_text())
+            r.run(start.replace('bash "$base/launch-remote-web.sh"', 'bash -c '+inline))
+        else:
+            r.run(stop)
+        return
     if r.stage==1:
         checked(action in ('start','stop'),'Only start/stop the pre-existing pilot')
         folder=scripts/'dsh_desktop'
