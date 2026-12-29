@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Rebuild the private seven-host report without opening any network listener.
+# Rebuild the private registered-host report without opening any network listener.
 set -eu
 umask 077
 cd "${0:A:h:h:h}"
@@ -12,7 +12,7 @@ export PYTHONDONTWRITEBYTECODE=1
 [[ -x "$root/node/bin/node" ]] || { print '找不到已验收的 Node 运行时。'; exit 1; }
 result=0
 if [[ ${1:-} != --offline ]]; then
-  print '正在读取本机与六个远端的 DSH 账本和官方额度…'
+  print '正在读取本机与已登记远端的 DSH 账本和官方额度…'
   python3 -B dsh-hub/scripts/dsh_f1/sync.py --quotas || result=$?
 fi
 [[ -s "$base/report.html" ]] || { print '没有可打开的快照，请检查项目连接。'; exit 1; }

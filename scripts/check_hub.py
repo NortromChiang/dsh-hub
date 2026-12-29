@@ -58,12 +58,14 @@ def inspect(offline=False):
         require(registered(host,'r'+str(i)).name==host,'Invalid registration')
     data=mac.run('audit')
     require(all(v['integrity'] and v['attached'] for v in data['journals'].values()) and set(data['journals'])==set(local['desktop']['local_ids']),'Missing workspace journal')
-    print('OK  Signed desktop, installed files, four entry points, two local journals and six remote registrations')
+    print(f"OK  Signed desktop, installed files, four entry points, {len(data['journals'])} local journals and {len(names)-1} remote registrations")
 
 def test(with_mac):
     env=os.environ.copy()
     if with_mac:
         local=load()['desktop']
+        for field in ('runtime','browser','node_modules'):
+            require(local.get(field),'Full Mac tests need desktop.'+field)
         env.update(DSH_WF_RUNTIME_ARCHIVE=local['runtime'], WORKFLOW_PLAYWRIGHT=local['browser'],
                    DSH_CODINGNS_MODULES=local['node_modules'],DSH_WORKFLOW_CONTRACT=str(ROOT))
     for suite,pat in [('tests','test*.py'),('scripts/dsh_guard','test_*.py'),('scripts/dsh_f1','test*.py')]:

@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path'
 import { DatabaseSync, backup } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 
+const modes = process.argv[2] ? JSON.parse(process.argv[2]) : {codex:'proxy',agy:'proxy'}
 const home = join(homedir(), '.dsh')
 const source = join(home, 'desktop-projects/catalog')
 const parse = async file => JSON.parse(await readFile(file,'utf8'))
@@ -34,7 +35,9 @@ try {
       const { entries,sources } = await active.catalog.projectPage({projectId,limit:50})
       const status = Object.fromEntries(sources.map(item=>[item.origin,item.status]))
       console.log(JSON.stringify({projectId,entries:entries.length,status}))
-      for (const origin of ['codex-local','cli']) assert.equal(status[origin], 'complete',projectId+' '+origin)
+      for (const [kind,origin] of [['codex','codex-local'],['agy','cli']]) {
+        if (modes[kind] !== 'disabled') assert.equal(status[origin], 'complete',projectId+' '+origin)
+      }
     }
   } finally { await active.close() }
 } finally { await rm(tmp,{recursive:true,force:true}) }

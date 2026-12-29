@@ -1,7 +1,7 @@
 """Read-only finder and workspace acceptance. stdout contains aggregate checks only.
 
 Run --offline --release PATH for a synthetic title replay without SSH.
-Run --release PATH --require-branch 1 2 3 4 5 6 on a matching live fleet.
+Run --release PATH --require-branch ID [ID ...] on a matching live fleet.
 firstMs / repeatMs measure two different misses in up to 16 idle DSH tasks.
 These checks verify Host-side anchors and do not assert visual scrolling.
 """
@@ -58,6 +58,17 @@ def visible_message(event, meta=None):
 
 
 def audit(o, inventory):
+    o.login()
+    routes = o.configured_routes()
+    for kind in ('codex','agy'):
+        mode = os.environ.get('DSH_'+kind.upper()+'_MODE','proxy')
+        require(routes.get(kind) is (mode!='disabled'))
+    projects = [p for p in o.memberships() if p['primary']]
+    require(projects)
+    return [audit_project(o, inventory, p) for p in projects]
+
+
+def audit_project(o, inventory, p):
     from urllib.error import HTTPError
     import subprocess
     import unicodedata
@@ -72,10 +83,6 @@ def audit(o, inventory):
         if found:
             return found.group()
 
-    o.login()
-    require(all(o.configured_routes().values()))
-    all_projects = o.memberships()
-    p, = [p for p in all_projects if p['primary']]
     ps = dict(workspaceId=p['workspaceId'],projectId=p['projectId'])
     endpoint='/api/dsh-history-catalog'
     rows=o.rpc('session/list',{})['items']
@@ -436,7 +443,7 @@ console.log(JSON.stringify({titleReplay:ranked.length,aliasReplay:checked}))
 """.replace('CLIENT',json.dumps(client,ensure_ascii=False))
     code='\n'.join([(release/'../source/plugins/desktop-projects/runtime-support/observer.py').read_text(),
                     'import subprocess','locate='+repr(locate),'replay='+repr(replay),
-                    inspect.getsource(replay_titles),inspect.getsource(visible_message),inspect.getsource(audit),
+                    inspect.getsource(replay_titles),inspect.getsource(visible_message),inspect.getsource(audit_project),inspect.getsource(audit),
                     'print(json.dumps(audit(Observer(sys.argv[1]),sys.argv[2]=="inventory")))'])
     compile(code,'<search-check>','exec')
     compressed=base64.b64encode(zlib.compress(code.encode(),9)).decode()
@@ -465,22 +472,29 @@ def main():
         if args.ids or args.inventory: parser.error('--offline does not take host IDs or --inventory')
         print(json.dumps(script(args.release,offline=True),sort_keys=True))
         return
-    if not args.ids or any(i not in range(1,7) for i in args.ids) or len(set(args.ids))!=len(args.ids):
-        parser.error('Specify unique registered host IDs in 1..6')
-    run=script(args.release)
     from fleet import registered, command, names
+    if not args.ids or any(i not in range(1,len(names)) for i in args.ids) or len(set(args.ids))!=len(args.ids):
+        parser.error('Specify unique registered host IDs')
+    run=script(args.release)
     def one(n):
         profile='r'+str(n)
-        return json.loads(command(registered(names[n],profile),run+' '+profile+(' inventory' if args.inventory else ' live'),timeout=250))
+        remote=registered(names[n],profile)
+        checks=json.loads(command(remote,run+' '+profile+(' inventory' if args.inventory else ' live'),timeout=250))
+        if len(checks)!=(1 if remote.legacy else len(remote.projects)):
+            raise ValueError('Missing workspace audit')
+        return remote.providers,checks
     failed=False
     with ThreadPoolExecutor(max_workers=3) as pool:
         queries={n:pool.submit(one,n) for n in args.ids}
         for n,f in queries.items():
             try:
-                data=f.result()
-                print('r'+str(n),json.dumps(data,sort_keys=True),flush=True)
-                if data.get('failed') or not args.inventory and (not data['text'] or not data['all'] or not data['file']
-                        or not data['native'] or args.require_branch and not data['branch']): failed=True
+                modes,checks=f.result()
+                for index,data in enumerate(checks,1):
+                    print('r'+str(n),index,json.dumps(data,sort_keys=True),flush=True)
+                    if data.get('failed') or not args.inventory and (not data['text'] or not data['all'] or not data['file']
+                            or modes['codex']!='disabled' and not data['native']
+                            or modes['codex']=='disabled' and modes['agy']!='disabled' and not data['agy']
+                            or args.require_branch and not data['branch']): failed=True
             except Exception as e:
                 print('r'+str(n),type(e).__name__,flush=True)
                 failed=True

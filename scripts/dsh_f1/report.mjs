@@ -36,6 +36,7 @@ function displayWindows(rows) {
   return result
 }
 export function aggregate(input, {includeActivity=false}={}, names=localNames()) {
+  assert.ok(names[0]==='Mac' && names.length===new Set(names).size,'Invalid registered hosts')
   const bundle={events:[],quotas:[],tasks:[]},tasks=new Map(),hosts=[]
   const hostMap=new Map(),seen=new Map()
   const quotaAccounts=new Map()
@@ -79,13 +80,13 @@ export function aggregate(input, {includeActivity=false}={}, names=localNames())
       bundle.quotas.push({...q,hostId:name,billing:'subscription'})
     }
   }
-  assert.equal(hosts.length,7)
+  assert.equal(hosts.length,names.length)
   bundle.tasks=Array.from(tasks.values())
   const r=replayLedger(bundle)
   const reverse=replayLedger(Object.fromEntries(Object.entries(bundle).map(([k,v])=>[k,v.toReversed()])))
   assert.equal(hash(r),hash(reverse),'Order-dependent billing')
   assert.equal(r.conflicts.length,0)
-  assert.equal(sum(hosts),r.totals.metrics.total.known)
+  assert.equal(sum(hosts),r.totals.metrics.total.known??0)
   assert.equal(hosts.reduce((a,b)=>a+b.units,0),r.units.length)
   const prices=rows=>rows.map(b=>({vendor:b.vendor,billing:b.billing,date:b.date,origin:b.origin,...meters(b)}))
   const daily=prices(r.daily),vendors=prices(r.vendors)
@@ -97,7 +98,7 @@ export function aggregate(input, {includeActivity=false}={}, names=localNames())
   const roots=rows.filter(t=>!t.parent)
   const unassigned=r.units.filter(u=>!taskOwner.has(u.taskId))
   const missing=unassigned.reduce((a,u)=>a+(u.metrics.total??u.lowerBounds.total??0),0)
-  const check=r.totals.metrics.total.known
+  const check=r.totals.metrics.total.known??0
   for(const v of [sum(daily),sum(vendors),sum(rows.map(t=>t.own))+missing,sum(roots.map(t=>t.inclusive))+missing])assert.equal(v,check)
   const matrix=new Map(),byTask=new Map(),examples=new Map()
   for(const unit of r.units){

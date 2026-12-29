@@ -128,3 +128,15 @@ for (const role of ['mac','web']) test(role+' ledger releases session listener a
   await dispose()
   assert.equal(live,0)
 })
+
+test('a new desktop or any number of registered Hosts can start with empty ledgers',()=>{
+  for(const count of [1,2,4,7,12]){
+    const labels=['Mac',...Array.from({length:count-1},(_,i)=>'lab-'+i)]
+    const input=labels.map((name,stage)=>({...rows[0],name,stage,profiles:{fresh:empty([])}}))
+    const report=aggregate(input.toReversed(),{includeActivity:true},labels)
+    assert.deepEqual(report.hosts.map(row=>row.name),labels)
+    assert.equal(report.totals.known,null)
+    assert.throws(()=>aggregate(input.slice(1),{},labels))
+    assert.throws(()=>aggregate([...input,input[0]],{},labels))
+  }
+})

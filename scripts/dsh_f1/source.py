@@ -76,9 +76,22 @@ console.log(JSON.stringify({events:data.events.slice(summary.events.length),
     return {**bundle,'events':bundle['events']+delta['events'],'tasks':bundle['tasks']+delta['tasks'],
             'ordinary':delta['ordinary']}
 
+# The remote copy arrives as a self-contained stdin program. Only the Mac
+# can load the owner-only registration, and only when invoked as a command.
+desktop_config={}
+def desktop_root():
+    return Path(desktop_config.get('data_dir',home/'.dsh'))/'desktop-projects'
+
+def route_mode(kind):
+    if n:
+        if os.environ.get('DSH_PROJECT_SCHEMA')=='2':
+            return os.environ['DSH_'+kind.upper()+'_MODE']
+        return 'proxy'
+    return desktop_config.get('providers',{}).get(kind,'proxy')
+
 def local_catalog():
     import stat
-    file=home/'.dsh/desktop-projects/catalog/config.json'
+    file=desktop_root()/'catalog/config.json'
     check(file.resolve(strict=True)==file)
     with os.fdopen(os.open(file,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as inp:
         meta=os.fstat(inp.fileno())
@@ -90,19 +103,40 @@ def local_proxy(vendor):
     sources=local_catalog()['sources']
     routes={}
     for kind in ('codex','agy'):
-        row,=(item for item in sources if item['kind']==kind)
+        rows=[item for item in sources if item['kind']==kind]
+        mode=route_mode(kind)
+        if mode=='disabled':
+            check(not rows)
+            continue
+        row,=rows
+        if mode=='direct':
+            check('proxy' not in row)
+            routes[kind]=None
+            continue
+        check(mode=='proxy')
         value=row['proxy']
         match=re.fullmatch(r'http://(127\.0\.0\.1|localhost|\[::1\]):([1-9][0-9]{0,4})/?',value)
         check(match and int(match[2])<=65535)
         routes[kind]='http://'+match[1]+(':'+match[2] if match[2]!='80' else '')
-    check(routes['codex']!=routes['agy'])
+    proxies=[value for value in routes.values() if value]
+    check(len(set(proxies))==len(proxies) and vendor in routes)
     return routes[vendor]
 
 def cli_env(vendor):
-    url='http://127.0.0.1:'+str(int(os.environ[vendor+'Port'])) if n else local_proxy(vendor)
-    return dict(HOME=str(home),USER=os.environ['USER'],PATH=os.environ['PATH'],TMPDIR=os.environ['TMPDIR'],
-        NO_COLOR='1',LANG='en_US.UTF-8',AGY_CLI_DISABLE_AUTO_UPDATE='true',HTTP_PROXY=url,HTTPS_PROXY=url,
-        http_proxy=url,https_proxy=url,NO_PROXY='localhost,127.0.0.1,::1',no_proxy='localhost,127.0.0.1,::1')
+    mode=route_mode(vendor)
+    check(mode in ('direct','proxy'))
+    if n:
+        port=int(os.environ[vendor+'Port'])
+        check(1024<=port<=65535 if mode=='proxy' else port==0)
+        url='http://127.0.0.1:'+str(port) if port else None
+    else:
+        url=local_proxy(vendor)
+    env=dict(HOME=str(home),USER=os.environ['USER'],PATH=os.environ['PATH'],TMPDIR=os.environ['TMPDIR'],
+        NO_COLOR='1',LANG='en_US.UTF-8',AGY_CLI_DISABLE_AUTO_UPDATE='true')
+    if url:
+        env.update(HTTP_PROXY=url,HTTPS_PROXY=url,http_proxy=url,https_proxy=url,
+                   NO_PROXY='localhost,127.0.0.1,::1',no_proxy='localhost,127.0.0.1,::1')
+    return env
 def codex_read(method, params=None, *, allow_unavailable=False):
     cli=os.environ['codexExe'] if n else '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
     p=subprocess.Popen([cli,'app-server','-c','analytics.enabled=false'],env=cli_env('codex'),
@@ -239,12 +273,21 @@ def weekly():
     check(n==0)
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         fields=[]
-        for request in (pool.submit(codex),pool.submit(agy)):
+        requests=[pool.submit(fn) for kind,fn in (('codex',codex),('agy',agy)) if route_mode(kind)!='disabled']
+        for request in requests:
             try:fields.extend(request.result())
             except Exception:pass
     return project_weekly(fields)
 
 if __name__=='__main__':
+    if not n:
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+        from hub_config import load
+        settings=load()
+        desktop_config=settings['desktop']
+        legacy=settings.get('version',1)==1
+    else:
+        legacy=os.environ.get('DSH_PROJECT_SCHEMA')!='2'
     if '--profile-tokens' in sys.argv:
         try:
             check(n==0)
@@ -258,11 +301,11 @@ if __name__=='__main__':
         sys.exit(0)
     if n:
         check(base.resolve()==base and os.environ['stage']==f'r{n}' and base.stat().st_uid==os.getuid())
-        if n>1:check((base/'stage-id').read_text().strip()==os.environ['hostId'])
-    inputs=[('a5',base/'a5')] if not n else [(f'r{n}',base)]
+        if not legacy or n>1:check((base/'stage-id').read_text().strip()==os.environ['hostId'])
+    inputs=[(f'r{n}',base)] if n else ([('a5',base/'a5')] if legacy else [])
     # The regular desktop inherited the R1.1 ledger. Counting both would duplicate it.
     if not n:
-        desktop=home/'.dsh/desktop-projects'
+        desktop=desktop_root()
         flag=desktop/'installation.json'
         check(flag.exists())
         if flag.exists():
@@ -275,14 +318,17 @@ if __name__=='__main__':
     result={'stage':n,'profiles':{},'quotas':[],'unavailable':[]}
     for tag,folder in inputs:
         bundle=augment_usage(read_ledger(folder),folder)
-        if n>1:check(all(e['hostId']==os.environ['hostId'].split(':')[-1] for e in bundle['events']))
-        if not n:check(all(e['hostId']==ledger_host for e in bundle['events']))
-        if n==1:
+        if legacy and n==1:
             verify_pilot_sources(bundle['events'],folder,tag,os.environ['hostId'])
+        else:
+            expected=os.environ['DSH_CATALOG_ID'] if n else ledger_host
+            check(all(e['hostId']==expected for e in bundle['events']))
         result['profiles'][tag]=bundle
     if quota:
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
-            for name,f in [('openai',pool.submit(codex)),('google',pool.submit(agy))]:
+            requests=[(name,pool.submit(fn)) for kind,name,fn in (('codex','openai',codex),('agy','google',agy))
+                      if route_mode(kind)!='disabled']
+            for name,f in requests:
                 try:result['quotas']+=f.result()
                 except Exception as e:result['unavailable'].append([name,type(e).__name__])
     result['checkedAt']=when()

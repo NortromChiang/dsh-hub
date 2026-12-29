@@ -1,10 +1,10 @@
-"""Read the Mac and the six registered DSH hosts. Keep expired snapshots visibly separate."""
+"""Read the Mac and the registered DSH hosts. Keep expired snapshots visibly separate."""
 from pathlib import Path
 import hashlib
 import concurrent.futures,json,sys,os,subprocess,datetime,fcntl,tempfile
 here=Path(__file__).resolve().parent
 sys.path.insert(0,str(here.parent))
-from dsh_remote import Remote,repo,eval_root,checked,desktop
+from dsh_remote import Remote,repo,eval_root,checked,desktop,config,names
 os.umask(0o077)
 root=eval_root/'f1'
 dest=root/'sources'
@@ -16,9 +16,9 @@ def collector_payload():
     return b'_ORDINARY_USAGE_JS='+repr(module).encode('ascii')+b'\n'+(here/'source.py').read_bytes()
 
 # Frozen, private accounting evidence. No new network endpoint or quota source.
-archive=Path(desktop['history'])
+archive=Path(desktop['history']) if config.get('version',1)==1 and desktop.get('history') else None
 def include_history(row,path=archive):
-    if row.get('stage')!=1:return
+    if path is None or row.get('stage')!=1:return
     checked(set(row['profiles'])=={'r1'},'Expected the daily pilot profile only')
     checked(path.is_file() and path.resolve()==path and path.stat().st_uid==os.getuid()
             and not path.stat().st_mode & 0o077,'Missing private validation receipts')
@@ -29,6 +29,14 @@ def include_history(row,path=archive):
 def collect(i):
     filename=dest/f'{i}.json'
     prior=json.loads(filename.read_text()) if filename.is_file() else {}
+    meta=config['remote'][i-1] if i else desktop
+    # Numeric stages may be reused. A previous provider, root or host must
+    # never lend quota observations to a newly registered project.
+    scope=hashlib.sha256(json.dumps([meta.get(k) for k in
+        ('label','hostId','catalog_id','path','state','data_dir','providers','ssh','projects')],sort_keys=True).encode()).hexdigest()
+    if prior.get('scope')!=scope and not (config.get('version',1)==1 and 'scope' not in prior
+            and prior.get('name')==('Mac' if not i else names[i])):
+        prior={}
     quotas='--quotas' in sys.argv
     opts=['--quotas'] if quotas else []
     try:
@@ -42,6 +50,7 @@ def collect(i):
         checked(obj['stage']==i and isinstance(obj['profiles'],dict),'Wrong host')
         include_history(obj)
         obj['name']='Mac' if not i else remote.name
+        obj['scope']=scope
         if quotas:obj['quotaAt']=obj['checkedAt']
         else:
             for key in ['quotaAt','quotas','unavailable']:obj[key]=prior.get(key,obj.get(key))
@@ -59,7 +68,8 @@ if __name__=='__main__':
     (root/'tmp').mkdir(mode=0o700,exist_ok=True)
     with (dest/'sync.lock').open('a') as f:
         fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        with concurrent.futures.ThreadPoolExecutor(7) as pool:states=list(pool.map(collect,range(7)))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8,len(names))) as pool:
+            states=list(pool.map(collect,range(len(names))))
         if not all(states):raise SystemExit('Some hosts unavailable. Keeping previous combined report.')
         if (here/'report.mjs').exists():
             subprocess.run(['node',str(here/'report.mjs')],check=True,cwd=repo)

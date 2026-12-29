@@ -93,10 +93,14 @@ for path,digest in json.loads(zlib.decompress(base64.b64decode(sys.stdin.read())
 pulses=s.post('/api/dsh-history-catalog',{'action':'hub-pulses'})
 require(isinstance(pulses.get('events'),dict))
 projects=[p for p in s.memberships() if p['primary']]
-require(len(projects)==1)
-status=s.post('/api/dsh-history-catalog',{'action':'list','projectId':projects[0]['projectId'],'limit':50,'refresh':sys.argv[3]=='refresh'},timeout=90)
-state=[(i['origin'],i['status']) for i in status['sources']]
-st.update(hostVersion=local,plugins=plugins,history=state,entries=len(status['entries']),routes=s.configured_routes(),pulses=True)
+require(projects)
+histories=[]
+entries=0
+for project in projects:
+ status=s.post('/api/dsh-history-catalog',{'action':'list','projectId':project['projectId'],'limit':50,'refresh':sys.argv[3]=='refresh'},timeout=90)
+ histories.append([(i['origin'],i['status']) for i in status['sources']])
+ entries+=len(status['entries'])
+st.update(hostVersion=local,plugins=plugins,histories=histories,entries=entries,routes=s.configured_routes(),pulses=True)
 print(json.dumps(st))
 """
     import subprocess
@@ -107,12 +111,18 @@ print(json.dumps(st))
         raise RuntimeError('Live guard failed on '+profile+(' '+reason if reason.isidentifier() else ''))
     data=json.loads(proc.stdout)
     print(json.dumps(data),flush=True)
-    check(data['host']==remote.name and data['profile']==profile and all(data['routes'].values()),'Route or host mismatch')
+    check(data['host']==remote.name and data['profile']==profile and
+          all(data['routes'].get(kind) is (mode!='disabled') for kind,mode in remote.providers.items()),
+          'Route or host mismatch')
     check(set(data['plugins'])==set(release['profiles']['linux']),'Plugin membership changed')
     for name,expected in release['profiles']['linux'].items():
         version,phases=data['plugins'][name]
         check(expected['version']==version and phases and set(phases)=={'active'},'Inactive plugin '+name)
-    check(all([origin,'complete'] in data['history'] for origin in ('codex-local','cli')),'Incomplete native history')
+    origins={'codex':'codex-local','agy':'cli'}
+    check(len(data['histories'])==(1 if remote.legacy else len(remote.projects)) and
+          all([origins[kind],'complete'] in history
+          for history in data['histories'] for kind,mode in remote.providers.items() if mode!='disabled'),
+          'Incomplete native history')
     return data
 
 def cli(remote,stage=None):
@@ -135,14 +145,14 @@ if grep -zqxF DSH_CODEX_LONG_STREAM=1 "/proc/$pid/environ"; then
 fi
 if test "$DSH_EXPECT_LONG_STREAM" = 1; then test "${DSH_CODEX_LONG_STREAM:-0}" = 1; fi
 """
-    script=flag+'node --input-type=module - '+folder+'/node_modules/@local/dsh-history-catalog "$base/catalog/config.json" <<\'JS\'\n'+(HERE/'cli-probe.mjs').read_text()+'\nJS'
+    script=flag+'node --input-type=module - '+folder+'/node_modules/@local/dsh-history-catalog "$base/catalog/config.json" '+shlex.quote(json.dumps(remote.providers))+' <<\'JS\'\n'+(HERE/'cli-probe.mjs').read_text()+'\nJS'
     return json.loads(command(remote,script,timeout=155))
 
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('manifest',type=Path)
-    parser.add_argument('ids',nargs='+',type=int,choices=range(1,7))
+    parser.add_argument('ids',nargs='+',type=int,choices=range(1,len(names)))
     parser.add_argument('--source',type=Path)
     parser.add_argument('--staged',action='store_true')
     parser.add_argument('--plugin-only',action='store_true',help='Check a staged profile against the installed Host')

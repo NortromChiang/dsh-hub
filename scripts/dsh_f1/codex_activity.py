@@ -310,7 +310,7 @@ def checked_host_payload(payload, as_of):
 def provisional(account, local_only):
     as_of = now()
     sys.path.insert(0, str(HERE.parent))
-    from dsh_remote import Remote, names
+    from dsh_remote import Remote, names, config
 
     def collect(index):
         host = names[index] if index else "Mac"
@@ -326,8 +326,11 @@ def provisional(account, local_only):
         except (ValueError, TypeError, KeyError, RuntimeError, OSError, subprocess.SubprocessError):
             return host, dict(observedAt=None, status="unavailable", rows=[])
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1 if local_only else len(names)) as pool:
-        completed = list(pool.map(collect, range(1 if local_only else len(names))))
+    targets = [config["desktop"], *([] if local_only else config["remote"])]
+    enabled = [i for i, target in enumerate(targets)
+               if target.get("providers", {}).get("codex") != "disabled"]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(8, len(enabled)))) as pool:
+        completed = list(pool.map(collect, enabled))
     return dict(account=account, observedAt=now().isoformat(), sources=provisional_sources(completed))
 
 

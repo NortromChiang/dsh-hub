@@ -43,6 +43,8 @@ def main():
     print('Checking',version.name,flush=True)
     receipt = json.loads((version/'acceptance.json').read_text())
     local=load()['desktop']
+    for field in ('runtime', 'node_modules', 'store'):
+        check(local.get(field), 'Full release replay needs desktop.' + field)
     archive=Path(local['runtime'])
     check(archive.resolve()==archive and digest(archive)==receipt['runtimeSha256'],'Linux Host archive changed')
     release=manifest()
@@ -82,7 +84,7 @@ def main():
         print('4 picker recovery tests passed',flush=True)
         replay_hub(view, profiles, root/'app/node_modules/@deepseek-ai')
         if args.fleet:
-            for n in range(1,7):
+            for n in range(1,len(names)):
                 remote=registered(names[n],'r'+str(n))
                 passed=runtime_tests(remote,src)
                 print(remote.name,passed,'installed entry tests passed',flush=True)

@@ -10,18 +10,34 @@ from verify import HERE,HUB,PROJECT,TMP,check
 from fleet import cli, probe, registered, names
 from picker import check_pickers
 from active_releases import CURRENT, manifest
+from dsh_remote import config
 
-def compare(label, actual, reference):
-    for provider in ['codex','agy']:
-        check(actual[provider]['version']==reference[provider]['version'],
-              label+' '+provider+' changed to '+actual[provider]['version']+'; run candidate verification')
-    check(actual['agy']['acpList'] and actual['codex']['inspected']>0 and
-          actual['codex']['inspected']==actual['codex']['rejected'] and
-          (not reference['codex']['resumable'] or actual['codex']['resumable']>0),'CLI contract changed on '+label)
+def compare(label, actual, reference, modes):
+    for provider in ('codex','agy'):
+        if modes[provider]=='disabled':
+            check(provider not in actual, 'Unexpected provider probe on '+label)
+            continue
+        check(provider in actual and actual[provider]['version']==reference[provider]['version'],
+              label+' '+provider+' changed; run candidate verification')
+        if provider=='agy':
+            check(actual['agy']['acpList'],'AGY contract changed on '+label)
+        else:
+            check(actual['codex']['inspected']>0 and actual['codex']['inspected']==actual['codex']['rejected'] and
+                  (not reference['codex']['resumable'] or actual['codex']['resumable']>0),'Codex contract changed on '+label)
+
+def check_linux_cli(key, actual, baseline, remote):
+    # A new slot number cannot inherit a historical Host identity. Check the
+    # common toolchain against every frozen Linux CLI contract instead.
+    if remote.legacy and key in baseline:
+        compare(key,actual,baseline[key]['cli'],remote.providers)
+        return
+    check(baseline,'Missing Linux CLI contract')
+    for receipt in baseline.values():
+        compare(key,actual,receipt['cli'],remote.providers)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--fleet',action='store_true',help='Include the six registered Linux web Hosts')
+    parser.add_argument('--fleet',action='store_true',help='Include all registered Linux web Hosts')
     args=parser.parse_args()
     baseline=CURRENT
     release=manifest()
@@ -36,28 +52,31 @@ def main():
     with projection() as source:
         subprocess.run(['node','--test',*sorted(HERE.glob('*.test.mjs'))],check=True,cwd=PROJECT,
                        env={**os.environ,'DSH_GUARD_SOURCE':str(source)})
-    home=Path.home()/'.dsh'
+    home=Path(config['desktop']['data_dir'])
+    modes=config['desktop'].get('providers',{'codex':'proxy','agy':'proxy'})
     local=json.loads(subprocess.check_output(['node',str(HERE/'cli-probe.mjs'),
         str(home/'profiles/desktop/node_modules/@local/dsh-history-catalog'),
-        str(home/'desktop-projects/catalog/config.json')],timeout=155))
+        str(home/'desktop-projects/catalog/config.json'),json.dumps(modes)],timeout=155))
     print('Mac',json.dumps(local),flush=True)
-    subprocess.run(['node',str(HERE/'workspaces.mjs')],cwd=PROJECT,check=True,timeout=155)
+    if config['desktop']['local_ids']:
+        subprocess.run(['node',str(HERE/'workspaces.mjs'),json.dumps(modes)],cwd=PROJECT,check=True,timeout=155)
     issues=[]
-    try:compare('Mac',local,acceptance['mac']['cli'])
+    try:compare('Mac',local,acceptance['mac']['cli'],modes)
     except RuntimeError as err:issues.append(str(err))
     if args.fleet:
-        issues.extend(check_pickers(range(1,7)))
-        for n in range(1,7):
+        ids=range(1,len(names))
+        issues.extend(check_pickers(ids))
+        for n in ids:
             key='r'+str(n)
             try:
                 remote=registered(names[n],key)
                 probe(remote,key,release,False)
                 actual=cli(remote)
                 print(key,json.dumps(actual),flush=True)
-                compare(key,actual,acceptance['linux'][key]['cli'])
+                check_linux_cli(key,actual,acceptance['linux'],remote)
             except (RuntimeError,ValueError,KeyError,OSError,subprocess.TimeoutExpired) as err:
                 issues.append(key+' '+(str(err)[:140] if type(err) is RuntimeError else type(err).__name__))
     if issues:raise SystemExit('\n'.join(issues))
-    print('Host, roles, CLI versions and functional contracts verified')
+    print('Host, roles and configured CLI contracts verified')
 
 if __name__=='__main__':main()

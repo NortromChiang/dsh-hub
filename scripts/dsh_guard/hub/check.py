@@ -55,7 +55,9 @@ def runtime_at(work, supplied, receipt, env):
     else:
         sys.path.insert(0, str(HUB / 'scripts'))
         from hub_config import load
-        archive = Path(load()['desktop']['runtime'])
+        desktop = load()['desktop']
+        require(desktop.get('runtime'), 'Supply --runtime or configure desktop.runtime')
+        archive = Path(desktop['runtime'])
         require(archive.resolve(strict=True) == archive and archive.is_file()
                 and digest(archive) == receipt['runtimeSha256'], 'Unverified Linux installer')
         subprocess.run(['/usr/bin/tar', '-xzf', archive, '-C', work],

@@ -1,4 +1,4 @@
-"""Verify both subscription pickers on live DSH Hosts without sending a turn."""
+"""Verify configured subscription pickers on live DSH Hosts without sending a turn."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import inspect
@@ -21,10 +21,10 @@ def summarize(adapter, catalog):
     return dict(pick, models=len(models), levels=len(levels))
 
 
-def inspect_host(observer):
+def inspect_host(observer, adapters):
     import uuid
     result = {}
-    for adapter in ('codex', 'antigravity'):
+    for adapter in adapters:
         stages = []
         for stage in ('base', 'enriched'):
             method = 'cli/models'
@@ -48,11 +48,18 @@ def inspect_host(observer):
 
 def probe_picker(remote, key):
     from fleet import command
+    adapters = ['codex' if kind == 'codex' else 'antigravity' for kind in ('codex', 'agy')
+                if remote.providers[kind] != 'disabled']
+    if not adapters:
+        return {}
     script = '\n'.join([(HERE.parent/'dsh_tree/observer.py').read_text(),
                         inspect.getsource(smoke_choice), inspect.getsource(summarize),
                         inspect.getsource(inspect_host), 'observer=Observer(sys.argv[1])',
-                        'observer.login()', 'print(json.dumps(inspect_host(observer)))'])
-    return json.loads(command(remote, 'python3 -B -c ' + shlex.quote(script) + ' ' + shlex.quote(key), timeout=195))
+                        'observer.login()', f'print(json.dumps(inspect_host(observer, {adapters!r})))'])
+    summary = json.loads(command(remote, 'python3 -B -c ' + shlex.quote(script) + ' ' + shlex.quote(key), timeout=195))
+    if set(summary) != set(adapters):
+        raise ValueError('Incomplete picker response')
+    return summary
 
 
 def check_pickers(ids):
@@ -72,7 +79,8 @@ def check_pickers(ids):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('ids', type=int, nargs='+', choices=range(1,7))
+    from fleet import names
+    parser.add_argument('ids', type=int, nargs='+', choices=range(1,len(names)))
     problems = check_pickers(parser.parse_args().ids)
     if problems:
         sys.exit('\n'.join(problems))

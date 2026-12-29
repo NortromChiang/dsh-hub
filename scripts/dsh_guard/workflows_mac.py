@@ -89,7 +89,10 @@ def signed():
 
 def packages():
     rows=manifest()['profiles']['mac']
-    store=Path(load()['desktop']['store'])/'packages'
+    desktop=load()['desktop']
+    ensure(desktop.get('store'),'Full release inspection needs desktop.store')
+    ensure(Path(desktop['data_dir'])==HOME,'Release inspection requires the daily desktop profile')
+    store=Path(desktop['store'])/'packages'
     files={k:store/v['sha256']/v['file'] for k,v in rows.items()}
     for key,p in files.items():
         ensure(digest(regular(p))==rows[key]['sha256'],'archive-digest')
