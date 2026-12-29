@@ -16,6 +16,11 @@ if [[ ${1:-} != --offline ]]; then
   python3 -B dsh-hub/scripts/dsh_f1/sync.py --quotas || result=$?
 fi
 [[ -s "$base/report.html" ]] || { print '没有可打开的快照，请检查项目连接。'; exit 1; }
+scope="$(python3 -B dsh-hub/scripts/hub_config.py report-scope)"
+first="$(head -n 1 "$base/report.html")"
+if [[ -n "$scope" || "$first" == "<!-- project-registry "* ]]; then
+  [[ "$first" == "<!-- project-registry $scope -->" ]] || { print '项目登记已变化，请先重新同步用量。'; exit 1; }
+fi
 if (( result )); then
   print '本次同步失败，将保留上次完整快照。请以页面上的采集时间为准。'
 fi

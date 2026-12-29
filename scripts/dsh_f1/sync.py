@@ -4,6 +4,7 @@ import hashlib
 import concurrent.futures,json,sys,os,subprocess,datetime,fcntl,tempfile
 here=Path(__file__).resolve().parent
 sys.path.insert(0,str(here.parent))
+from hub_config import report_scope
 from dsh_remote import Remote,repo,eval_root,checked,desktop,config,names
 os.umask(0o077)
 root=eval_root/'f1'
@@ -51,6 +52,7 @@ def collect(i):
         include_history(obj)
         obj['name']='Mac' if not i else remote.name
         obj['scope']=scope
+        obj['registry']=report_scope(config)
         if quotas:obj['quotaAt']=obj['checkedAt']
         else:
             for key in ['quotaAt','quotas','unavailable']:obj[key]=prior.get(key,obj.get(key))

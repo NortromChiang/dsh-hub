@@ -141,8 +141,10 @@ export function snapshot(result){
 export function generate(){
  const names=localNames()
  const inputs=names.map((_,i)=>JSON.parse(readFileSync(join(base,'sources',i+'.json'),'utf8')))
+ const registry=execFileSync('python3',['-B',join(import.meta.dirname,'../hub_config.py'),'report-scope'],{encoding:'utf8'}).trim()
+ assert.ok(inputs.every(row=>(row.registry??'')===registry),'Changed registration, collect again')
  const {activity,...result}=aggregate(inputs,{includeActivity:true},names)
- const html=snapshot(result)
+ const html=registry?'<!-- project-registry '+registry+' -->\n'+snapshot(result):snapshot(result)
  for(const [name,body] of [['report.html',html],['report.json',JSON.stringify(result,null,2)+'\n'],
   ['activity-ledger.json',JSON.stringify(activity)+'\n']]){
    const file=join(base,name),tmp=file+'.'+process.pid

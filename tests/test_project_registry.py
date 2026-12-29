@@ -8,7 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from hub_config import validate, tomllib, guest_slot
+from hub_config import validate, tomllib, guest_slot, report_scope
 from project_runtime import check_routes, projection
 
 
@@ -80,6 +80,15 @@ class RegistryTests(unittest.TestCase):
             dup['hosts'][0][key] = dup['hosts'][1][key]
             with self.subTest(key=key), self.assertRaises(ValueError):
                 validate(dup)
+
+    def test_report_identity_changes_with_the_registration(self):
+        self.assertEqual(report_scope(validate(example('dsh'))), '')
+        cfg = validate(example('projects'))
+        original = report_scope(cfg)
+        self.assertEqual(len(original), 64)
+        self.assertEqual(original, report_scope(copy.deepcopy(cfg)))
+        cfg['remote'][0]['ssh']['address'] = 'another.example.invalid'
+        self.assertNotEqual(original, report_scope(cfg))
 
     def test_explicit_routes_only(self):
         modes = dict(codex='direct', agy='disabled')
