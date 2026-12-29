@@ -520,3 +520,85 @@ test('owner status survives late membership, hidden Guest startup and a workspac
   assert.equal(await page.evaluate(()=>window.dispose()),0)
   assert.deepEqual(errors,[])
 })
+
+test('owner follow-ups keep 8/8 visible while controls and history follow the actual round',chromiumOptions,async t=>{
+  const {page,errors}=await setupPage(t)
+  await page.evaluate(()=>{
+    const {createElement:h}=libs.react
+    const slots=new libs['@deepseek-ai/dsh-client-ui-slots'].SlotCore()
+    const list={kind:'list',scope:'session'},name='conversation.input.left',pane='sidebar.right.pane.tab'
+    slots.register({name:'root',children:{[name]:list,'conversation.input.dock':list,
+      'conversation.input.overlay':list,[pane]:{kind:'keyed',scope:'session'}}},()=>null)
+    slots.inject=(_,load)=>load()
+    const store={subscribe:()=>()=>{},getSnapshot:()=>({items:[{workspaceId:'project',sessionIds:['owner']}]})}
+    const ctx={slots,get:key=>key==='workspaces'?{list:store}:undefined,effect:fn=>fn(),inject:(_,fn)=>fn(ctx),
+      sidebarRightTabs:{register(){}},sidebarRight:{openTabIn(){}},inputTriggers:{registerSource(){}}}
+    const base={owner:'owner',title:'总师',mode:'architect',skills:{workflows:[],workers:[]},
+      dispatches:[],events:[],outbox:[],messages:[],decisions:[],patches:[],tasks:[],createdAt:Date.now()}
+    const prior={...base,id:'project-run',version:900,round:1,text:'完成计划',workflow:'plan',phase:'completed',
+      tasks:Array.from({length:8},(_,i)=>({id:'L'+i,title:'阶段 '+i,checks:[],counted:true,status:'completed'}))}
+    let run={...base,id:'follow-up',previous:prior.id,version:1,round:2,text:'做了哪些决策？',phase:'running',
+      outbox:[{id:'delivery',phase:'sent',sessionId:'owner',input:'question'}]}
+    const binding={session:'owner',workspaceId:'project',runId:run.id,kind:'owner'}
+    const followUp=()=>({binding,run,displayRun:prior})
+    window.block=()=>{
+      run={...run,version:2,phase:'blocked',outbox:[{id:'delivery',phase:'unknown',sessionId:'owner'}]}
+      window.dispatchEvent(new Event('focus'))
+    }
+    window.newTask=()=>{
+      run={...base,id:'next',round:3,previous:binding.runId,text:'新任务',version:4,phase:'running',
+        workflow:'plan',tasks:[{...prior.tasks[0],title:'新任务',status:'running'}]}
+      binding.runId=run.id
+      window.dispatchEvent(new Event('focus'))
+    }
+    window.operations=[]
+    window.fetch=async(_,opts)=>{
+      const {action,command,requestId,runId,version}=JSON.parse(opts.body)
+      const json=data=>({ok:true,json:async()=>data})
+      if(action==='workflows/list')return json({runs:[run,prior]})
+      if(action==='workflows/team')return json(!run?{binding:null}:runId===prior.id?{binding,run:prior}:followUp())
+      operations.push([action,command,runId,version,requestId||''])
+      if(action==='workflows/exit'){run=null;return json({exited:true})}
+      run={...run,version:3,phase:'completed',outbox:[]}
+      return json(followUp())
+    }
+    libs['@local/dsh-workflows'].apply(ctx)
+    const Monitor=slots.entriesOfSlot(name).find(e=>e.options.id==='workflows-monitor').component
+    const Pane=slots.entriesOfSlot(pane)[0].component
+    const root=libs['react-dom-client'].createRoot(document.querySelector('main'))
+    root.render(h('div',{'data-conversation-session':'owner'},h(Monitor,{sessionId:'owner'}),h(Pane,{sessionId:'owner'})))
+  })
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const completed=page.getByText('目标完成 8 / 8',{exact:true})
+  await button('总师 · 待回答').waitFor()
+  await page.getByText('请在当前会话处理',{exact:false}).waitFor()
+  await completed.waitFor()
+  await page.getByText('本轮指令',{exact:true}).last().click()
+  await page.evaluate(()=>window.block())
+  await button('总师 · 受阻').waitFor()
+  await completed.waitFor()
+  assert.equal(await button('退出工作流模式').count(),0)
+  await button('重新核对').click()
+  await button('总师 · 已完成 8/8').waitFor()
+  await completed.waitFor()
+  await page.getByText('完成计划',{exact:true}).waitFor()
+  await page.getByText('L7 · 阶段 7',{exact:true}).waitFor()
+  assert.equal(await page.getByRole('progressbar').getAttribute('max'),'8')
+  assert.equal(await button('停止本轮').count(),0)
+  await button('历史').click()
+  await page.getByText('总师 · 第 2 轮 · 已完成',{exact:true}).click()
+  await page.getByText('历史工作流',{exact:true}).waitFor()
+  assert.equal(await completed.count(),0)
+  assert.equal(await button('退出工作流模式').count(),0)
+  await button('返回当前会话').click()
+  await completed.waitFor()
+  await button('退出工作流模式').click()
+  await page.getByText('从主对话开始').waitFor()
+  await page.evaluate(()=>window.newTask())
+  await button('总师 · 进行中 0/1').waitFor()
+  await page.getByText('L0 · 新任务',{exact:true}).waitFor()
+  assert.equal(await completed.count(),0)
+  assert.deepEqual(await page.evaluate(()=>window.operations),[
+    ['workflows/control','recheck','follow-up',2,'delivery'],['workflows/exit','exit','follow-up',3,'']])
+  assert.deepEqual(errors,[])
+})

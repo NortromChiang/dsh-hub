@@ -1132,7 +1132,17 @@
       const run=value.unchanged?snapshot.run:value.run
       if(binding&&(!run||run.id!==binding.runId))throw Error('本轮记录尚未同步。')
       if(run&&run.id===snapshot.run?.id&&run.version<snapshot.run.version)throw Error('本轮版本落后，请刷新。')
-      publish({binding,run,offline:false,syncedAt:Date.now(),refreshing:false})
+      // The server follows the owner's previous rounds. Keep that read-only
+      // projection separate from the binding, polling cursor and controls.
+      const prior=value.unchanged?snapshot.displayRun:value.displayRun
+      let displayRun
+      if(binding?.kind==='owner'&&run?.owner===sessionId&&run.previous&&!run.workflow&&
+          !run.tasks?.length&&!run.dispatches?.length&&!run.patches?.length&&
+          prior?.id&&prior.id!==run.id&&prior.owner===sessionId&&prior.phase==='completed'&&prior.round<run.round){
+        const cached=snapshot.displayRun
+        displayRun=cached?.id===prior.id&&cached.version===prior.version?cached:prior
+      }
+      publish({binding,run,displayRun,offline:false,syncedAt:Date.now(),refreshing:false})
       if(run?.owner===sessionId&&run.phase==='blocked'){
         for(const o of run.outbox||[]){
           if(o.phase!=='unknown'||o.verification?.state!=='manual'||alerted.has(o.id))continue
@@ -1765,18 +1775,21 @@
           if(!useWorkspace(sessionId))return null
           return h(Indicator,{sessionId,route:channel(sessionId)})
         }
+        const settledFollowUp=r=>r.phase==='completed'&&!r.reason&&!r.lastVerification?.missingAnswer&&
+          !r.outbox?.length&&!r.messages?.some(m=>['pending','waiting','claimed'].includes(m.state))
         function Indicator({sessionId,route}){
-          const {binding,run,offline,stale,nativeSending,refreshing}=useRoute(route)
+          const {binding,run,displayRun,offline,stale,nativeSending,refreshing}=useRoute(route)
           useEffect(()=>{
             if(!binding)return
             try{return watchSend(inputOf(scope,sessionId).shell,route)}catch{}
           },[sessionId,route,!!binding])
           if(!binding||!run)return null
           const worker=run.dispatches?.find(d=>d.id===binding.dispatch)
-          const name=worker?.title||run.title||modes[run.mode]
+          const shown=displayRun&&settledFollowUp(run)?displayRun:run
+          const name=worker?.title||shown.title||modes[shown.mode]
           const state=offline||stale?'未同步':nativeSending?'正在发送':refreshing&&closed(run)?'正在同步':
             nativeWaitLabel(run,sessionId)||(worker?workerState(worker):phaseOf(run.phase))
-          const goals=worker?[]:(run.tasks||[]).filter(t=>t.counted)
+          const goals=worker?[]:(shown.tasks||[]).filter(t=>t.counted)
           const progress=goals.length?' '+goals.filter(t=>t.status==='completed').length+'/'+goals.length:''
           const restricted=!offline&&!closed(run)&&(worker?!['completed','cancelled','failed'].includes(worker.phase)&&
             (worker.commit||worker.readOnly):run.mode==='dispatcher')
@@ -1784,7 +1797,7 @@
           const plan=worker?.design?.mode==='plan'&&!offline&&!closed(run)
           const hint=plan?'。原生 Plan 已生效，只能读取项目。窗口显示的基础权限在方案获批并退出 Plan 后才适用。':
             limit?'。本次工作流'+(worker?.commit?'仅允许提交已核对的补丁。':'仅限读取项目，窗口的基础权限设置保持不变。'):''
-          return h('button',{type:'button',title:'打开工作流 · 第 '+run.round+' 轮 · '+state+hint,
+          return h('button',{type:'button',title:'打开工作流 · 第 '+shown.round+' 轮 · '+state+hint,
             'aria-label':name+' · '+state+progress,'aria-description':plan?hint.slice(1):limit||undefined,
             onClick:()=>show(sessionId),style:{...actionStyle,border:0,maxWidth:'100%',color:accent}},
             name+' · '+state+progress,limit&&h('span',{style:{marginInlineStart:5,fontWeight:600}},limit),
@@ -1968,6 +1981,14 @@
           }
           const back=()=>{++seq.current;setHistory(null);setPast(null);setError('');route.publish({error:''});void route.refresh(true)}
           const r=past||view.run
+          // Large completed workflows need no new task cards on each live poll.
+          const prior=useMemo(()=>view.displayRun&&h(Run,{key:view.displayRun.id,route,run:view.displayRun,historical:true}),
+            [route,view.displayRun])
+          const current=r&&h(Run,{key:r.id,route,view,run:r,historical:!!past})
+          const content=!past&&prior?h(Fragment,null,
+            settledFollowUp(r)?h(Control,{key:r.id,route,view}):h(Fragment,null,current,
+              h('div',{style:{...muted,borderTop:line,margin:'10px 0',paddingTop:8}},'最近完成的工作流')),
+            prior):current
           const action=({resume:'正在继续…',pause:'正在暂停…',stop:'正在停止…',exit:'正在退出…'})[view.command]
           const sync=view.opening?'正在打开任务…':view.nativeSending?'原生会话正在发送…':action||
             (view.busy?'等待主机确认…':view.stale?'状态可能过期，请刷新。':view.refreshing?'正在同步…':
@@ -1986,7 +2007,7 @@
               history.history?.length>0&&fold('早期原生会话',history.history.map(row=>h('div',{key:row.id,style:{marginBottom:10}},
                 block(row.text||row.id.slice(0,6)),buttonGroup(...(row.sessions||[]).map(s=>
                   h('button',{key:s.id,type:'button',style:actionStyle,onClick:()=>jump(route,s.id)},label(s.role)||'打开')))))))
-              :r?h(Run,{route,view,run:r,historical:!!past}):h(Fragment,null,h('strong',null,'从主对话开始'),
+              :content||h(Fragment,null,h('strong',null,'从主对话开始'),
                 block('选中 /workflow，在原输入框里写下目标。可选总师或只读调度。'),
                 block('任务开始后，这里会展示进度、协作者、待决问题和执行记录。完成后直接在同一对话继续。')))
         }

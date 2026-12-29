@@ -227,12 +227,33 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
     clock.schedule()
   }
 
+  // Follow the durable owner chain only across rounds without actual work.
+  // A cancelled workflow is a boundary, even if an older one succeeded.
+  function lastWorkflow(run){
+    const hasWork=r=>r.workflow||r.tasks.length||r.dispatches.length||r.patches.length
+    if(hasWork(run))return
+    let cursor=run
+    while(cursor.previous&&Number.isSafeInteger(cursor.round)&&cursor.round>1){
+      const prior=book.read(cursor.previous)
+      if(!prior||prior.id!==cursor.previous||prior.round!==cursor.round-1||prior.owner!==run.owner||
+        prior.workspaceId!==workspaceId||prior.stamp!==stamp||!terminal(prior))return
+      if(hasWork(prior)){
+        return prior.phase==='completed'?projectRun(book,prior):undefined
+      }
+      cursor=prior
+    }
+  }
+
   function team(p) {
     const binding=actor(p.sessionId)
     const id=p.runId||binding?.runId
     const run=id?book.read(id):null
     check(!run||run.workspaceId===workspaceId,'工作区不符')
-    return {binding,run:run&&run.version!==p.after?projectRun(book,run):undefined,unchanged:!!run&&run.version===p.after,
+    const unchanged=!!run&&run.version===p.after
+    const showPrior=run&&!unchanged&&!p.runId&&binding?.kind==='owner'&&binding.runId===run.id&&
+      run.owner===p.sessionId&&run.stamp===stamp
+    return {binding,run:run&&!unchanged?projectRun(book,run):undefined,unchanged,
+      ...(showPrior?{displayRun:lastWorkflow(run)}:{}),
       ...(p.includeSkills?{skills:describeSkills(snapshotSkills(skills)),roles:{...defaultDraft().roles,...models.roles}}:{})}
   }
   async function rpc(action,p){
@@ -274,7 +295,7 @@ export function teamEngine({directory,workspaceId,root,hostId,driver,workspace,s
       if(o.sessionId)release(o.sessionId)
     }else update(r,{type:'control',command:p.command},next=>control(next,p.command))
     clock.schedule()
-    return team(p)
+    return team({sessionId:session})
   }
   function recover(){
     for(const r of book.live(workspaceId))if(r.stamp!==stamp||!member(r.owner)){

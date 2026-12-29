@@ -435,6 +435,37 @@ test('an old poll cannot rebind a session, controls use the current run and no e
   await assert.rejects(route.submit('新输入'),/切换/u)
 })
 
+test('follow-up polls keep a read-only completed workflow without rebinding controls',async()=>{
+  const {tools,ctx,api}=rig()
+  const route=tools.teamChannel(ctx,'local','here')
+  const {binding,run}=response(3)
+  Object.assign(run,{previous:'run2',tasks:[],patches:[]})
+  const prior={...response().run,phase:'completed',workflow:'plan',tasks:[{counted:true,status:'completed'}]}
+  let value={binding,run,displayRun:prior}
+  api.response=()=>value
+  await route.refresh()
+  assert.equal(route.getSnapshot().displayRun,prior)
+  value={binding,unchanged:true}
+  await route.refresh()
+  assert.equal(api.requests.at(-1).after,run.version)
+  assert.equal(route.getSnapshot().displayRun,prior)
+  value={binding,run:{...run,version:5,phase:'paused'},displayRun:structuredClone(prior)}
+  await route.control('pause')
+  assert.equal(api.requests.at(-1).runId,run.id)
+  assert.equal(api.requests.at(-1).version,run.version)
+  assert.equal(route.getSnapshot().displayRun,prior)
+  assert.equal(route.getSnapshot().run.phase,'paused')
+  const current=value
+  for(const patch of [{binding:{...binding,kind:'worker'}},{displayRun:{...prior,owner:'other'}},
+    {displayRun:{...prior,phase:'blocked'}},{run:{...current.run,workflow:'plan'}},
+    {run:{...current.run,tasks:[{id:'new'}]}},{run:{...current.run,dispatches:[{id:'job'}]}},
+    {displayRun:undefined},{binding:null,run:undefined}]){
+    value={...current,...patch}
+    await route.refresh(true)
+    assert.equal(route.getSnapshot().displayRun,undefined)
+  }
+})
+
 test('native send status triggers a read only, and a late snapshot cannot revert a control receipt',async()=>{
   const {tools,ctx,api}=rig()
   const route=tools.teamChannel(ctx,'local','here')
