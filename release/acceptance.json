@@ -1,6 +1,7 @@
 {
   "dates": [
-    "2026-12-28"
+    "2026-12-28",
+    "2026-12-29"
   ],
   "host": "0.4.0-rc.1",
   "limitations": [
@@ -129,8 +130,8 @@
   },
   "macSha256": "22a32eee02d4d61c4d5349da15d9701eae8495de85a4995c9090195acc5e3a19",
   "macSha256Source": "Signed arm64 build from the stable Mac feed. The feed provides SHA-512 and byte length.",
-  "manifestSha256": "64dba73d56fdcd2d8d0db3791af674316e30446ee07c7931771e5b8ce27b7873",
-  "packageSetSha256": "26d17abac6e5c6e3dffd82a7d152e10d93676cc8e4bcaf555d7a603a06354123",
+  "manifestSha256": "c38ab37560652aede72307bc99fbe1da8a1a6e85f7ba0ddb55ca7706f8d895e3",
+  "packageSetSha256": "7389e869dae8d8e296af0b66963882948e43907cedcbbb02592237b15557839f",
   "platform": {
     "agy": "1.6.4",
     "codex": "0.180.0-alpha.5.1",
@@ -144,7 +145,7 @@
   "release": "ui-fonts-1.9.2",
   "runtimeLockSha256": "74d465e427d2ba72120585ac3a705057350019bbd29fa21af898a035ffaa48a6",
   "runtimeSha256": "2af469252ddb5b2ec4b394ecb77233a7037d64355fe815da8110ca129462ddd2",
-  "sourceCommit": "b0ea89b794c268d5d7c1533369f6b7837ca4640b",
+  "sourceCommit": "eade988dad6b19e0254c940dc8b4e4ef35d8f643",
   "status": "pending-activation",
   "tests": {
     "runtime": {
